@@ -1,0 +1,14 @@
+diff --git a/src/mame/mame.lst b/src/mame/mame.lst
+index 7cb661c..6581069 100644
+--- a/src/mame/mame.lst
++++ b/src/mame/mame.lst
+@@ -50092,6 +50092,9 @@ pss170
+ @source:yamaha/ymqy70.cpp
+ qy70
+ 
++@source:yamaha/ymrs7000.cpp
++rs7000
++
+ @source:yamaha/ymrx15.cpp
+ rx15
+ 

@@ -1,0 +1,2063 @@
+{
+ "view": [
+  58.0,
+  198.5,
+  652.0,
+  543.0
+ ],
+ "buttons": [
+  {
+   "id": "effect_onoff",
+   "label": "EFFECT ON/OFF",
+   "code": 88,
+   "x": 96.4,
+   "y": 258.5,
+   "w": 17.1,
+   "h": 12.2,
+   "led": 160,
+   "group": null
+  },
+  {
+   "id": "loop_remix",
+   "label": "REAL TIME LOOP REMIX",
+   "code": 84,
+   "x": 429.6,
+   "y": 261.9,
+   "w": 17.1,
+   "h": 12.2,
+   "led": 104,
+   "group": null
+  },
+  {
+   "id": "sample_edit",
+   "label": "SAMPLE EDIT",
+   "code": 85,
+   "x": 456.1,
+   "y": 261.9,
+   "w": 17.1,
+   "h": 12.2,
+   "led": 105,
+   "group": null
+  },
+  {
+   "id": "standby",
+   "label": "STANDBY START/STOP",
+   "code": 86,
+   "x": 488.5,
+   "y": 261.8,
+   "w": 21.5,
+   "h": 13.6,
+   "led": 120,
+   "group": null
+  },
+  {
+   "id": "seq_select",
+   "label": "SEQUENCE PLAY FX SELECT",
+   "code": 83,
+   "x": 484.0,
+   "y": 313.7,
+   "w": 17.1,
+   "h": 12.2,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "afp",
+   "label": "AMP / FILTER / PITCH",
+   "code": 82,
+   "x": 491.5,
+   "y": 358.9,
+   "w": 17.1,
+   "h": 12.2,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "lfo_wave",
+   "label": "LFO WAVE",
+   "code": 81,
+   "x": 401.0,
+   "y": 368.3,
+   "w": 17.1,
+   "h": 12.2,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "porta_type",
+   "label": "PORTAMENTO TYPE",
+   "code": 80,
+   "x": 451.0,
+   "y": 419.8,
+   "w": 17.1,
+   "h": 12.2,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "filter_type",
+   "label": "FILTER TYPE",
+   "code": 87,
+   "x": 646.7,
+   "y": 420.1,
+   "w": 17.1,
+   "h": 12.2,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "f1",
+   "label": "F1",
+   "code": 56,
+   "x": 126.8,
+   "y": 468.1,
+   "w": 17.1,
+   "h": 12.2,
+   "led": 144,
+   "group": null
+  },
+  {
+   "id": "f2",
+   "label": "F2",
+   "code": 57,
+   "x": 181.0,
+   "y": 468.1,
+   "w": 17.1,
+   "h": 12.2,
+   "led": 145,
+   "group": null
+  },
+  {
+   "id": "f3",
+   "label": "F3",
+   "code": 58,
+   "x": 235.4,
+   "y": 468.1,
+   "w": 17.1,
+   "h": 12.2,
+   "led": 146,
+   "group": null
+  },
+  {
+   "id": "f4",
+   "label": "F4",
+   "code": 59,
+   "x": 289.6,
+   "y": 468.1,
+   "w": 17.1,
+   "h": 12.2,
+   "led": 147,
+   "group": null
+  },
+  {
+   "id": "shift",
+   "label": "SHIFT",
+   "code": 64,
+   "x": 108.43,
+   "y": 521.68,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "rec",
+   "label": "REC",
+   "code": 65,
+   "x": 156.03,
+   "y": 521.68,
+   "w": 22.86,
+   "h": 15.12,
+   "led": 148,
+   "group": null
+  },
+  {
+   "id": "rtz",
+   "label": "RETURN TO ZERO",
+   "code": 66,
+   "x": 201.2,
+   "y": 521.68,
+   "w": 22.86,
+   "h": 15.12,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "stop",
+   "label": "STOP",
+   "code": 67,
+   "x": 233.34,
+   "y": 521.68,
+   "w": 22.86,
+   "h": 15.12,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "play",
+   "label": "PLAY",
+   "code": 68,
+   "x": 265.37,
+   "y": 521.68,
+   "w": 22.86,
+   "h": 15.12,
+   "led": 149,
+   "group": null
+  },
+  {
+   "id": "rew",
+   "label": "REWIND <<",
+   "code": 69,
+   "x": 301.05,
+   "y": 521.68,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "ff",
+   "label": "FAST FORWARD >>",
+   "code": 70,
+   "x": 327.23,
+   "y": 521.68,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "keyboard",
+   "label": "KEYBOARD",
+   "code": 0,
+   "x": 108.43,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": 131,
+   "group": null
+  },
+  {
+   "id": "arpeggio",
+   "label": "ARPEGGIO ON",
+   "code": 1,
+   "x": 134.71,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": 132,
+   "group": null
+  },
+  {
+   "id": "oct_down",
+   "label": "OCT DOWN",
+   "code": 48,
+   "x": 170.39,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "oct_up",
+   "label": "OCT UP",
+   "code": 49,
+   "x": 196.67,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "store",
+   "label": "STORE",
+   "code": 40,
+   "x": 260.85,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "scene",
+   "label": "SCENE",
+   "code": 41,
+   "x": 287.13,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "memory1",
+   "label": "MEMORY 1",
+   "code": 42,
+   "x": 313.42,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "memory2",
+   "label": "MEMORY 2",
+   "code": 43,
+   "x": 339.71,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "memory3",
+   "label": "MEMORY 3",
+   "code": 32,
+   "x": 365.99,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "memory4",
+   "label": "MEMORY 4",
+   "code": 33,
+   "x": 392.17,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "memory5",
+   "label": "MEMORY 5",
+   "code": 34,
+   "x": 418.46,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "exit",
+   "label": "EXIT",
+   "code": 35,
+   "x": 444.74,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "transpose",
+   "label": "TRANSPOSE / CAPS",
+   "code": 2,
+   "x": 108.43,
+   "y": 610.17,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "mute",
+   "label": "MUTE / SOLO",
+   "code": 3,
+   "x": 108.43,
+   "y": 649.52,
+   "w": 17.01,
+   "h": 12.23,
+   "led": 128,
+   "group": null
+  },
+  {
+   "id": "track_select",
+   "label": "TRACK SELECT",
+   "code": 4,
+   "x": 108.43,
+   "y": 675.2,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "sec_a",
+   "label": "SECTION A",
+   "code": 5,
+   "x": 179.89,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 112,
+   "group": null
+  },
+  {
+   "id": "sec_b",
+   "label": "SECTION B",
+   "code": 6,
+   "x": 207.5,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 113,
+   "group": null
+  },
+  {
+   "id": "sec_c",
+   "label": "SECTION C",
+   "code": 7,
+   "x": 235.11,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 114,
+   "group": null
+  },
+  {
+   "id": "sec_d",
+   "label": "SECTION D",
+   "code": 24,
+   "x": 291.11,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 115,
+   "group": null
+  },
+  {
+   "id": "sec_e",
+   "label": "SECTION E",
+   "code": 25,
+   "x": 318.72,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 116,
+   "group": null
+  },
+  {
+   "id": "sec_f",
+   "label": "SECTION F",
+   "code": 26,
+   "x": 373.95,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 117,
+   "group": null
+  },
+  {
+   "id": "sec_g",
+   "label": "SECTION G",
+   "code": 27,
+   "x": 401.67,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 118,
+   "group": null
+  },
+  {
+   "id": "sec_h",
+   "label": "SECTION H",
+   "code": 28,
+   "x": 429.39,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 119,
+   "group": null
+  },
+  {
+   "id": "sec_i",
+   "label": "SECTION I",
+   "code": 29,
+   "x": 484.84,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 32,
+   "group": null
+  },
+  {
+   "id": "sec_j",
+   "label": "SECTION J",
+   "code": 30,
+   "x": 512.45,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 33,
+   "group": null
+  },
+  {
+   "id": "tap",
+   "label": "TAP / PAD ASSIGN",
+   "code": 31,
+   "x": 554.09,
+   "y": 603.5,
+   "w": 22.2,
+   "h": 26.46,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "track1",
+   "label": "TRACK 1  (K!)",
+   "code": 8,
+   "x": 138.36,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 0,
+   "group": null
+  },
+  {
+   "id": "track2",
+   "label": "TRACK 2  (L#)",
+   "code": 9,
+   "x": 166.08,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 1,
+   "group": null
+  },
+  {
+   "id": "track3",
+   "label": "TRACK 3  (M$)",
+   "code": 10,
+   "x": 193.8,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 2,
+   "group": null
+  },
+  {
+   "id": "track4",
+   "label": "TRACK 4  (N%)",
+   "code": 11,
+   "x": 221.53,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 3,
+   "group": null
+  },
+  {
+   "id": "track5",
+   "label": "TRACK 5  (O&)",
+   "code": 12,
+   "x": 249.25,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 4,
+   "group": null
+  },
+  {
+   "id": "track6",
+   "label": "TRACK 6  (P')",
+   "code": 13,
+   "x": 276.86,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 5,
+   "group": null
+  },
+  {
+   "id": "track7",
+   "label": "TRACK 7  (Q()",
+   "code": 14,
+   "x": 304.58,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 6,
+   "group": null
+  },
+  {
+   "id": "track8",
+   "label": "TRACK 8  (R))",
+   "code": 15,
+   "x": 332.31,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 7,
+   "group": null
+  },
+  {
+   "id": "track9",
+   "label": "TRACK 9  (S-)",
+   "code": 16,
+   "x": 360.03,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 16,
+   "group": null
+  },
+  {
+   "id": "track10",
+   "label": "TRACK 10  (T@)",
+   "code": 17,
+   "x": 387.75,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 17,
+   "group": null
+  },
+  {
+   "id": "track11",
+   "label": "TRACK 11  (U^)",
+   "code": 18,
+   "x": 415.47,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 18,
+   "group": null
+  },
+  {
+   "id": "track12",
+   "label": "TRACK 12  (V_)",
+   "code": 19,
+   "x": 443.2,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 19,
+   "group": null
+  },
+  {
+   "id": "track13",
+   "label": "TRACK 13  (W{)",
+   "code": 20,
+   "x": 470.92,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 20,
+   "group": null
+  },
+  {
+   "id": "track14",
+   "label": "TRACK 14  (X})",
+   "code": 21,
+   "x": 498.64,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 21,
+   "group": null
+  },
+  {
+   "id": "track15",
+   "label": "TRACK 15  (Y~)",
+   "code": 22,
+   "x": 526.26,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 22,
+   "group": null
+  },
+  {
+   "id": "track16",
+   "label": "TRACK 16  (Z)",
+   "code": 23,
+   "x": 553.98,
+   "y": 650.52,
+   "w": 22.2,
+   "h": 26.46,
+   "led": 23,
+   "group": null
+  },
+  {
+   "id": "pattern",
+   "label": "PATTERN",
+   "code": 60,
+   "x": 477.66,
+   "y": 486.22,
+   "w": 17.01,
+   "h": 12.23,
+   "led": 34,
+   "group": null
+  },
+  {
+   "id": "patt_chain",
+   "label": "PATT CHAIN",
+   "code": 61,
+   "x": 503.94,
+   "y": 486.22,
+   "w": 17.01,
+   "h": 12.23,
+   "led": 35,
+   "group": null
+  },
+  {
+   "id": "song",
+   "label": "SONG",
+   "code": 62,
+   "x": 530.23,
+   "y": 486.22,
+   "w": 17.01,
+   "h": 12.23,
+   "led": 36,
+   "group": null
+  },
+  {
+   "id": "utility",
+   "label": "UTILITY",
+   "code": 63,
+   "x": 556.41,
+   "y": 486.22,
+   "w": 17.01,
+   "h": 12.23,
+   "led": 37,
+   "group": null
+  },
+  {
+   "id": "groove",
+   "label": "GROOVE  (7)",
+   "code": 52,
+   "x": 477.66,
+   "y": 511.9,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "play_fx",
+   "label": "PLAY FX  (8)",
+   "code": 53,
+   "x": 503.94,
+   "y": 511.9,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "midi_delay",
+   "label": "MIDI DELAY  (9)",
+   "code": 54,
+   "x": 530.23,
+   "y": 511.9,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "mixer",
+   "label": "MIXER  (+/-)",
+   "code": 55,
+   "x": 556.41,
+   "y": 511.9,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "voice_edit",
+   "label": "VOICE EDIT  (4)",
+   "code": 44,
+   "x": 477.66,
+   "y": 537.58,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "effect",
+   "label": "EFFECT  (5)",
+   "code": 45,
+   "x": 503.94,
+   "y": 537.58,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "setup",
+   "label": "SETUP  (6)",
+   "code": 46,
+   "x": 530.23,
+   "y": 537.58,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "master",
+   "label": "MASTER  (0)",
+   "code": 47,
+   "x": 556.41,
+   "y": 537.58,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "save",
+   "label": "SAVE  (1)",
+   "code": 36,
+   "x": 477.66,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "load",
+   "label": "LOAD  (2)",
+   "code": 37,
+   "x": 503.94,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "job",
+   "label": "JOB  (3)",
+   "code": 38,
+   "x": 530.23,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  },
+  {
+   "id": "edit_enter",
+   "label": "EDIT / ENTER",
+   "code": 39,
+   "x": 556.41,
+   "y": 563.26,
+   "w": 17.01,
+   "h": 12.23,
+   "led": null,
+   "group": null
+  }
+ ],
+ "knobs": [
+  {
+   "id": "me1",
+   "label": "MASTER EFFECT knob 1",
+   "x": 126.8,
+   "y": 257.5,
+   "r": 13.0,
+   "slot": 6,
+   "kind": "pot",
+   "ptr": 813,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "fixed": "Master Effect 1"
+   }
+  },
+  {
+   "id": "me2",
+   "label": "MASTER EFFECT knob 2",
+   "x": 181.1,
+   "y": 257.5,
+   "r": 13.0,
+   "slot": 14,
+   "kind": "pot",
+   "ptr": 789,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "fixed": "Master Effect 2"
+   }
+  },
+  {
+   "id": "me3",
+   "label": "MASTER EFFECT knob 3",
+   "x": 235.4,
+   "y": 257.5,
+   "r": 13.0,
+   "slot": 22,
+   "kind": "pot",
+   "ptr": 765,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "fixed": "Master Effect 3"
+   }
+  },
+  {
+   "id": "me4",
+   "label": "MASTER EFFECT knob 4",
+   "x": 289.6,
+   "y": 257.5,
+   "r": 13.0,
+   "slot": 7,
+   "kind": "pot",
+   "ptr": 741,
+   "ang": -134,
+   "value": 0.047,
+   "param": {
+    "fixed": "Master Effect 4"
+   }
+  },
+  {
+   "id": "rec_vol",
+   "label": "REC VOLUME",
+   "x": 553.1,
+   "y": 257.5,
+   "r": 13.0,
+   "slot": null,
+   "kind": "vol",
+   "ptr": 297,
+   "ang": -135,
+   "value": 0.5
+  },
+  {
+   "id": "master_vol",
+   "label": "MASTER VOLUME",
+   "x": 651.3,
+   "y": 257.5,
+   "r": 13.0,
+   "slot": null,
+   "kind": "vol",
+   "ptr": 344,
+   "ang": -135,
+   "value": 0.8
+  },
+  {
+   "id": "beat",
+   "label": "BEAT STRETCH / GATE TIME",
+   "x": 371.5,
+   "y": 313.8,
+   "r": 13.0,
+   "slot": 0,
+   "kind": "pot",
+   "ptr": 236,
+   "ang": 90,
+   "value": 0.5,
+   "param": {
+    "sel": [
+     "BeatStrtch",
+     "GateTime"
+    ]
+   }
+  },
+  {
+   "id": "clock",
+   "label": "CLOCK SHIFT / MIDI DELAY",
+   "x": 411.1,
+   "y": 313.8,
+   "r": 13.0,
+   "slot": 8,
+   "kind": "pot",
+   "ptr": 284,
+   "ang": 90,
+   "value": 0.5,
+   "param": {
+    "sel": [
+     "ClockShift",
+     "MidiDelay"
+    ]
+   }
+  },
+  {
+   "id": "swing",
+   "label": "SWING / VELOCITY",
+   "x": 450.8,
+   "y": 313.8,
+   "r": 13.0,
+   "slot": 16,
+   "kind": "pot",
+   "ptr": 260,
+   "ang": 90,
+   "value": 0.5,
+   "param": {
+    "sel": [
+     "Swing",
+     "VeloOffset"
+    ]
+   }
+  },
+  {
+   "id": "dryvari",
+   "label": "DRY <-> VARI",
+   "x": 532.4,
+   "y": 313.8,
+   "r": 13.0,
+   "slot": 1,
+   "kind": "pot",
+   "ptr": 584,
+   "ang": -134,
+   "value": 0.047,
+   "param": {
+    "fixed": "Vari.Send"
+   }
+  },
+  {
+   "id": "delay",
+   "label": "DELAY / CHO",
+   "x": 572.0,
+   "y": 313.8,
+   "r": 13.0,
+   "slot": 9,
+   "kind": "pot",
+   "ptr": 608,
+   "ang": -134,
+   "value": 0.047,
+   "param": {
+    "fixed": "DelaySend"
+   }
+  },
+  {
+   "id": "reverb",
+   "label": "REVERB",
+   "x": 611.7,
+   "y": 313.8,
+   "r": 13.0,
+   "slot": 17,
+   "kind": "pot",
+   "ptr": 632,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "fixed": "ReverbSend"
+   }
+  },
+  {
+   "id": "trvol",
+   "label": "TRACK VOLUME",
+   "x": 651.3,
+   "y": 313.8,
+   "r": 13.0,
+   "slot": 2,
+   "kind": "pot",
+   "ptr": 656,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "fixed": "Tr Volume"
+   }
+  },
+  {
+   "id": "lfo_speed",
+   "label": "LFO SPEED",
+   "x": 371.5,
+   "y": 368.2,
+   "r": 13.0,
+   "slot": 10,
+   "kind": "pot",
+   "ptr": 440,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "fixed": "LFO Speed"
+   }
+  },
+  {
+   "id": "lfo_depth",
+   "label": "LFO DEPTH",
+   "x": 450.7,
+   "y": 368.2,
+   "r": 13.0,
+   "slot": 18,
+   "kind": "pot",
+   "ptr": 416,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "afp": [
+     "LFO AMod",
+     "LFO FMod",
+     "LFO PMod"
+    ]
+   }
+  },
+  {
+   "id": "attack",
+   "label": "EG ATTACK",
+   "x": 532.4,
+   "y": 368.2,
+   "r": 13.0,
+   "slot": 3,
+   "kind": "pot",
+   "ptr": 488,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "afp": [
+     "AegAttack",
+     "FegAttack",
+     "PegAttack"
+    ]
+   }
+  },
+  {
+   "id": "decay",
+   "label": "EG DECAY",
+   "x": 572.0,
+   "y": 368.2,
+   "r": 13.0,
+   "slot": 11,
+   "kind": "pot",
+   "ptr": 536,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "afp": [
+     "AegDecay",
+     "FegDecay",
+     "PegDecay"
+    ]
+   }
+  },
+  {
+   "id": "sustain",
+   "label": "EG SUSTAIN",
+   "x": 611.7,
+   "y": 368.2,
+   "r": 13.0,
+   "slot": 19,
+   "kind": "pot",
+   "ptr": 680,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "afp": [
+     "AegSustain",
+     "FegSustain",
+     "PegSustain"
+    ]
+   }
+  },
+  {
+   "id": "release",
+   "label": "EG RELEASE",
+   "x": 651.3,
+   "y": 368.2,
+   "r": 13.0,
+   "slot": 4,
+   "kind": "pot",
+   "ptr": 704,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "afp": [
+     "AegRelease",
+     "FegRelease",
+     "PegRelease"
+    ]
+   }
+  },
+  {
+   "id": "pitch_bend",
+   "label": "PITCH BEND",
+   "x": 371.5,
+   "y": 419.5,
+   "r": 13.0,
+   "slot": 12,
+   "kind": "pot",
+   "ptr": 392,
+   "ang": 90,
+   "value": 0.5,
+   "param": {
+    "fixed": "PitchBend"
+   }
+  },
+  {
+   "id": "porta_time",
+   "label": "PORTAMENTO TIME",
+   "x": 411.2,
+   "y": 419.5,
+   "r": 13.0,
+   "slot": 20,
+   "kind": "pot",
+   "ptr": 464,
+   "ang": -134,
+   "value": 0.047,
+   "param": {
+    "fixed": "Porta.Time"
+   }
+  },
+  {
+   "id": "cutoff",
+   "label": "FILTER CUTOFF",
+   "x": 532.4,
+   "y": 419.5,
+   "r": 13.0,
+   "slot": 5,
+   "kind": "pot",
+   "ptr": 512,
+   "ang": -134,
+   "value": 0.047,
+   "param": {
+    "fixed": "Cutoff"
+   }
+  },
+  {
+   "id": "resonance",
+   "label": "FILTER RESONANCE",
+   "x": 572.1,
+   "y": 419.5,
+   "r": 13.0,
+   "slot": 13,
+   "kind": "pot",
+   "ptr": 560,
+   "ang": -135,
+   "value": 0.05,
+   "param": {
+    "fixed": "Resonance"
+   }
+  },
+  {
+   "id": "env_depth",
+   "label": "FILTER ENV.DEPTH",
+   "x": 611.7,
+   "y": 419.5,
+   "r": 13.0,
+   "slot": 21,
+   "kind": "pot",
+   "ptr": 368,
+   "ang": 90,
+   "value": 0.5,
+   "param": {
+    "fixed": "FegDepth"
+   }
+  }
+ ],
+ "selector": {
+  "id": "fx_type",
+  "label": "MASTER EFFECT TYPE",
+  "x": 371.5,
+  "y": 257.5,
+  "ptr": 316,
+  "ang0": 197.0,
+  "step": 30.57,
+  "names": [
+   "ISOLATION",
+   "D-FILTER",
+   "CTRL DELAY",
+   "MULTI COMP",
+   "RING MOD",
+   "V-DIST",
+   "LO-FI",
+   "SLICE"
+  ],
+  "code0": 72
+ },
+ "encoders": [
+  {
+   "id": "enc1",
+   "k": 0,
+   "label": "ENCODER 1",
+   "x": 126.8,
+   "y": 430.1,
+   "r": 16.3
+  },
+  {
+   "id": "enc2",
+   "k": 1,
+   "label": "ENCODER 2",
+   "x": 181.1,
+   "y": 430.1,
+   "r": 16.3
+  },
+  {
+   "id": "enc3",
+   "k": 2,
+   "label": "ENCODER 3",
+   "x": 235.3,
+   "y": 430.1,
+   "r": 16.3
+  },
+  {
+   "id": "enc4",
+   "k": 3,
+   "label": "ENCODER 4",
+   "x": 289.6,
+   "y": 430.1,
+   "r": 16.3
+  }
+ ],
+ "pads": [
+  {
+   "id": "pad1",
+   "n": 0,
+   "label": "PAD 1  (SPACE)",
+   "x": 608.32,
+   "y": 625.28,
+   "w": 41.42,
+   "h": 52.8
+  },
+  {
+   "id": "pad2",
+   "n": 1,
+   "label": "PAD 2  (DEL)",
+   "x": 656.48,
+   "y": 625.28,
+   "w": 41.42,
+   "h": 52.8
+  }
+ ],
+ "leds": [
+  {
+   "id": 160,
+   "name": "EFFECT",
+   "x": 86.9,
+   "y": 247.2,
+   "r": 2.35
+  },
+  {
+   "id": 104,
+   "name": "LOOP RM",
+   "x": 420.1,
+   "y": 250.6,
+   "r": 2.35
+  },
+  {
+   "id": 105,
+   "name": "SAMP ED",
+   "x": 446.5,
+   "y": 250.6,
+   "r": 2.35
+  },
+  {
+   "id": 120,
+   "name": "STANDBY",
+   "x": 488.6,
+   "y": 244.5,
+   "r": 2.35
+  },
+  {
+   "id": 121,
+   "name": "MIDI IN",
+   "x": 594.9,
+   "y": 248.8,
+   "r": 2.35
+  },
+  {
+   "id": 136,
+   "name": "MIDI OUT A",
+   "x": 594.9,
+   "y": 257.6,
+   "r": 2.35
+  },
+  {
+   "id": 137,
+   "name": "MIDI OUT B",
+   "x": 594.9,
+   "y": 266.4,
+   "r": 2.35
+  },
+  {
+   "id": 123,
+   "name": "SEL 1",
+   "x": 472.0,
+   "y": 330.7,
+   "r": 1.5
+  },
+  {
+   "id": 124,
+   "name": "SEL 2",
+   "x": 472.0,
+   "y": 338.0,
+   "r": 1.5
+  },
+  {
+   "id": 106,
+   "name": "LFO SINE",
+   "x": 417.4,
+   "y": 353.8,
+   "r": 1.5
+  },
+  {
+   "id": 107,
+   "name": "LFO TRI",
+   "x": 417.4,
+   "y": 361.1,
+   "r": 1.5
+  },
+  {
+   "id": 108,
+   "name": "LFO SAW",
+   "x": 417.4,
+   "y": 368.4,
+   "r": 1.5
+  },
+  {
+   "id": 109,
+   "name": "LFO PULSE",
+   "x": 417.4,
+   "y": 375.8,
+   "r": 1.5
+  },
+  {
+   "id": 110,
+   "name": "LFO S&H",
+   "x": 417.4,
+   "y": 383.1,
+   "r": 1.5
+  },
+  {
+   "id": 111,
+   "name": "LFO PGM",
+   "x": 417.4,
+   "y": 390.4,
+   "r": 1.5
+  },
+  {
+   "id": 141,
+   "name": "AMP",
+   "x": 482.0,
+   "y": 371.9,
+   "r": 1.5
+  },
+  {
+   "id": 142,
+   "name": "FILTER",
+   "x": 482.0,
+   "y": 379.2,
+   "r": 1.5
+  },
+  {
+   "id": 143,
+   "name": "PITCH",
+   "x": 482.0,
+   "y": 386.6,
+   "r": 1.5
+  },
+  {
+   "id": 125,
+   "name": "FINGERED",
+   "x": 467.4,
+   "y": 411.1,
+   "r": 1.5
+  },
+  {
+   "id": 126,
+   "name": "FULL TIME",
+   "x": 467.4,
+   "y": 420.0,
+   "r": 1.5
+  },
+  {
+   "id": 127,
+   "name": "PORTA OFF",
+   "x": 467.4,
+   "y": 428.8,
+   "r": 1.5
+  },
+  {
+   "id": 154,
+   "name": "LPF24",
+   "x": 663.1,
+   "y": 405.6,
+   "r": 1.5
+  },
+  {
+   "id": 155,
+   "name": "LPF18",
+   "x": 663.1,
+   "y": 412.9,
+   "r": 1.5
+  },
+  {
+   "id": 156,
+   "name": "LPF12",
+   "x": 663.1,
+   "y": 420.2,
+   "r": 1.5
+  },
+  {
+   "id": 157,
+   "name": "HPF",
+   "x": 663.1,
+   "y": 427.6,
+   "r": 1.5
+  },
+  {
+   "id": 158,
+   "name": "BPF",
+   "x": 663.1,
+   "y": 434.9,
+   "r": 1.5
+  },
+  {
+   "id": 159,
+   "name": "BEF",
+   "x": 663.1,
+   "y": 442.2,
+   "r": 1.5
+  },
+  {
+   "id": 144,
+   "name": "F1",
+   "x": 117.2,
+   "y": 456.9,
+   "r": 2.35
+  },
+  {
+   "id": 145,
+   "name": "F2",
+   "x": 171.5,
+   "y": 456.9,
+   "r": 2.35
+  },
+  {
+   "id": 146,
+   "name": "F3",
+   "x": 225.8,
+   "y": 456.9,
+   "r": 2.35
+  },
+  {
+   "id": 147,
+   "name": "F4",
+   "x": 280.1,
+   "y": 456.9,
+   "r": 2.35
+  },
+  {
+   "id": 148,
+   "name": "REC",
+   "x": 156.03,
+   "y": 504.23,
+   "r": 2.35
+  },
+  {
+   "id": 149,
+   "name": "PLAY",
+   "x": 265.37,
+   "y": 504.23,
+   "r": 2.35
+  },
+  {
+   "id": 131,
+   "name": "KEYBOARD",
+   "x": 98.93,
+   "y": 552.03,
+   "r": 2.33
+  },
+  {
+   "id": 132,
+   "name": "ARPEGGIO",
+   "x": 125.1,
+   "y": 552.03,
+   "r": 2.33
+  },
+  {
+   "id": 134,
+   "name": "MUTE M",
+   "x": 277.97,
+   "y": 541.69,
+   "r": 2.33
+  },
+  {
+   "id": 133,
+   "name": "SCENE M",
+   "x": 277.97,
+   "y": 552.03,
+   "r": 2.33
+  },
+  {
+   "id": 128,
+   "name": "MUTE",
+   "x": 98.93,
+   "y": 638.29,
+   "r": 2.35
+  },
+  {
+   "id": 112,
+   "name": "A",
+   "x": 180.0,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 113,
+   "name": "B",
+   "x": 207.61,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 114,
+   "name": "C",
+   "x": 235.33,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 115,
+   "name": "D",
+   "x": 290.78,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 116,
+   "name": "E",
+   "x": 318.61,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 117,
+   "name": "F",
+   "x": 373.95,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 118,
+   "name": "G",
+   "x": 401.67,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 119,
+   "name": "H",
+   "x": 429.5,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 32,
+   "name": "I",
+   "x": 484.84,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 33,
+   "name": "J",
+   "x": 512.56,
+   "y": 583.15,
+   "r": 2.35
+  },
+  {
+   "id": 0,
+   "name": "1",
+   "x": 138.36,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 1,
+   "name": "2",
+   "x": 165.97,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 2,
+   "name": "3",
+   "x": 193.8,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 3,
+   "name": "4",
+   "x": 221.53,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 4,
+   "name": "5",
+   "x": 249.25,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 5,
+   "name": "6",
+   "x": 276.86,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 6,
+   "name": "7",
+   "x": 304.69,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 7,
+   "name": "8",
+   "x": 332.42,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 16,
+   "name": "9",
+   "x": 360.14,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 17,
+   "name": "10",
+   "x": 387.75,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 18,
+   "name": "11",
+   "x": 415.47,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 19,
+   "name": "12",
+   "x": 443.2,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 20,
+   "name": "13",
+   "x": 471.03,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 21,
+   "name": "14",
+   "x": 498.64,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 22,
+   "name": "15",
+   "x": 526.37,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 23,
+   "name": "16",
+   "x": 554.09,
+   "y": 630.29,
+   "r": 2.33
+  },
+  {
+   "id": 34,
+   "name": "PATTERN",
+   "x": 468.16,
+   "y": 474.88,
+   "r": 2.55
+  },
+  {
+   "id": 35,
+   "name": "PATT CH",
+   "x": 494.45,
+   "y": 474.88,
+   "r": 2.55
+  },
+  {
+   "id": 36,
+   "name": "SONG",
+   "x": 520.73,
+   "y": 474.88,
+   "r": 2.55
+  },
+  {
+   "id": 37,
+   "name": "UTILITY",
+   "x": 547.13,
+   "y": 474.88,
+   "r": 2.55
+  }
+ ],
+ "lcd": {
+  "x": 81.83,
+  "y": 316.49,
+  "w": 252.83,
+  "h": 73.42
+ },
+ "lcd_canvas": {
+  "x": 81.83,
+  "y": 319.4893333333333,
+  "w": 252.83,
+  "h": 67.42133333333334
+ },
+ "card": {
+  "x": 128.2,
+  "y": 730.33,
+  "w": 59.75,
+  "h": 6.78
+ },
+ "seg": {
+  "x": 359.48,
+  "y": 504.12,
+  "w": 75.88,
+  "h": 29.35
+ },
+ "sw_names": [
+  [
+   "KEY-BRD",
+   "ARPEGG",
+   "TRANSPS",
+   "MUTE",
+   "TR SEL",
+   "A",
+   "B",
+   "C"
+  ],
+  [
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8"
+  ],
+  [
+   "9",
+   "10",
+   "11",
+   "12",
+   "13",
+   "14",
+   "15",
+   "16"
+  ],
+  [
+   "D",
+   "E",
+   "F",
+   "G",
+   "H",
+   "I",
+   "J",
+   "TAP"
+  ],
+  [
+   "<MEM>3",
+   "<MEM>4",
+   "<MEM>5",
+   "EXIT",
+   "SAVE",
+   "LOAD",
+   "JOB",
+   "EDIT"
+  ],
+  [
+   "STORE",
+   "SCENE",
+   "<MEM>1",
+   "<MEM>2",
+   "VOICE E",
+   "EFFECT",
+   "SETUP",
+   "MASTER"
+  ],
+  [
+   "OCT DWN",
+   "OCT UP",
+   "-",
+   "-",
+   "GROOVE",
+   "PLAY FX",
+   "MIDI DL",
+   "MIXER"
+  ],
+  [
+   "F1",
+   "F2",
+   "F3",
+   "F4",
+   "PATTERN",
+   "PATT CH",
+   "SONG",
+   "UTILITY"
+  ],
+  [
+   "SHIFT",
+   "REC",
+   "<",
+   "STOP",
+   "PLAY",
+   "<<",
+   ">>",
+   "-"
+  ],
+  [
+   "ISOLAT",
+   "D-FILTR",
+   "CTRL DL",
+   "MULTI C",
+   "RING MD",
+   "V-DIST",
+   "LO-FI",
+   "SLICE"
+  ],
+  [
+   "PORT TP",
+   "WAVE",
+   "<A/F/P>",
+   "SELECT",
+   "LOOP RM",
+   "SAMP ED",
+   "STANDBY",
+   "TYPE"
+  ]
+ ],
+ "led_names": {
+  "0": "1",
+  "1": "2",
+  "2": "3",
+  "3": "4",
+  "4": "5",
+  "5": "6",
+  "6": "7",
+  "7": "8",
+  "16": "9",
+  "17": "10",
+  "18": "11",
+  "19": "12",
+  "20": "13",
+  "21": "14",
+  "22": "15",
+  "23": "16",
+  "32": "I",
+  "33": "J",
+  "34": "PATTERN",
+  "35": "PATT CH",
+  "36": "SONG",
+  "37": "UTILITY",
+  "104": "LOOP RM",
+  "105": "SAMP ED",
+  "106": "LFO SINE",
+  "107": "LFO TRI",
+  "108": "LFO SAW",
+  "109": "LFO PULSE",
+  "110": "LFO S&H",
+  "111": "LFO PGM",
+  "112": "A",
+  "113": "B",
+  "114": "C",
+  "115": "D",
+  "116": "E",
+  "117": "F",
+  "118": "G",
+  "119": "H",
+  "120": "STANDBY",
+  "121": "MIDI IN",
+  "123": "SEL 1",
+  "124": "SEL 2",
+  "125": "FINGERED",
+  "126": "FULL TIME",
+  "127": "PORTA OFF",
+  "128": "MUTE",
+  "131": "KEYBOARD",
+  "132": "ARPEGGIO",
+  "133": "SCENE M",
+  "134": "MUTE M",
+  "136": "MIDI OUT A",
+  "137": "MIDI OUT B",
+  "141": "AMP",
+  "142": "FILTER",
+  "143": "PITCH",
+  "144": "F1",
+  "145": "F2",
+  "146": "F3",
+  "147": "F4",
+  "148": "REC",
+  "149": "PLAY",
+  "154": "LPF24",
+  "155": "LPF18",
+  "156": "LPF12",
+  "157": "HPF",
+  "158": "BPF",
+  "159": "BEF",
+  "160": "EFFECT",
+  "48": "7SEG1 A",
+  "49": "7SEG1 B",
+  "50": "7SEG1 C",
+  "51": "7SEG1 D",
+  "52": "7SEG1 E",
+  "53": "7SEG1 F",
+  "54": "7SEG1 G",
+  "55": "7SEG1 DP",
+  "64": "7SEG2 A",
+  "65": "7SEG2 B",
+  "66": "7SEG2 C",
+  "67": "7SEG2 D",
+  "68": "7SEG2 E",
+  "69": "7SEG2 F",
+  "70": "7SEG2 G",
+  "71": "7SEG2 DP",
+  "80": "7SEG3 A",
+  "81": "7SEG3 B",
+  "82": "7SEG3 C",
+  "83": "7SEG3 D",
+  "84": "7SEG3 E",
+  "85": "7SEG3 F",
+  "86": "7SEG3 G",
+  "87": "7SEG3 DP",
+  "96": "7SEG4 A",
+  "97": "7SEG4 B",
+  "98": "7SEG4 C",
+  "99": "7SEG4 D",
+  "100": "7SEG4 E",
+  "101": "7SEG4 F",
+  "102": "7SEG4 G",
+  "103": "7SEG4 DP"
+ },
+ "pot_min_deg": 240.0,
+ "pot_max_deg": -60.0,
+ "track_chars": [
+  "K!",
+  "L#",
+  "M$",
+  "N%",
+  "O&",
+  "P'",
+  "Q(",
+  "R)",
+  "S-",
+  "T@",
+  "U^",
+  "V_",
+  "W{",
+  "X}",
+  "Y~",
+  "Z"
+ ]
+}

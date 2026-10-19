@@ -1,0 +1,27 @@
+# RS7000 OS (V1.22) LCD init, decoded from the flash image at 0x1019E6..0x101A78.
+# Bus: +0 data, +2 command, firmware polls status bit 6 before every byte.
+C 40                    # SYSTEM SET
+D 31 85 07 28 63 3F 28 00   # M0=1 ext CG, FX=6, FY=8, C/R=41, TC/R=100, L/F=64, AP=40
+C 44                    # SCROLL
+D 00 0A 40 00 00 40     # SAD1=0x0A00 (text) SL1=64, SAD2=0x0000 (gfx) SL2=64
+C 5C                    # CGRAM ADR
+D 00 F0                 # SAG=0xF000 (-> VRAM 0x7000, VA15 not wired)
+C 5A
+D 00                    # HDOT SCR = 0
+C 5B
+D 01                    # OVLAY: two layers, text+gfx, MX=XOR
+C 58
+D 14                    # DISP OFF with FP1=on FP2=on, cursor off
+C 5D
+D 04 86                 # CSRFORM: 5 wide, block, 7 lines
+C 4C                    # CSR DIR right
+# lcd_clear (0x101A78)
+C 46
+D 00 00                 # CSRW 0
+C 43                    # MREAD
+S
+C 46
+D 00 00
+C 42                    # MWRITE: clear all 32 KB
+F 00 32768
+C 59                    # DISP ON (re-uses FP/FC latched above)

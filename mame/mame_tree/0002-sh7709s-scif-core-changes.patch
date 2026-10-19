@@ -1,0 +1,287 @@
+diff --git a/scripts/src/cpu.lua b/scripts/src/cpu.lua
+index 98a4517..267368f 100644
+--- a/scripts/src/cpu.lua
++++ b/scripts/src/cpu.lua
+@@ -1010,6 +1010,10 @@ if CPUS["SH"] then
+ 		MAME_DIR .. "src/devices/cpu/sh/sh7604.h",
+ 		MAME_DIR .. "src/devices/cpu/sh/sh7709s.h",
+ 		MAME_DIR .. "src/devices/cpu/sh/sh7709s.cpp",
++		MAME_DIR .. "src/devices/cpu/sh/sh7709s_scif.h",
++		MAME_DIR .. "src/devices/cpu/sh/sh7709s_scif.cpp",
++		MAME_DIR .. "src/devices/cpu/sh/sh7709s_sci.h",
++		MAME_DIR .. "src/devices/cpu/sh/sh7709s_sci.cpp",
+ 	}
+ end
+ 
+diff --git a/src/devices/cpu/sh/sh3comn.cpp b/src/devices/cpu/sh/sh3comn.cpp
+index 3d5942a..1c8cf62 100644
+--- a/src/devices/cpu/sh/sh3comn.cpp
++++ b/src/devices/cpu/sh/sh3comn.cpp
+@@ -855,6 +855,13 @@ void sh3_base_device::iprb_w(offs_t offset, uint16_t data, uint16_t mem_mask)
+ {
+ 	COMBINE_DATA(&m_iprb);
+ 	logerror("'%s' (%08x): INTC unmapped internal write %04x & %04x (IPRB)\n", tag(), m_sh2_state->pc, data, mem_mask);
++
++	// SCI priority is IPRB bits 7-4 (the WDT and refresh fields are not hooked up here)
++	m_exception_priority[SH4_INTC_SCI1ERI] = INTPRI((m_iprb & 0x00f0) >> 4, SH4_INTC_SCI1ERI);
++	m_exception_priority[SH4_INTC_SCI1RXI] = INTPRI((m_iprb & 0x00f0) >> 4, SH4_INTC_SCI1RXI);
++	m_exception_priority[SH4_INTC_SCI1TXI] = INTPRI((m_iprb & 0x00f0) >> 4, SH4_INTC_SCI1TXI);
++	m_exception_priority[SH4_INTC_SCI1TEI] = INTPRI((m_iprb & 0x00f0) >> 4, SH4_INTC_SCI1TEI);
++	sh4_exception_recompute();
+ }
+ 
+ // INTC 7709
+@@ -986,6 +993,17 @@ void sh3_base_device::ipre_w(offs_t offset, uint16_t data, uint16_t mem_mask)
+ {
+ 	COMBINE_DATA(&m_ipre);
+ 	logerror("'%s' (%08x): INTC internal write %04x & %04x (IPRE)\n", tag(), m_sh2_state->pc, data, mem_mask);
++
++	// SH7709S: IPRE bits 11-8 are the priority of the SCIF1 (IrDA) block, bits 7-4 that of SCIF2
++	m_exception_priority[SH4_INTC_SCIF1ERI] = INTPRI((m_ipre & 0x0f00) >> 8, SH4_INTC_SCIF1ERI);
++	m_exception_priority[SH4_INTC_SCIF1RXI] = INTPRI((m_ipre & 0x0f00) >> 8, SH4_INTC_SCIF1RXI);
++	m_exception_priority[SH4_INTC_SCIF1BRI] = INTPRI((m_ipre & 0x0f00) >> 8, SH4_INTC_SCIF1BRI);
++	m_exception_priority[SH4_INTC_SCIF1TXI] = INTPRI((m_ipre & 0x0f00) >> 8, SH4_INTC_SCIF1TXI);
++	m_exception_priority[SH4_INTC_SCIF2ERI] = INTPRI((m_ipre & 0x00f0) >> 4, SH4_INTC_SCIF2ERI);
++	m_exception_priority[SH4_INTC_SCIF2RXI] = INTPRI((m_ipre & 0x00f0) >> 4, SH4_INTC_SCIF2RXI);
++	m_exception_priority[SH4_INTC_SCIF2BRI] = INTPRI((m_ipre & 0x00f0) >> 4, SH4_INTC_SCIF2BRI);
++	m_exception_priority[SH4_INTC_SCIF2TXI] = INTPRI((m_ipre & 0x00f0) >> 4, SH4_INTC_SCIF2TXI);
++	sh4_exception_recompute();
+ }
+ 
+ // SCI
+diff --git a/src/devices/cpu/sh/sh4.h b/src/devices/cpu/sh/sh4.h
+index 7a71091..4e9f6d6 100644
+--- a/src/devices/cpu/sh/sh4.h
++++ b/src/devices/cpu/sh/sh4.h
+@@ -91,7 +91,19 @@ enum
+ 	SH4_INTC_SCIFTXI,
+ 	SH4_INTC_ITI,
+ 	SH4_INTC_RCMI,
+-	SH4_INTC_ROVI
++	SH4_INTC_ROVI,
++
++	// SH7709S on-chip serial channels with FIFO (SCIF1 = IrDA block at 0xA4000140, SCIF2 at 0xA4000150)
++	SH4_INTC_SCIF1ERI,
++	SH4_INTC_SCIF1RXI,
++	SH4_INTC_SCIF1BRI,
++	SH4_INTC_SCIF1TXI,
++	SH4_INTC_SCIF2ERI,
++	SH4_INTC_SCIF2RXI,
++	SH4_INTC_SCIF2BRI,
++	SH4_INTC_SCIF2TXI,
++
++	SH4_INTC_LAST = SH4_INTC_SCIF2TXI
+ };
+ 
+ #define SH4_FPU_PZERO 0
+@@ -342,7 +354,7 @@ protected:
+ 
+ 		int irq = 0;
+ 		int z = -1;
+-		for (int a = 0; a <= SH4_INTC_ROVI; a++)
++		for (int a = 0; a <= SH4_INTC_LAST; a++)
+ 		{
+ 			if (m_exception_requesting[a])
+ 			{
+diff --git a/src/devices/cpu/sh/sh4comn.cpp b/src/devices/cpu/sh/sh4comn.cpp
+index 8a98965..36133d1 100644
+--- a/src/devices/cpu/sh/sh4comn.cpp
++++ b/src/devices/cpu/sh/sh4comn.cpp
+@@ -137,7 +137,16 @@ static const int exception_codes[] =
+ 	0x760, /* SH4_INTC_SCIFTXI */
+ 	0x560, /* SH4_INTC_ITI */
+ 	0x580, /* SH4_INTC_RCMI */
+-	0x5A0 /* SH4_INTC_ROVI */
++	0x5A0, /* SH4_INTC_ROVI */
++
++	0x880, /* SH4_INTC_SCIF1ERI (SH7709S only) */
++	0x8A0, /* SH4_INTC_SCIF1RXI */
++	0x8C0, /* SH4_INTC_SCIF1BRI */
++	0x8E0, /* SH4_INTC_SCIF1TXI */
++	0x900, /* SH4_INTC_SCIF2ERI */
++	0x920, /* SH4_INTC_SCIF2RXI */
++	0x940, /* SH4_INTC_SCIF2BRI */
++	0x960 /* SH4_INTC_SCIF2TXI */
+ };
+ 
+ /* SH3 INTEVT2 uses a different table - values of -1 aren't filled in yet, some may not exist on the sh3. */
+@@ -218,10 +227,10 @@ static const int sh3_intevt2_exception_codes[] =
+ 	-1, /* SH4_INTC_ATI */
+ 	-1, /* SH4_INTC_PRI */
+ 	-1, /* SH4_INTC_CUI */
+-	-1, /* SH4_INTC_SCI1ERI */
+-	-1, /* SH4_INTC_SCI1RXI */
+-	-1, /* SH4_INTC_SCI1TXI */
+-	-1, /* SH4_INTC_SCI1TEI */
++	0x4E0, /* SH4_INTC_SCI1ERI (SH7709S SCI0, IPRB bits 7-4) */
++	0x500, /* SH4_INTC_SCI1RXI */
++	0x520, /* SH4_INTC_SCI1TXI */
++	0x540, /* SH4_INTC_SCI1TEI */
+ 
+ 	-1, /* SH4_INTC_SCIFERI */
+ 	-1, /* SH4_INTC_SCIFRXI */
+@@ -229,7 +238,16 @@ static const int sh3_intevt2_exception_codes[] =
+ 	-1, /* SH4_INTC_SCIFTXI */
+ 	-1, /* SH4_INTC_ITI */
+ 	-1, /* SH4_INTC_RCMI */
+-	-1 /* SH4_INTC_ROVI */
++	-1, /* SH4_INTC_ROVI */
++
++	0x880, /* SH4_INTC_SCIF1ERI (SH7709S: IrDA/SCIF1, IPRE bits 11-8) */
++	0x8A0, /* SH4_INTC_SCIF1RXI */
++	0x8C0, /* SH4_INTC_SCIF1BRI */
++	0x8E0, /* SH4_INTC_SCIF1TXI */
++	0x900, /* SH4_INTC_SCIF2ERI (SH7709S: SCIF2, IPRE bits 7-4) */
++	0x920, /* SH4_INTC_SCIF2RXI */
++	0x940, /* SH4_INTC_SCIF2BRI */
++	0x960 /* SH4_INTC_SCIF2TXI */
+ };
+ 
+ void sh34_base_device::sh4_swap_fp_registers()
+@@ -295,7 +313,7 @@ void sh34_base_device::sh4_default_exception_priorities() // setup default prior
+ 	m_exception_priority[SH4_INTC_IRL1] = INTPRI(10, SH4_INTC_IRL1);
+ 	m_exception_priority[SH4_INTC_IRL2] = INTPRI(7, SH4_INTC_IRL2);
+ 	m_exception_priority[SH4_INTC_IRL3] = INTPRI(4, SH4_INTC_IRL3);
+-	for (int a = SH4_INTC_HUDI; a <= SH4_INTC_ROVI; a++)
++	for (int a = SH4_INTC_HUDI; a <= SH4_INTC_LAST; a++)
+ 		m_exception_priority[a] = INTPRI(0, a);
+ }
+ 
+@@ -305,7 +323,7 @@ void sh34_base_device::sh4_exception_recompute() // checks if there is any inter
+ 	if (!m_sh2_state->m_pending_irq || ((m_sh2_state->sr & BL) && m_exception_requesting[SH4_INTC_NMI] == 0))
+ 		return;
+ 	int z = (m_sh2_state->sr >> 4) & 15;
+-	for (int a = 0; a <= SH4_INTC_ROVI; a++)
++	for (int a = 0; a <= SH4_INTC_LAST; a++)
+ 	{
+ 		if (m_exception_requesting[a])
+ 		{
+diff --git a/src/devices/cpu/sh/sh7709s.cpp b/src/devices/cpu/sh/sh7709s.cpp
+index d4ff29d..71efce9 100644
+--- a/src/devices/cpu/sh/sh7709s.cpp
++++ b/src/devices/cpu/sh/sh7709s.cpp
+@@ -69,9 +69,56 @@ DEFINE_DEVICE_TYPE(SH7709S, sh7709s_device, "sh7709s", "Hitachi SH7709S")
+ 
+ sh7709s_device::sh7709s_device(const machine_config& mconfig, const char* tag, device_t* owner, uint32_t clock, endianness_t endianness)
+ 	: sh3_base_device(mconfig, SH7709S, tag, owner, clock, endianness)
++	, m_scif(*this, { "scif1", "scif2" })
++	, m_sci(*this, "sci")
+ {
+ }
+ 
++void sh7709s_device::device_add_mconfig(machine_config &config)
++{
++	// Pphi: the peripheral clock is at most Iphi / 4, and that is what the RS7000 firmware's SCBRR values need
++	// to give exactly 31250 baud for MIDI
++	SH7709S_SCIF(config, m_scif[0], DERIVED_CLOCK(1, 4));
++	m_scif[0]->write_irq().set([this](uint8_t mask) { scif_irq_w(0, mask); });
++
++	SH7709S_SCIF(config, m_scif[1], DERIVED_CLOCK(1, 4));
++	m_scif[1]->write_irq().set([this](uint8_t mask) { scif_irq_w(1, mask); });
++
++	SH7709S_SCI(config, m_sci, DERIVED_CLOCK(1, 4));
++	m_sci->write_irq().set([this](uint8_t mask) { sci_irq_w(mask); });
++}
++
++// SCI: ERI / RXI / TXI / TEI as levels, priority IPRB[7:4]
++void sh7709s_device::sci_irq_w(uint8_t mask)
++{
++	static constexpr int exception[4] = { SH4_INTC_SCI1ERI, SH4_INTC_SCI1RXI, SH4_INTC_SCI1TXI, SH4_INTC_SCI1TEI };
++
++	for (int i = 0; i < 4; i++)
++	{
++		if (BIT(mask, i))
++			sh4_exception_request(exception[i]);
++		else
++			sh4_exception_unrequest(exception[i]);
++	}
++}
++
++// The SCIF interrupt outputs are levels: request while asserted, withdraw when the source clears
++void sh7709s_device::scif_irq_w(int channel, uint8_t mask)
++{
++	static constexpr int exception[2][4] = {
++		{ SH4_INTC_SCIF1ERI, SH4_INTC_SCIF1RXI, SH4_INTC_SCIF1BRI, SH4_INTC_SCIF1TXI },
++		{ SH4_INTC_SCIF2ERI, SH4_INTC_SCIF2RXI, SH4_INTC_SCIF2BRI, SH4_INTC_SCIF2TXI }
++	};
++
++	for (int i = 0; i < 4; i++)
++	{
++		if (BIT(mask, i))
++			sh4_exception_request(exception[channel][i]);
++		else
++			sh4_exception_unrequest(exception[channel][i]);
++	}
++}
++
+ void sh7709s_device::device_reset()
+ {
+ 	sh3_base_device::device_reset();
+@@ -783,12 +830,15 @@ void sh7709s_device::sh3_register_map(address_map& map)
+ 	dmac_7709_map(map);
+ 	tmu_map(map);
+ 	sci_7709_map(map);
++	// the console SCI is a device of its own, over the base class's logging stubs (SCSCMR at +0xc stays a stub)
++	map(0xfffffe80, 0xfffffe8b).m(m_sci, FUNC(sh7709s_sci_device::map));
+ 	cmt_7709_map(map);
+ 	ad_7709_map(map);
+ 	da_7709_map(map);
+ 	port_7709_map(map);
+-	irda_7709_map(map);
+-	scif_7709_map(map);
++	// the two SCIF channels are devices of their own (the base class only has logging stubs for them)
++	map(0x04000140, 0x0400014f).m(m_scif[0], FUNC(sh7709s_scif_device::map));
++	map(0x04000150, 0x0400015f).m(m_scif[1], FUNC(sh7709s_scif_device::map));
+ 	udi_7709s_map(map);
+ 	cache_7709s_map(map);
+ }
+diff --git a/src/devices/cpu/sh/sh7709s.h b/src/devices/cpu/sh/sh7709s.h
+index d5f00a3..c83a5f8 100644
+--- a/src/devices/cpu/sh/sh7709s.h
++++ b/src/devices/cpu/sh/sh7709s.h
+@@ -5,6 +5,8 @@
+ #define MAME_CPU_SH_SH7709S_H
+ 
+ #include "sh4.h"
++#include "sh7709s_scif.h"
++#include "sh7709s_sci.h"
+ 
+ // When enabled switches from icache sampling + heuristic to full icache tracking
+ // Heavy on CPU usage but useful for debugging icache penalties if your cpu can handle it
+@@ -29,6 +31,15 @@ public:
+ 
+ 	void update_access_cycles(uint32_t address, bool write);
+ 
++	// On-chip SCIF channels: 0 = SCIF1 at 0xA4000140 (RXD1/TXD1), 1 = SCIF2 at 0xA4000150 (RXD2/TXD2).
++	// The peripheral clock is taken as the CPU clock / 4.
++	template <int Ch> auto scif_txd_cb() { return m_scif[Ch].lookup()->write_txd(); }
++	template <int Ch> void scif_rxd_w(int state) { m_scif[Ch]->rx_w(state); }
++
++	// On-chip SCI channel 0 at 0xFFFFFE80, the debug console (TXD0/RXD0 on the SCPT pins).  Pphi = CPU clock / 4.
++	auto sci_txd_cb() { return m_sci.lookup()->write_txd(); }
++	void sci_rxd_w(int state) { m_sci->rx_w(state); }
++
+ #if SH7709S_ICACHE_TRACKING_HEAVY
+ 	void drc_update_icache();
+ 	bool generate_opcode(drcuml_block& block, compiler_state& compiler, const opcode_desc* desc, uint32_t ovrpc) override;
+@@ -36,6 +47,7 @@ public:
+ 
+ protected:
+ 	virtual void sh3_register_map(address_map& map) override ATTR_COLD;
++	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
+ 	virtual void device_start() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
+ 
+@@ -67,6 +79,12 @@ private:
+ 	uint64_t m_last_op_cycle_count; // Track the last cycle we did a memory operation for background accounting
+ 	bool m_cache_port_free;
+ 
++	required_device_array<sh7709s_scif_device, 2> m_scif;
++	required_device<sh7709s_sci_device> m_sci;
++
++	void scif_irq_w(int channel, uint8_t mask);
++	void sci_irq_w(uint8_t mask);
++
+ 	bool cache_access(uint32_t address, bool write);
+ 	uint32_t access_penalty(uint32_t address, bool write);
+ 

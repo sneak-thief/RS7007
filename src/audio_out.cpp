@@ -1,0 +1,562 @@
+#include "rs7000swp/audio_out.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
+#define RS7K_POSIX 1
+#endif
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <mmsystem.h>                     // timeBeginPeriod (winmm)
+#include <initguid.h>                     // the WASAPI GUIDs and property keys below are defined in this file
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <mmreg.h>
+#include <ks.h>
+#include <ksmedia.h>
+#define RS7K_WASAPI 1
+#endif
+
+namespace rs7000swp {
+
+// ---------------------------------------------------------------------------------------------- ring
+AudioRing::AudioRing(size_t capacity_frames) : cap_(capacity_frames), buf_(capacity_frames * 2, 0) {}
+
+size_t AudioRing::size() const {
+    return size_t(w_.load(std::memory_order_acquire) - r_.load(std::memory_order_acquire));
+}
+
+size_t AudioRing::push(const int16_t* lr, size_t frames) {
+    const uint64_t w = w_.load(std::memory_order_relaxed), r = r_.load(std::memory_order_acquire);
+    const size_t n = std::min(frames, cap_ - size_t(w - r));
+    for (size_t i = 0; i < n; ++i) {
+        const size_t k = size_t((w + i) % cap_) * 2;
+        buf_[k] = lr[2 * i]; buf_[k + 1] = lr[2 * i + 1];
+    }
+    w_.store(w + n, std::memory_order_release);
+    return n;
+}
+
+size_t AudioRing::pop(int16_t* lr, size_t frames) {
+    const uint64_t r = r_.load(std::memory_order_relaxed), w = w_.load(std::memory_order_acquire);
+    const size_t n = std::min(frames, size_t(w - r));
+    for (size_t i = 0; i < n; ++i) {
+        const size_t k = size_t((r + i) % cap_) * 2;
+        lr[2 * i] = buf_[k]; lr[2 * i + 1] = buf_[k + 1];
+    }
+    r_.store(r + n, std::memory_order_release);
+    return n;
+}
+
+void apply_gain(int16_t* lr, size_t samples, float gain) {
+    if (gain >= 0.9999f) return;
+    for (size_t i = 0; i < samples; ++i) {
+        const float v = std::round(lr[i] * gain);
+        lr[i] = int16_t(std::max(-32768.f, std::min(32767.f, v)));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- base
+struct AudioOutput::Thread { std::thread t; };
+
+AudioOutput::AudioOutput(size_t ring_frames, size_t block_frames, size_t target_frames)
+    : ring_(ring_frames), block_(block_frames), target_(target_frames) {}
+
+AudioOutput::~AudioOutput() { close(false); }
+
+void AudioOutput::start() {
+    running_ = true;
+    thread_.reset(new Thread);
+    thread_->t = std::thread([this] { thread_main(); });
+}
+
+void AudioOutput::push(const int16_t* lr, size_t frames) {
+    frames_in_ += frames;
+    const size_t n = ring_.push(lr, frames);
+    if (n < frames) dropped_ += frames - n;
+}
+
+void AudioOutput::thread_main() {
+    std::vector<int16_t> block(block_ * 2);
+    // Start playing only once the emulator has queued the latency target: before that the device is not fed at all.
+    // Otherwise the first audio blocks of a run, which arrive while the emulator is still starting up (wave image,
+    // first JIT translations), drain the ring at once and count as underruns although nothing is behind.
+    bool primed = false;
+    for (;;) {
+        const bool stopping = stop_.load();
+        if (stopping && (!drain_.load() || ring_.size() == 0)) break;
+        if (!primed && !stopping) {
+            if (ring_.size() < std::max<size_t>(target_, block_)) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
+            primed = true;
+        }
+        if (!stopping && ring_.size() < block_ && buffered_seconds() > 0.015) {   // not due yet: wait for the emulator
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        const size_t n = ring_.pop(block.data(), block_);
+        if (n) started_audio_ = true;
+        if (n < block_) {
+            std::fill(block.begin() + long(n * 2), block.end(), int16_t(0));
+            silence_ += block_ - n;
+            if (started_audio_ && !stopping) underruns_++;
+        }
+        if (!write(block.data(), block_)) { errors_++; failed_ = true; break; }
+        played_ += block_;
+    }
+    if (!failed_ && drain_.load()) drain_device();
+    running_ = false;
+}
+
+void AudioOutput::close(bool drain) {
+    if (!thread_) return;
+    drain_ = drain;
+    stop_ = true;
+    if (thread_->t.joinable()) thread_->t.join();
+    thread_.reset();
+}
+
+AudioOutput::Stats AudioOutput::stats() const {
+    Stats s;
+    s.frames_in = frames_in_; s.frames_dropped = dropped_; s.frames_played = played_;
+    s.silence_frames = silence_; s.underruns = underruns_; s.device_errors = errors_;
+    return s;
+}
+
+// ---------------------------------------------------------------------------------------------- null
+namespace {
+constexpr size_t kBlock = AudioOutput::kRate / 100;               // 10 ms
+
+// How far a writer that started at t0 and has written `written` frames is ahead of the real-time clock (>= 0).
+double ahead_of_clock(bool begun, std::chrono::steady_clock::time_point t0, uint64_t written) {
+    if (!begun) return 0;
+    const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return std::max(0.0, double(written) / AudioOutput::kRate - el);
+}
+constexpr size_t kRing = AudioOutput::kRate * 2;                  // 2 s
+
+class NullOutput : public AudioOutput {
+public:
+    NullOutput(size_t target) : AudioOutput(kRing, kBlock, target) { desc_ = "null (real-time clock, no sound)"; }
+    bool open() { start(); return true; }
+    ~NullOutput() override { close(false); }
+protected:
+    bool write(const int16_t*, size_t frames) override {
+        using clk = std::chrono::steady_clock;
+        if (!begun_) { t0_ = clk::now(); begun_ = true; }
+        written_ += frames;
+        std::this_thread::sleep_until(t0_ + std::chrono::microseconds(written_ * 1000000 / kRate));
+        return true;
+    }
+    double buffered_seconds() override { return ahead_of_clock(begun_, t0_, written_); }
+private:
+    bool begun_ = false;
+    std::chrono::steady_clock::time_point t0_;
+    uint64_t written_ = 0;
+};
+
+#ifdef RS7K_POSIX
+// ---------------------------------------------------------------------------------------------- command pipe
+class CommandOutput : public AudioOutput {
+public:
+    CommandOutput(size_t target) : AudioOutput(kRing, kBlock, target) {}
+    ~CommandOutput() override {
+        close(false);
+        if (pipe_) ::pclose(pipe_);
+    }
+    bool open(const std::string& cmd, unsigned latency_ms, std::string* err) {
+        std::signal(SIGPIPE, SIG_IGN);                 // a player that exits must not kill the emulator
+        pipe_ = ::popen(cmd.c_str(), "w");
+        if (!pipe_) { if (err) *err = "cannot start: " + cmd; return false; }
+#ifdef F_SETPIPE_SZ
+        // A default pipe holds ~370 ms of audio; shrink it towards half the latency target (the kernel rounds up
+        // to a page, so this is a best effort).
+        const int want = int(std::max<size_t>(4096, size_t(latency_ms) * kRate * 4 / 2000));
+        (void)::fcntl(fileno(pipe_), F_SETPIPE_SZ, want);
+#endif
+        desc_ = "command: " + cmd;
+        prime_ = size_t(latency_ms) * kRate / 2000;
+        start();
+        return true;
+    }
+protected:
+    // The player normally clocks this thread by blocking the pipe, but a command that reads as fast as it can
+    // (a file, a network tool) would let it race; so writes are also held to the real-time rate, at most half the
+    // latency ahead (which keeps the player's own buffer primed).
+    bool write(const int16_t* lr, size_t frames) override {
+        using clk = std::chrono::steady_clock;
+        if (!begun_) { t0_ = clk::now(); begun_ = true; }
+        if (written_ > prime_)
+            std::this_thread::sleep_until(t0_ + std::chrono::microseconds((written_ - prime_) * 1000000 / kRate));
+        written_ += frames;
+        unsigned char b[kBlock * 4];
+        const size_t n = std::min(frames, kBlock);
+        for (size_t i = 0; i < n * 2; ++i) { b[2 * i] = uint8_t(lr[i]); b[2 * i + 1] = uint8_t(uint16_t(lr[i]) >> 8); }
+        if (std::fwrite(b, 4, n, pipe_) != n || std::fflush(pipe_) != 0) {
+            error_ = std::string("audio command stopped accepting data (") + std::strerror(errno) + ")";
+            return false;
+        }
+        return true;
+    }
+    double buffered_seconds() override { return ahead_of_clock(begun_, t0_, written_); }
+private:
+    FILE* pipe_ = nullptr;
+    bool begun_ = false;
+    std::chrono::steady_clock::time_point t0_;
+    uint64_t written_ = 0;
+    size_t prime_ = 0;
+};
+
+// ---------------------------------------------------------------------------------------------- PulseAudio
+// The few libpulse-simple declarations needed, so no headers are required (the ABI has been stable since 0.9).
+struct pa_simple;
+struct PaSampleSpec { int format; uint32_t rate; uint8_t channels; };
+struct PaBufferAttr { uint32_t maxlength, tlength, prebuf, minreq, fragsize; };
+constexpr int kPaSampleS16LE = 3, kPaStreamPlayback = 1;
+using pa_simple_new_t = pa_simple* (*)(const char*, const char*, int, const char*, const char*, const PaSampleSpec*,
+                                       const void*, const PaBufferAttr*, int*);
+using pa_simple_write_t = int (*)(pa_simple*, const void*, size_t, int*);
+using pa_simple_drain_t = int (*)(pa_simple*, int*);
+using pa_simple_free_t = void (*)(pa_simple*);
+using pa_strerror_t = const char* (*)(int);
+using pa_simple_get_latency_t = uint64_t (*)(pa_simple*, int*);
+
+class PulseOutput : public AudioOutput {
+public:
+    PulseOutput(size_t target) : AudioOutput(kRing, kBlock, target) {}
+    ~PulseOutput() override {
+        close(false);
+        if (s_ && free_) free_(s_);
+        if (lib_) ::dlclose(lib_);
+    }
+    bool open(const std::string& sink, unsigned latency_ms, std::string* err) {
+        lib_ = ::dlopen("libpulse-simple.so.0", RTLD_NOW | RTLD_GLOBAL);
+        if (!lib_) {
+            if (err) *err = "libpulse-simple.so.0 not found (install the libpulse0 package), or use --audio cmd:... / browser";
+            return false;
+        }
+        auto sym = [&](const char* n) { return ::dlsym(lib_, n); };
+        new_ = reinterpret_cast<pa_simple_new_t>(sym("pa_simple_new"));
+        write_ = reinterpret_cast<pa_simple_write_t>(sym("pa_simple_write"));
+        pa_drain_ = reinterpret_cast<pa_simple_drain_t>(sym("pa_simple_drain"));
+        free_ = reinterpret_cast<pa_simple_free_t>(sym("pa_simple_free"));
+        strerror_ = reinterpret_cast<pa_strerror_t>(sym("pa_strerror"));   // lives in libpulse, loaded as a dependency
+        latency_ = reinterpret_cast<pa_simple_get_latency_t>(sym("pa_simple_get_latency"));
+        if (!new_ || !write_ || !free_) { if (err) *err = "libpulse-simple.so.0 lacks the pa_simple_* functions"; return false; }
+        PaSampleSpec ss{kPaSampleS16LE, kRate, uint8_t(kChannels)};
+        const uint32_t none = 0xFFFFFFFFu;
+        // Half of the latency in the server's buffer, the other half is the ring's target.
+        PaBufferAttr attr{none, uint32_t(size_t(latency_ms) * kRate * 4 / 2000), none, none, none};
+        int e = 0;
+        s_ = new_(nullptr, "RS7000 emulator", kPaStreamPlayback, sink.empty() ? nullptr : sink.c_str(), "SWP30 output",
+                  &ss, nullptr, &attr, &e);
+        if (!s_) {
+            if (err) {
+                *err = std::string("cannot connect to the PulseAudio server: ") + (strerror_ ? strerror_(e) : "error " + std::to_string(e));
+                const char* ps = std::getenv("PULSE_SERVER");
+                if (!ps) *err += " (PULSE_SERVER is not set; under WSL2 it is normally unix:/mnt/wslg/PulseServer)";
+            }
+            return false;
+        }
+        desc_ = "PulseAudio" + (sink.empty() ? std::string(" (default sink)") : " sink " + sink);
+        start();
+        return true;
+    }
+protected:
+    bool write(const int16_t* lr, size_t frames) override {
+        int e = 0;
+        if (write_(s_, lr, frames * 4, &e) < 0) {      // the server's native byte order is fine: S16LE on x86/ARM hosts
+            error_ = std::string("PulseAudio write failed: ") + (strerror_ ? strerror_(e) : std::to_string(e));
+            return false;
+        }
+        return true;
+    }
+    void drain_device() override { int e = 0; if (pa_drain_) pa_drain_(s_, &e); }
+    double buffered_seconds() override {
+        if (!latency_) return 0;
+        int e = 0;
+        const uint64_t us = latency_(s_, &e);
+        return us == uint64_t(-1) ? 0 : double(us) / 1e6;
+    }
+private:
+    void* lib_ = nullptr;
+    pa_simple* s_ = nullptr;
+    pa_simple_new_t new_ = nullptr;
+    pa_simple_write_t write_ = nullptr;
+    pa_simple_drain_t pa_drain_ = nullptr;
+    pa_simple_free_t free_ = nullptr;
+    pa_strerror_t strerror_ = nullptr;
+    pa_simple_get_latency_t latency_ = nullptr;
+};
+#endif
+#ifdef RS7K_WASAPI
+// ---------------------------------------------------------------------------------------------- WASAPI (Windows)
+// Shared-mode WASAPI on the default render device (or the first device whose name contains the text after
+// "wasapi:").  The stream is 44.1 kHz 16-bit stereo; Windows converts it to the device's mix format
+// (AUTOCONVERTPCM), so a 48 kHz device works too.  Event-driven: write() waits on the device's buffer event, so the
+// audio thread, and through the ring the emulator, run on the sound card's clock.
+DEFINE_GUID(kClsidMMDeviceEnumerator, 0xBCDE0395, 0xE52F, 0x467C, 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E);
+DEFINE_GUID(kIidIMMDeviceEnumerator, 0xA95664D2, 0x9614, 0x4F35, 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6);
+DEFINE_GUID(kIidIAudioClient, 0x1CB9AD4C, 0xDBFA, 0x4C32, 0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2);
+DEFINE_GUID(kIidIAudioRenderClient, 0xF294ACFC, 0x3146, 0x4483, 0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2);
+DEFINE_GUID(kSubtypePcm, 0x00000001, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
+#ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+#define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
+#endif
+#ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
+#define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
+#endif
+
+std::string hr_text(HRESULT hr) {
+    char b[32];
+    std::snprintf(b, sizeof b, "0x%08lX", static_cast<unsigned long>(hr));
+    char m[256] = {0};
+    FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, DWORD(hr), 0, m, sizeof m, nullptr);
+    std::string t(m);
+    while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ' || t.back() == '.')) t.pop_back();
+    return t.empty() ? std::string(b) : t + " (" + b + ")";
+}
+std::string narrow(const wchar_t* w) {
+    if (!w) return std::string();
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string s(size_t(n > 0 ? n - 1 : 0), '\0');
+    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    return s;
+}
+std::string lower_ascii(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c + 32); return s; }
+template <class T> void release(T*& p) { if (p) { p->Release(); p = nullptr; } }
+
+// The friendly names of the active render devices (for the error message when a name does not match).
+std::vector<std::pair<std::string, IMMDevice*>> render_devices(IMMDeviceEnumerator* en) {
+    std::vector<std::pair<std::string, IMMDevice*>> out;
+    IMMDeviceCollection* col = nullptr;
+    if (FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col))) return out;
+    UINT n = 0;
+    col->GetCount(&n);
+    for (UINT i = 0; i < n; ++i) {
+        IMMDevice* d = nullptr;
+        if (FAILED(col->Item(i, &d))) continue;
+        std::string name = "device " + std::to_string(i);
+        IPropertyStore* ps = nullptr;
+        if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &ps))) {
+            PROPVARIANT v;
+            PropVariantInit(&v);
+            if (SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) name = narrow(v.pwszVal);
+            PropVariantClear(&v);
+            ps->Release();
+        }
+        out.push_back({name, d});
+    }
+    col->Release();
+    return out;
+}
+
+class WasapiOutput : public AudioOutput {
+public:
+    WasapiOutput(size_t target) : AudioOutput(kRing, kBlock, target) {}
+    ~WasapiOutput() override {
+        close(false);
+        if (client_) client_->Stop();
+        release(render_); release(client_); release(device_); release(enum_);
+        if (event_) CloseHandle(event_);
+        if (com_) CoUninitialize();
+    }
+    bool open(const std::string& want, unsigned latency_ms, std::string* err) {
+        auto fail = [&](const std::string& what, HRESULT hr) { if (err) *err = "WASAPI: " + what + ": " + hr_text(hr); return false; };
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        com_ = SUCCEEDED(hr);                       // S_FALSE = already initialised on this thread (still balanced)
+        hr = CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator, reinterpret_cast<void**>(&enum_));
+        if (FAILED(hr)) return fail("no device enumerator", hr);
+        std::string name;
+        if (want.empty()) {
+            hr = enum_->GetDefaultAudioEndpoint(eRender, eConsole, &device_);
+            if (FAILED(hr)) return fail("no default output device", hr);
+            for (auto& d : render_devices(enum_)) {     // only for the description
+                LPWSTR a = nullptr, b = nullptr;
+                if (SUCCEEDED(d.second->GetId(&a)) && SUCCEEDED(device_->GetId(&b)) && wcscmp(a, b) == 0) name = d.first;
+                CoTaskMemFree(a); CoTaskMemFree(b);
+                d.second->Release();
+            }
+        } else {
+            std::string names;
+            for (auto& d : render_devices(enum_)) {
+                if (!device_ && lower_ascii(d.first).find(lower_ascii(want)) != std::string::npos) { device_ = d.second; name = d.first; continue; }
+                names += "\n    " + d.first;
+                d.second->Release();
+            }
+            if (!device_) { if (err) *err = "WASAPI: no output device matches '" + want + "'; the devices are:" + (names.empty() ? std::string(" (none)") : names); return false; }
+        }
+        hr = device_->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client_));
+        if (FAILED(hr)) return fail("cannot open the device", hr);
+
+        WAVEFORMATEXTENSIBLE f{};
+        f.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        f.Format.nChannels = kChannels;
+        f.Format.nSamplesPerSec = kRate;
+        f.Format.wBitsPerSample = 16;
+        f.Format.nBlockAlign = kChannels * 2;
+        f.Format.nAvgBytesPerSec = kRate * f.Format.nBlockAlign;
+        f.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+        f.Samples.wValidBitsPerSample = 16;
+        f.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+        f.SubFormat = kSubtypePcm;
+        // Half of the latency in the device buffer, the other half is the ring's target (as for PulseAudio).
+        const REFERENCE_TIME buffer = REFERENCE_TIME(latency_ms) * 10000 / 2;
+        hr = client_->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                 AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                 buffer, 0, reinterpret_cast<WAVEFORMATEX*>(&f), nullptr);
+        if (FAILED(hr)) return fail("cannot start a 44.1 kHz stereo stream", hr);
+        event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!event_ || FAILED(hr = client_->SetEventHandle(event_))) return fail("SetEventHandle", hr);
+        if (FAILED(hr = client_->GetBufferSize(&buffer_frames_))) return fail("GetBufferSize", hr);
+        if (FAILED(hr = client_->GetService(kIidIAudioRenderClient, reinterpret_cast<void**>(&render_)))) return fail("no render client", hr);
+        REFERENCE_TIME def = 0, min = 0;
+        client_->GetDevicePeriod(&def, &min);
+        char d[160];
+        std::snprintf(d, sizeof d, " (WASAPI shared, buffer %.1f ms, device period %.1f ms)", buffer_frames_ * 1000.0 / kRate, def / 10000.0);
+        desc_ = (name.empty() ? std::string("default output") : name) + d;
+        if (FAILED(hr = client_->Start())) return fail("Start", hr);
+        start();
+        return true;
+    }
+protected:
+    bool write(const int16_t* lr, size_t frames) override {
+        if (!thread_com_) {
+            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            thread_com_ = true;
+            // Windows' multimedia scheduler (MMCSS) "Pro Audio" class: this thread is then not held up by ordinary
+            // programs, as in audio software.  avrt.dll is loaded by name so a system without it still runs.
+            if (HMODULE av = LoadLibraryW(L"avrt.dll")) {
+                using set_t = HANDLE (WINAPI*)(LPCWSTR, LPDWORD);
+                if (auto set = reinterpret_cast<set_t>(reinterpret_cast<void*>(GetProcAddress(av, "AvSetMmThreadCharacteristicsW")))) {
+                    DWORD task = 0;
+                    mmcss_ = set(L"Pro Audio", &task) != nullptr;
+                }
+            }
+            if (!mmcss_) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        }
+        while (frames) {
+            UINT32 pad = 0;
+            HRESULT hr = client_->GetCurrentPadding(&pad);
+            if (FAILED(hr)) { error_ = "WASAPI: " + hr_text(hr); return false; }
+            const size_t room = buffer_frames_ > pad ? buffer_frames_ - pad : 0;
+            if (room == 0) {
+                if (WaitForSingleObject(event_, 200) == WAIT_TIMEOUT && ++timeouts_ > 25) { error_ = "WASAPI: the device stopped taking audio"; return false; }
+                continue;
+            }
+            timeouts_ = 0;
+            const size_t n = std::min(room, frames);
+            BYTE* dst = nullptr;
+            if (FAILED(hr = render_->GetBuffer(UINT32(n), &dst))) { error_ = "WASAPI: " + hr_text(hr); return false; }
+            std::memcpy(dst, lr, n * 4);
+            render_->ReleaseBuffer(UINT32(n), 0);
+            lr += n * 2;
+            frames -= n;
+        }
+        return true;
+    }
+    void drain_device() override {
+        for (int i = 0; i < 200; ++i) {
+            UINT32 pad = 0;
+            if (FAILED(client_->GetCurrentPadding(&pad)) || pad == 0) break;
+            Sleep(5);
+        }
+    }
+    double buffered_seconds() override {
+        UINT32 pad = 0;
+        return client_ && SUCCEEDED(client_->GetCurrentPadding(&pad)) ? double(pad) / kRate : 0;
+    }
+private:
+    bool com_ = false, thread_com_ = false, mmcss_ = false;
+    IMMDeviceEnumerator* enum_ = nullptr;
+    IMMDevice* device_ = nullptr;
+    IAudioClient* client_ = nullptr;
+    IAudioRenderClient* render_ = nullptr;
+    HANDLE event_ = nullptr;
+    UINT32 buffer_frames_ = 0;
+    int timeouts_ = 0;
+};
+#endif
+}  // namespace
+
+std::unique_ptr<AudioOutput> AudioOutput::open(const std::string& spec, unsigned latency_ms, std::string* err) {
+    latency_ms = std::max(20u, std::min(2000u, latency_ms));
+    const size_t target = std::max<size_t>(kBlock, size_t(latency_ms) * kRate / 2000);   // half the latency in the ring
+    if (spec == "null") {
+        std::unique_ptr<NullOutput> o(new NullOutput(target));
+        o->open();
+        return o;
+    }
+#ifdef RS7K_POSIX
+    if (spec == "pulse" || spec.rfind("pulse:", 0) == 0) {
+        std::unique_ptr<PulseOutput> o(new PulseOutput(target));
+        if (!o->open(spec.size() > 6 ? spec.substr(6) : std::string(), latency_ms, err)) return nullptr;
+        return o;
+    }
+    if (spec.rfind("cmd:", 0) == 0 && spec.size() > 4) {
+        std::unique_ptr<CommandOutput> o(new CommandOutput(target));
+        if (!o->open(spec.substr(4), latency_ms, err)) return nullptr;
+        return o;
+    }
+#endif
+#ifdef RS7K_WASAPI
+    if (spec == "wasapi" || spec.rfind("wasapi:", 0) == 0 || spec == "default") {
+        std::unique_ptr<WasapiOutput> o(new WasapiOutput(target));
+        if (!o->open(spec.rfind("wasapi:", 0) == 0 ? spec.substr(7) : std::string(), latency_ms, err)) return nullptr;
+        return o;
+    }
+    if (err) *err = "unknown audio device '" + spec + "' (on Windows use wasapi, wasapi:NAME or null)";
+    return nullptr;
+#endif
+    if (err) *err = "unknown audio device '" + spec + "' (use pulse, pulse:SINK, cmd:COMMAND or null)";
+    return nullptr;
+}
+
+void use_fine_timer() {
+#if defined(_WIN32)
+    static bool done = false;
+    if (done) return;
+    done = true;
+    if (timeBeginPeriod(1) == TIMERR_NOERROR) std::atexit([] { timeEndPeriod(1); });
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------- pacer
+void RealtimePacer::reset(double emulated_s) {
+    t0_ = clk::now();
+    e0_ = emulated_s;
+    started_ = true;
+}
+
+double RealtimePacer::wait(double emulated_s) {
+    if (!started_) { reset(emulated_s); return 0; }
+    const auto now = clk::now();
+    const double wall = std::chrono::duration<double>(now - t0_).count();
+    const double ahead = (emulated_s - e0_) - wall;
+    if (ahead > lead_ + 0.005) {                          // 5 ms of hysteresis: fewer, longer sleeps
+        const double s = ahead - lead_;
+        std::this_thread::sleep_for(std::chrono::duration<double>(s));
+        return s;
+    }
+    if (-ahead > max_behind_) { t0_ = now; e0_ = emulated_s; ++slips_; }
+    return 0;
+}
+
+}  // namespace rs7000swp

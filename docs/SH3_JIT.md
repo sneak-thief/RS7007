@@ -1,0 +1,85 @@
+# SH-3 block JIT
+
+`src/sh3_jit.cpp` / `include/rs7000lcd/sh3_jit.hpp`: the SH-3 core translates code blocks to x86-64 machine code. It is
+a port of the design of S-MU2000's SH-2 JIT (`src/mame/cpu/sh2_jit.cpp`, BSD-3-Clause, tarboh) and uses its assembler
+and executable-memory helpers unchanged (`third_party/s-mu2000/src/compat/x64asm.h`, `exec_mem.h`).
+
+**Result: the cold boot runs at 6.3x real time instead of 1.34x (interpreter) on the project's 2-vCPU VM, and every
+output is byte-identical**: the same WAV, the same LCD PNG and the same console/statistics log as the interpreter and
+as the previous release (only the `speed:`/`jit:` lines differ).
+
+| 460 M instructions (11.5 s of unit time), cold boot + 3 key presses | wall time | x real time | CPU time |
+|---|---|---|---|
+| previous release (interpreter) | 10.37 s | 1.11x | 9.96 s |
+| this release, `--no-jit` (interpreter; TRAPA no longer thrown, see below) | 8.59 s | 1.34x | 8.19 s |
+| this release, JIT (default) | 1.84 s | **6.26x** | 1.54 s |
+
+## Switches
+
+* On by default on x86-64 hosts (Linux, WSL2, macOS Intel, Windows x64). Other hosts (e.g. arm64) use the interpreter.
+* `rs7000_boot --no-jit`, or `RS7000_JIT=0` in the environment, runs the interpreter only (for A/B checks).
+* `Sh3Cpu::set_jit(bool)`, `jit_on()`, `jit_stats()`. The harness prints a `jit:` line after `speed:`.
+* The JIT is not used while hooks or breakpoints are set (`--pc-log`, `--break`), while a bus logger is set, or while
+  the MMU is on (MMUCR.AT); the interpreter runs then. The RS7000 OS never turns the MMU on.
+
+## What is taken from S-MU2000, and what had to change
+
+| S-MU2000 SH-2 JIT | SH-3 JIT here | Why |
+|---|---|---|
+| Blocks up to a branch, max 48 instructions | Up to a branch, a 4 KB page end or 64 instructions | Pages are the unit of invalidation |
+| Common instructions emitted directly, the rest call the interpreter's `execute_one` | Same: ~75 instruction forms native (moves, ALU, compares, shifts, T-bit ops, MAC-register moves, every MOV addressing mode, PC-relative loads, stack push/pop of PR/MACH/MACL/GBR, BT/BF, BRA/BSR/JMP/JSR/RTS/BRAF/BSRF with their delay slot); everything else calls `Sh3Jit::exec_one` = `Sh3Cpu::exec` for that one instruction | |
+| Delay slots always interpreted | Delay slots native when the slot instruction is (target and PR taken/written before the slot, as `Sh3Cpu::exec` does) | Branches are ~20 % of what the OS runs |
+| Only program ROM is translated; never invalidated | SDRAM is translated (the loader copies the OS there); every translated page is **write-watched** on the bus: a store into it goes through `Sh3Bus::access`, which calls the JIT's hook, which drops that page's blocks (also in the middle of the running block, which then returns at once) | The OS runs from RAM |
+| ROM and work RAM read directly | Memory goes through the bus's own fast-path page tables (`Sh3Bus::rd_table/wr_table`): plain RAM/ROM pages directly, anything else (devices, unresolved or watched pages, P4, unaligned, privilege violations) re-runs the whole instruction in the interpreter | One memory model for both |
+| SH-2 exceptions | C++ exceptions (`Sh3Fault`) never unwind through generated code: the slow path re-runs the instruction before any register has been changed, helpers catch everything (non-SH exceptions are carried out and rethrown by `run_block`) | No unwind tables for JIT code |
+| Cycle count | The instruction count is the emulator's clock (devices read it during accesses, `stall()` adds to it). It is exact at every helper call and at every exit; a block only starts if all its instructions start before the `run()` budget ends | Time slices end on exactly the same instruction as in the interpreter |
+| `next_block` chaining stub | Each exit has a cache cell (target pc, block, generation): a hit jumps straight into the next block's body; a miss asks `Sh3Jit::chain_lookup` (already-translated blocks only) and fills the cell. Cells are invalidated together by a generation counter when anything is dropped | ~90 % of block transitions stay in generated code |
+| Interrupts at block boundaries | Interrupt acceptance is checked by `run()` before a block is entered and, after every helper, the block returns if the interrupt controller's generation, SR.MD/RB/BL/IMASK, the MMU, sleep or a stop changed. Native instructions cannot change any of these, so this is exactly the interpreter's check before every instruction | |
+
+## Correctness argument (why the outputs are identical)
+
+* State lives in `Sh3Cpu` at all times (no register caching across instructions), so a helper sees exactly what the
+  interpreter would.
+* A native memory instruction changes nothing until its fast-path checks have passed; otherwise the interpreter runs it,
+  including address errors, P4 core registers, the on-chip INTC window (0xA4000000 must not be plain memory; checked) and
+  every device access.
+* `count_` is caught up (`pending` native instructions) before any helper and at every exit; the slow path's
+  bookkeeping restores the same pending count at its join.
+* `last_pc_`, `cur_pc_`, `cur_op_`, `branch_pc_` are stored at native exits as the interpreter leaves them.
+* Changes behind the bus's back (`Sh3Bus::memory()`, new mappings, fast path switched) bump bus epochs; the JIT flushes.
+  `Sh3Bus::memory_view()` is the new read-only accessor (the harness's periodic SRAM save uses it, so saves do not flush).
+
+## Tests
+
+`tests/jit_tests.cpp` (`ctest`, 13th suite):
+* **Differential fuzzing**: random SH-3 programs (biased to the native set, with every branch kind and delay slot, every
+  memory form, device/unaligned/P1/P2/P4 pointers, SR and bank changes, TRAPA, illegal opcodes, SLEEP, stores into the
+  code) run on a JIT CPU and an interpreter CPU in random time slices (1 to 2000 instructions). After every slice the
+  whole CPU state, TLB, RAM, bus statistics and the device access log (with the instruction count at every access) must
+  match. A device register raises/lowers IRL from inside a block, another one stalls the CPU. 60 programs by default
+  (~10 M instructions); `JIT_FUZZ_PROGRAMS=N` for a soak (1500 programs ran clean).
+* Targeted: self-modifying code in the running block, budgets that end inside a block, an address error inside a block,
+  an interrupt raised by a store inside a block, `memory()` vs `memory_view()`, chaining into a page whose code changed,
+  P4 accesses with RAM mapped behind them, stats and switching off.
+* The suite was checked against planted bugs (a wrong condition code, a wrong count fix-up, a wrong PR, a missed SR
+  check, a missed interrupt check, no chain invalidation, no P4 check, a register written before its store): every
+  planted bug fails it.
+* Plus the existing suites (which now run with the JIT on), `scripts/cold_boot_check.sh`, and the byte-identical cold
+  boot comparison above.
+
+## Also in this change
+
+* `TRAPA` is taken directly instead of being thrown as a C++ exception (the kernel calls TRAPA ~50 000 times per second
+  of unit time; the throw/unwind cost microseconds each and was 24 % of the JIT build's time). Same effect, both modes.
+* `Sh3Cpu`'s constructor and destructor are out of line (the JIT is an incomplete type in the header); `Sh3Cpu` is not
+  copyable (it never was meant to be).
+
+## Not done / limits
+
+* x86-64 only. S-MU2000 also has arm64 and x86-32 back ends (`a64asm.h`); porting the emitter to arm64 is the next step
+  for Apple Silicon hosts.
+* No register allocation: every native instruction loads and stores guest registers in memory. Caching registers
+  across a block would gain more but makes the slow paths and helpers more involved.
+* `LDC Rm,SR`, `RTE`, banked `STC/LDC` and the interrupt entry/exit code run through helpers, and a change of SR.IMASK
+  ends the block (it may let an interrupt in). They are now the largest share of helper calls.
+* Code executed from flash (devices on the bus) and from pages written to more than 64 times is interpreted.

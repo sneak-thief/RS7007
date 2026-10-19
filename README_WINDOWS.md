@@ -1,0 +1,115 @@
+# Native Windows build
+
+The emulator, `smcard` and `scsidisk` build as ordinary 64-bit Windows programs. They need no WSL and no extra DLLs. Live sound goes straight to Windows' own audio system (WASAPI), so the 0.5-1 s delay of WSL's PulseAudio is gone.
+
+Status: first version.
+
+* **Tested so far:** I cross-compiled the build on Linux and ran it under Wine.
+  * All the test programs pass (16 at the time; there are 21 now).
+  * The OS boots and gives the same sound, LCD image and MIDI output as the Linux build, byte for byte.
+  * The browser panel works, including the SmartMedia card.
+  * `--audio wasapi` streamed to a virtual sound device and kept exact real-time pace.
+  * The native panel window (`--panel-native`) passes the same mouse and keyboard checks as on Linux.
+* **Not yet tested:** a real Windows PC with a real sound card or MIDI devices.
+
+## Building it
+
+### From WSL (simplest, using the same zip as the Linux build)
+
+```bash
+sudo apt install mingw-w64 curl     # once
+bash build_rs7000_windows.sh        # unpacks the zip from your Downloads folder, builds, copies the programs to C:\RS7000
+```
+
+The script also downloads SDL2 (the library the panel window uses) the first time and links it into the `.exe`.
+
+Or by hand (leave out `-DSDL2_DIR` to build without the panel window):
+
+```bash
+cmake -S rs7007 -B build-win -DCMAKE_TOOLCHAIN_FILE=rs7007/cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release \
+      -DSDL2_DIR=$PWD/SDL2-2.30.9/x86_64-w64-mingw32/lib/cmake/SDL2
+cmake --build build-win -j"$(nproc)"
+```
+
+The `.exe` files are in `build-win`. With Wine installed (`sudo apt install wine64`), `ctest` in `build-win` runs the tests as Windows programs.
+
+### On Windows itself (MSYS2, not tried yet)
+
+In the "MSYS2 UCRT64" shell, install the compiler, then build:
+
+```bash
+pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-SDL2
+cmake -S rs7007 -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static"
+cmake --build build-win
+```
+
+## Running it
+
+Run it from PowerShell or a Command Prompt, in a folder with your images. Use Windows paths, and put quotes around paths that contain spaces.
+
+With the panel in its own window (no browser):
+
+```bat
+rs7000_boot.exe real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave.bin ^
+    --panel-native --audio wasapi --audio-latency 40 ^
+    --card card.smc --sram-file sram.bin --max 0
+```
+
+Here `real.bin`, `ic93_style.bin`, `wave.bin`, `card.smc` and `sram.bin` stand for your own files. README_NATIVE_PANEL.md describes the window. Closing it ends the run and saves, like Ctrl+C. Add `--midi-in-port` / `--midi-out-a-port` for MIDI (see below).
+
+With the browser panel instead: replace `--panel-native` with `--panel-port 8765 --panel-html rs7000_panel.html`, then open `http://127.0.0.1:8765/` in Chrome or Edge. Both can be used at once.
+
+* **Ctrl+C** stops the emulator and saves the SRAM, card and flash files, as on Linux. Under Wine this worked; on real Windows it is not tried yet.
+* **First run:** Windows SmartScreen or Defender may warn about an unsigned program. Choose "More info, Run anyway".
+* **Firewall:** the emulator only listens on 127.0.0.1, so Windows Firewall should not ask. If it does, local access is enough.
+
+### Sound
+
+| Option | What it does |
+|---|---|
+| `--audio wasapi` | Plays to the default Windows output device. |
+| `--audio "wasapi:Speakers"` | Plays to the first device whose name contains that text (case-insensitive). A name that matches nothing prints the list of devices. |
+| `--audio-latency MS` | The total queue, 100 ms by default. Half of it sits in the Windows device buffer, half in the emulator. 20-40 ran without dropouts in testing (after start-up). If you hear crackles, raise it. |
+| `--audio null` | No sound, but the emulator still runs in real time. |
+
+* **Pacing:** with `--audio wasapi`, the emulator runs on the sound card's clock, so there is no drift.
+* **Start-up dropouts are normal:** a few underruns while the OS boots are reported once as "while starting up". Only later ones mean your PC is not keeping up.
+* **Timing on Windows:** the emulator asks Windows for 1 ms timer precision and runs its audio thread in Windows' "Pro Audio" scheduling class. Without the 1 ms timers, every short wait lasted up to 15.6 ms. That emptied small audio queues, and it was why anything under about 70 ms broke up.
+* **Rate conversion:** Windows converts the 44.1 kHz output to your device's rate (usually 48 kHz).
+* **Don't use both outputs at once:** use either `--audio wasapi` or the page's Sound button. Both together play the sound twice: the page's copy goes through the browser and arrives a little later.
+* **`pulse` and `cmd:` don't exist on Windows.**
+
+### MIDI
+
+`rs7000_boot.exe --midi-list` prints the computer's MIDI ports. Connect them with these options, giving the number or part of the name:
+
+| Option | Connects |
+|---|---|
+| `--midi-in-port "UM-ONE"` | that port to the RS7000's MIDI IN. MIDI CC Pickup applies to it. |
+| `--midi-out-a-port 1` | the RS7000's MIDI OUT A to that port. |
+| `--midi-out-b-port ...` | MIDI OUT B to that port. |
+
+A port another program has open (a DAW, for example) can't be opened.
+
+### Cards and disks
+
+These work the same as on Linux:
+
+```bat
+smcard.exe new MyFolder card.smc --mb 64
+scsidisk.exe new MyFolder disk.img --mb 500 --label RS7000
+rs7000_boot.exe ... --card card.smc --scsi 0=disk.img
+```
+
+Windows file names ignore case. On Linux, two host folders called `SONG` and `song` stay separate on the card (the second becomes `SONG~1`). On Windows they are the same folder.
+
+## What changed for Windows
+
+* **Sockets:** the WebSocket server (`src/ws_server.cpp`) uses Winsock on Windows. The rest of the code is unchanged.
+* **Sound:** `src/audio_out.cpp` has a new `wasapi` output (shared mode, event-driven).
+* **Small portability fixes:**
+  * time functions (`include/rs7000lcd/portable_time.hpp`);
+  * a `copy_code` for the JIT's executable memory (in the S-MU2000 `exec_mem.h`);
+  * test adjustments for Windows file rules: you can't delete an open file, names ignore case, and there are no shell pipes.
+* **JIT:** the SH-3 JIT already supported the Windows x64 calling convention, so it runs unchanged and passes its tests.
+* **Build:** `cmake/mingw-w64-x86_64.cmake` is the cross-compile toolchain file.

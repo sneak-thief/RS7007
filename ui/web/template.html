@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RS7007 front panel</title>
+<style>
+/*CSS*/
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="title"><b>RS7007</b><span>front panel</span></div>
+  <div class="status" id="status" data-state="demo"><i></i><span id="status-text">Demo: no emulator attached</span></div>
+  <div class="bar-actions">
+    <button id="btn-sound" type="button" aria-pressed="false" title="Play the emulator's sound in this browser (needs an emulator connection)">Sound off</button>
+    <button id="btn-proll" type="button" aria-pressed="false" title="Piano Roll: when you press EDIT to edit the current pattern's track, a piano roll window shows its notes and controllers for editing with the mouse">Piano Roll</button>
+    <button id="btn-pickup" type="button" aria-pressed="false" title="Soft takeover for incoming MIDI CCs that a knob answers: the parameter only follows the controller once the controller reaches its current value">MIDI CC Pickup</button>
+    <div class="pop-wrap">
+      <button id="btn-contrast" type="button" aria-expanded="false" aria-controls="contrast-pop" title="LCD contrast">LCD Contrast</button>
+      <div class="pop" id="contrast-pop" hidden>
+        <div class="pop-cols">
+          <label class="pop-col"><output id="contrast-o">50</output>
+            <input id="contrast" type="range" min="0" max="100" value="50" aria-label="LCD contrast"><span>Contrast</span></label>
+          <label class="pop-col" title="The display's colour: round the colour circle at the same lightness, then white at the top"><output id="lcd-hue-o" class="swatch"></output>
+            <input id="lcd-hue" type="range" min="0" max="100" value="0" aria-label="LCD colour"><span>Hue</span></label>
+        </div>
+        <label class="pop-inv" title="Inverted display: light dots on a dark background"><input id="lcd-inv" type="checkbox"> INV</label>
+        <button id="contrast-reset" type="button" class="mini" title="Back to the normal contrast, colour and polarity">reset</button>
+      </div>
+    </div>
+    <span id="keys-mode" class="keys-mode" hidden title="The RS7000 shows a page where a name is typed: the letter keys are alphabetical (A&ndash;J = SECTION A&ndash;J, K&ndash;Z = TRACK 1&ndash;16) until you leave it">ABC keys</span>
+    <button id="btn-limiter" type="button" aria-pressed="false" title="True-peak brickwall limiter on the emulator's main output (speakers and this page's sound): the waveform, between samples too, never goes above 0 dB">Limiter Off</button>
+    <button id="btn-keys" type="button" aria-expanded="false">Keys</button>
+    <button id="btn-drawer" type="button" aria-expanded="true">Hardware view</button>
+  </div>
+</header>
+
+<main class="stage" id="stage">
+  <section class="panel-col">
+    <div class="panel-wrap" id="wrap" style="aspect-ratio:{{ASPECT}}">
+<!--SVG-->
+      <canvas id="lcd" width="1920" height="512" style="{{LCDSTYLE}}" aria-label="LCD, 240 by 64 pixels"></canvas>
+      <div id="readout" class="readout" hidden></div>
+    </div>
+    <p class="hint" id="hint"><b>Click</b> a key to press it (hold the mouse button to hold it down) &middot; <b>right-click</b> or <b>Alt+click</b> latches it &middot;
+      <b>drag</b> or <b>scroll</b> a knob, encoder or the effect selector (hold <b>Alt</b> on a knob for fine steps) &middot; double-click a knob to reset it &middot; the <b>Keys</b> button lists keyboard shortcuts.<br>
+      <b>Encoders:</b> <b>click</b> one to press the F1&ndash;F4 key above it &middot; drag in any direction for as long as you like (the pointer is held, so it never hits the screen edge; move faster for bigger jumps) &middot;
+      <b>press and hold</b> to spin on its own, right half up, left half down, speeding up &middot; <b>scroll</b> one value per notch &middot; hold <b>SHIFT</b> for steps of 10, as on the RS7000.</p>
+  </section>
+
+  <aside class="drawer" id="drawer" aria-label="Hardware view">
+    <section class="card-sec">
+      <h2>Emulator link</h2>
+      <form id="link-form" autocomplete="off">
+        <input id="ws-url" type="text" spellcheck="false" placeholder="ws://127.0.0.1:8765" aria-label="WebSocket URL of the emulator">
+        <button id="ws-go" type="submit">Connect</button>
+      </form>
+    </section>
+    <section class="card-sec">
+      <h2>MIDI <small>this browser's MIDI ports</small></h2>
+      <button id="midi-enable" type="button">Use MIDI ports</button>
+      <div class="midi-ports">
+        <label>MIDI IN from <select id="midi-in" disabled><option value="">(none)</option></select></label>
+        <label>OUT A to <select id="midi-out-a" disabled><option value="">(none)</option></select></label>
+        <label>OUT B to <select id="midi-out-b" disabled><option value="">(none)</option></select></label>
+      </div>
+      <p class="small" id="midi-note"></p>
+    </section>
+    <section class="card-sec">
+      <h2>Analog inputs <small>knobs by analog slot, 7-bit</small></h2>
+      <div id="hw-pots" class="pots"></div>
+      <label class="rowctl">Pad velocity (keys) <input id="pad-vel" type="range" min="1" max="127" value="100"><output id="pad-vel-o">100</output></label>
+    </section>
+  </aside>
+</main>
+
+<div class="help" id="help" hidden role="dialog" aria-label="Keyboard shortcuts">
+  <div class="help-box">
+    <h3>Keyboard</h3>
+    <div class="help-grid">
+      <div><b>Q W E R T Y U I O P</b></div><div>SECTION A &ndash; J</div>
+      <div><b>A S D F G H J K L</b><br><b>Z X C V B N M</b></div><div>TRACK 1 &ndash; 9<br>TRACK 10 &ndash; 16</div>
+      <div><b>A &ndash; Z</b> when naming</div><div>On JOB 26 PHRASE NAME, JOB 36 STYLE NAME and the SAVE FILE NAME page (the bar shows <b>ABC keys</b>) the letters are alphabetical, as printed on the RS7000: A&ndash;J = SECTION A&ndash;J, K&ndash;Z = TRACK 1&ndash;16</div>
+      <div><b>1 &ndash; 9</b>, <b>0</b>, <b>-</b></div><div>1 SAVE, 2 LOAD, 3 JOB, 4 VOICE EDIT, 5 EFFECT, 6 SETUP, 7 GROOVE, 8 PLAY FX, 9 MIDI DELAY, 0 MASTER, - MIXER</div>
+      <div><b>Enter</b> / <b>Esc</b></div><div>EDIT/ENTER / EXIT</div>
+      <div><b>F1 &ndash; F4</b></div><div>F1 &ndash; F4 (or click the encoders)</div>
+      <div><b>F5</b> <b>F6</b> <b>F7</b></div><div>MUTE/SOLO, STORE, SCENE</div>
+      <div><b>F8 &ndash; F12</b></div><div>MEMORY 1 &ndash; 5</div>
+      <div><b>Backspace</b></div><div>TRANSPOSE (CAPS when naming)</div>
+      <div><b>Tab</b></div><div>PATT CHAIN</div>
+      <div><b>Shift</b> / <b>Ctrl</b></div><div>SHIFT / TRACK SELECT (held)</div>
+      <div><b>[</b> <b>]</b> <b>\</b></div><div>RETURN TO ZERO, STOP, PLAY</div>
+      <div><b>;</b> <b>'</b> / <b>=</b></div><div>&lt;&lt; REWIND, &gt;&gt; FAST FORWARD / REC</div>
+      <div><b>,</b> <b>.</b> <b>`</b></div><div>OCT DOWN, OCT UP, TAP</div>
+      <div><b>Space</b> / <b>Delete</b></div><div>PAD 1 / PAD 2 (as printed under them)</div>
+      <div><b>&larr; &rarr;</b> <b>&uarr; &darr;</b></div><div>encoder 1, encoder 2</div>
+      <div><b>PgUp PgDn</b> <b>Home End</b></div><div>encoder 3, encoder 4 (key repeat works: hold the key)</div>
+    </div>
+    <p class="small">The browser keeps a few Ctrl combinations for itself, so these cannot be played with Ctrl as TRACK SELECT here: Ctrl+N (TRACK 15) and Ctrl+T, Ctrl+Tab. Ctrl+W (SECTION B) asks before closing the tab. In some browsers F11 (full screen) or F12 (developer tools) also stay the browser's; the panel window (--panel-native) has none of these limits. Keys that are not listed (KEYBOARD, ARPEGGIO, PATTERN, SONG, UTILITY and the other panel buttons) are mouse only.</p>
+    <button id="help-close" type="button">Close</button>
+  </div>
+</div>
+
+<script>
+/*PANEL*/
+</script>
+<script>
+/*PROLL*/
+</script>
+<script>
+/*JS*/
+</script>
+</body>
+</html>
