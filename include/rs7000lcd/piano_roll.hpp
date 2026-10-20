@@ -74,9 +74,17 @@ public:
     std::string position(double audio_delay_s, bool force = false);
     void key(unsigned code, bool down) { if (code == 0x27 && down) edit_pressed_ = now_(); }   // panel keys (EDIT = 0x27)
     std::function<void()> press_exit;                      // press EXIT once (the harness's key queue)
+    // The sequencer's per-tick routine in pattern mode (OS V1.20 / V1.22: 0x8C0E09D8) is about to run: the previous
+    // tick is complete and nothing of the sequencer is half-done.  Edits made while the pattern plays wait for this
+    // moment (docs/PIANO_ROLL.md "While it plays": an edit applied in the middle of a tick could be overwritten by the
+    // sequencer's own copy of a cursor or countdown, and the track then played out of time until RETURN TO ZERO).
+    // The harness calls it from a native hook at kSeqTick; it checks the code there first.
+    void on_tick();
+    static constexpr uint32_t kSeqTick = 0x8C0E09D8u;
+    bool sequencer_running() const { return tick_ok_ && now_() - last_tick_ < 4000000ull; }   // a tick in the last 100 ms
     std::function<uint64_t()> now_ = [] { return uint64_t(0); };   // instruction count
 
-    struct Stats { uint64_t polls = 0, sent = 0, edits = 0, rewrites = 0, rejected = 0, blocks_alloc = 0, blocks_freed = 0, retargeted = 0, retarget_failed = 0; };
+    struct Stats { uint64_t polls = 0, sent = 0, edits = 0, rewrites = 0, rejected = 0, blocks_alloc = 0, blocks_freed = 0, retargeted = 0, retarget_failed = 0, deferred = 0, new_phrases = 0; };
     const Stats& stats() const { return stats_; }
 
     // RAM layout (OS V1.22)
@@ -85,11 +93,19 @@ public:
     static constexpr uint32_t kStyle = 0x8C527B09u, kSection = 0x8C527B0Au, kTrack = 0x8C527B0Eu, kSongMode = 0x8C52652Au;
     static constexpr uint32_t kPage = 0x8C507801u, kScreen = 0x8C507803u;
     static constexpr uint32_t kSongPos = 0x8C527B84u, kBarInPattern = 0x8C527B88u;   // 32-bit / 16-bit, big-endian
+    static constexpr uint32_t kInBar = 0x8C527B8Eu, kBarLength = 0x8C524DDAu;          // u16: ticks into the bar / per bar
     // The sequencer's stream cursors (docs/PIANO_ROLL.md "While it plays"): 8-byte entries {u16 first block, u16
     // current block, u32 read address}; track t (0..15) of the playing section reads with entry 16 + t and waits
     // the u16 countdown at kCountdown + 2t (ticks) before it reads on from the address.
     static constexpr uint32_t kCursors = 0x8C50CA28u, kCountdown = 0x8C524D30u;
     static constexpr unsigned kCursorCount = 69, kPlayCursor0 = 16;
+    // u16: bit t set = track t is left out of play (no phrase when the section was set up); read by the countdown
+    // routine 0x8C0E1508 with the bit table at flash 0x8038B7B4 (1 << t).
+    static constexpr uint32_t kNoPhraseMask = 0x8C5256EEu;
+    // 12 bytes per cursor at kTrackTime + 12 x cursor: u16 +0 = the time in the bar of the event the countdown runs
+    // to, u16 +6 = the song tick of that bar's start, u8 +8 = its sixteenth in the bar (the delta reader 0x8C0DEB5C
+    // computes the next countdown from these, not from the countdown alone).
+    static constexpr uint32_t kTrackTime = 0x8C5256F4u;
 
     // public for tests
     struct Where { bool edit = false; int style = 0, section = 0, track = 0, phrase = -1; uint16_t first = 0xFEFE; bool user = false; };
@@ -116,6 +132,22 @@ private:
     bool last_edit_ = false;
     uint32_t rev_ = 0;
     std::string apply_now(const Json& msg);
+    std::string apply_or_defer(const Json& msg);          // now, or at the next sequencer tick if the pattern plays
+    // An edit waiting for the next tick, and the reply to send once it is done.
+    struct Deferred { bool active = false; Json msg; std::string reply; bool reply_ready = false; };
+    Deferred deferred_;
+    uint64_t last_tick_ = 0;
+    bool tick_ok_ = false, tick_checked_ = false;
+    // A phrase number with no chain yet (phrase table entry 0xFEFE: a new phrase chosen for the track): the OS's own
+    // working copy while its edit page is open gives the header and the length (header + delta to the end + F2),
+    // kept per track key so the first edit can create the phrase from it.
+    std::string empty_key_;
+    std::vector<uint8_t> empty_tpl_;
+    bool find_empty_template(const Where& w);
+    // A track whose phrase was just created (it had none, so the OS left it out of play: bit t of kNoPhraseMask set,
+    // cursor unused) is let in, its cursor at the place in the new phrase that matches the time of the other tracks.
+    void start_track(unsigned tr, uint16_t first, const std::vector<uint8_t>& bytes);
+    void set_track_time(unsigned cursor, int64_t in_bar, int64_t bar_start);
     bool session_ = false, was_open_ = false, last_sent_edit_ = false;
     uint64_t edit_pressed_ = ~uint64_t(0);
     struct Queued { bool active = false; std::string key; int exits = 0; uint64_t last = 0; Json msg; };

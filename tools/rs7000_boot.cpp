@@ -947,6 +947,8 @@ int main(int argc, char** argv) {
     proll.rd8 = [&bus](uint32_t a) { return bus.read8(a); };
     proll.wr8 = [&bus](uint32_t a, uint8_t v) { bus.write8(a, v); };
     proll.enabled = proll_cli;
+    // edits made while the pattern plays are applied at the start of a sequencer tick (PianoRoll::on_tick)
+    cpu.add_native(rs7000lcd::PianoRoll::kSeqTick, [&](rs7000lcd::Sh3Cpu&) { proll.on_tick(); return false; });
     proll.now_ = [&cpu] { return cpu.instructions(); };
     proll.lcd_bits = [&lcd] { return lcd.refresh().on_bitmap(); };
     proll.press_exit = [&] {                                   // EXIT (0x23) down now, up 3 M instructions later

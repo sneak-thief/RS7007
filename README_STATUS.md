@@ -240,6 +240,20 @@ L = a week or more.
       artwork `ui/src/logo_rs7007.svg`, placed in `ui/src/panel_top.svg` over the old badge's exact position (paths
       `rs7007_*`, one uniform scale fitted to the old letters' box); `src/native_panel_assets.cpp` was regenerated. The
       emulated hardware is still the RS7000 (program names, docs and code keep that name).
+- [x] **Piano Roll: a new phrase, and tracks going out of time after CC edits** (2026-10-20).
+  * **A new phrase:** a track whose phrase number has no chain yet said "the phrase could not be read". The window
+    now takes the header and length from the OS's working copy on its edit page. The first edit creates the phrase,
+    and the track is let into play in time: mask `0x8C5256EE`, cursor, and time record.
+  * **Out of time after CC edits:** after some CC edits during playback a track stayed out of time until RETURN TO
+    ZERO. Moving a playing track to an earlier event of the edited phrase left the sequencer's per-track time record
+    (`0x8C5256F4 + 12 × cursor`: time in the bar, bar start, sixteenth) at the old event. Every later delta was
+    counted from there: 236 ticks late in a reproduction. The record now moves with the cursor (0 notes off in 400
+    rapid edits).
+  * **Edits wait for the tick:** edits made during playback are now applied at the start of the sequencer's tick
+    (`0x8C0E09D8`, native hook), not between two chunks of instructions in the middle of its work.
+  * See `docs/PIANO_ROLL.md` ("Out of time after editing", "A new phrase"); `piano_roll_tests`.
+  * Open: the one freeze the owner saw while editing was not reproduced. It may have come from either of these two
+    faults.
 - [ ] **Serial audio / SSI** (IC57's digital-audio router) (M).
 - [x] **MIDI / sample timing profiled; live MIDI OUT scheduled** (2026-10-19). `--timing-log FILE` logs every MIDI OUT message (emulated time of its stop bit), SWP30 key-on, sequencer position, panel key and host delivery. `tools/timing_jitter.py` reports jitter per musical event (each repeat against the median of its repeats), MIDI clock, each section switch (press -> switch, how late the next bar is, missing or doubled notes) and live delivery. `tools/timing_profile.py` runs a section-switching session. On AUTOLD in emulated time, steady state is MIDI note-on RMS 0.16 ms and key-on RMS 0.18 ms (reference: the owner's RS7000, RMS 0.25 / max 2.7 ms). After a switch the OS floods MIDI OUT for ~30 ms (note-offs, controller settings), so notes are up to +2.6..+5.3 ms late and key-ons up to +2.3 ms; the CPU-bound part depends on the CPU-speed guess. Fixes: the SCIFs are synced to the CPU on every access (bytes no longer start up to 250 us off; `--no-scif-sync`). Live MIDI OUT to host ports goes through a scheduler at a steady delay after its emulated time, aligned with the sound (`--midi-latency`, `--midi-immediate`): delivery jitter went from RMS 3.2 ms (max 38) to 0.30-0.43 ms. The page plays MIDI OUT with Web MIDI time stamps. See `docs/TIMING.md` (`midi_scheduler_tests`, panel_test "timed MIDI").
 

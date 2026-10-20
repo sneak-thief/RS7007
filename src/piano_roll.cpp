@@ -185,14 +185,17 @@ std::string PianoRoll::message(const Where& w, bool applied, const std::string& 
     std::vector<proll::Event> ev;
     uint32_t end = 1920, bar = 1920, beat = 480;
     bool ok = false;
-    if (w.user && last_bytes_.size() > kHeader) {
-        ok = proll::decode(last_bytes_.data() + kHeader, last_bytes_.size() - kHeader, &ev, &end);
-        const uint8_t ts = last_bytes_[0x0D];               // time signature byte: (x >> 3) + 1 beats of x & 7 sixteenths... (README_old_pattern_midi 4.)
+    const bool empty_new = !w.user && w.phrase >= 0 && empty_key_ == key_of(w) && empty_tpl_.size() > kHeader;
+    const std::vector<uint8_t>& src = empty_new ? empty_tpl_ : last_bytes_;
+    if ((w.user || empty_new) && src.size() > kHeader) {
+        ok = proll::decode(src.data() + kHeader, src.size() - kHeader, &ev, &end);
+        const uint8_t ts = src[0x0D];               // time signature byte: (x >> 3) + 1 beats of x & 7 sixteenths... (README_old_pattern_midi 4.)
         const uint32_t nn = (ts >> 3) + 1u, dd = ts & 7u;
         if (dd == 4 || dd == 2 || dd == 1) { beat = 120 * dd; bar = beat * nn; }
-        m += ",\"name\":" + jstr(std::string(last_bytes_.begin(), last_bytes_.begin() + 12));
+        m += ",\"name\":" + jstr(std::string(src.begin(), src.begin() + 12));
+        if (empty_new) m += ",\"new\":true";
     }
-    if (!w.user || !ok) {
+    if ((!w.user && !empty_new) || !ok) {
         m += ",\"readonly\":true,\"why\":" + jstr(w.phrase == -2 ? "this track plays a preset phrase (read only)"
                                                   : w.phrase < 0 ? "no phrase on this track: record or copy one on the RS7000 first"
                                                                  : "the phrase could not be read");
@@ -218,7 +221,12 @@ std::string PianoRoll::message(const Where& w, bool applied, const std::string& 
 
 std::string PianoRoll::poll(bool force) {
     if (!rd8) return "";
-    collect();                                                       // replaced chains nothing reads any more
+    if (deferred_.active && !sequencer_running()) {                  // the pattern stopped: no tick will come
+        deferred_.active = false;
+        deferred_.reply = apply_now(deferred_.msg); deferred_.reply_ready = true;
+    }
+    if (deferred_.reply_ready) { deferred_.reply_ready = false; ++stats_.sent; return deferred_.reply; }
+    if (!sequencer_running()) collect();                             // (while it plays: at the tick, on_tick())
     if (!enabled) return "";
     ++stats_.polls;
     const Where w = where();
@@ -241,7 +249,7 @@ std::string PianoRoll::poll(bool force) {
             } else if (queued_.exits >= 6) { queued_.active = false; reply = message(w, false, "not applied: the RS7000 did not leave its edit page"); }
         } else {
             queued_.active = false;
-            return apply_now(queued_.msg);
+            return apply_or_defer(queued_.msg);
         }
     }
     if (!reply.empty()) return reply;
@@ -253,6 +261,7 @@ std::string PianoRoll::poll(bool force) {
     }
     std::vector<uint8_t> bytes = w.user ? read_chain(w.first) : std::vector<uint8_t>();
     const std::string key = key_of(w);
+    if (!w.user && w.phrase >= 0 && w.edit && empty_key_ != key && find_empty_template(w)) ++rev_;
     if (!force && was_open_ && key == last_key_ && bytes == last_bytes_ && w.edit == last_sent_edit_) return "";
     if (bytes != last_bytes_ || key != last_key_) ++rev_;
     last_key_ = key; last_bytes_ = std::move(bytes);
@@ -353,6 +362,17 @@ std::vector<Item> stream_items(const std::vector<uint8_t>& b) {
 }
 }  // namespace
 
+void PianoRoll::set_track_time(unsigned cursor, int64_t in_bar, int64_t bar_start) {
+    const uint32_t bl = uint32_t((rd8(kBarLength) << 8) | rd8(kBarLength + 1));
+    if (bl == 0) return;
+    while (in_bar < 0) { in_bar += bl; bar_start -= bl; }
+    while (in_bar >= int64_t(bl)) { in_bar -= bl; bar_start += bl; }
+    const uint32_t st = kTrackTime + 12u * cursor;
+    wr8(st, uint8_t(in_bar >> 8)); wr8(st + 1, uint8_t(in_bar));
+    wr8(st + 6, uint8_t(uint32_t(bar_start) >> 8)); wr8(st + 7, uint8_t(bar_start));
+    wr8(st + 8, uint8_t((in_bar + 60) / 120));                // its sixteenth in the bar
+}
+
 unsigned PianoRoll::retarget(uint16_t old_first, const std::vector<uint8_t>& old_bytes, uint16_t new_first, const std::vector<uint8_t>& new_bytes) {
     const std::vector<Item> oi = stream_items(old_bytes), ni = stream_items(new_bytes);
     if (oi.empty() || ni.empty() || !ni.back().end) return 0;
@@ -388,6 +408,11 @@ unsigned PianoRoll::retarget(uint16_t old_first, const std::vector<uint8_t>& old
         if (noff / 0x80 >= nc.size() || wait > 0xFFFF) { ++stats_.retarget_failed; continue; }
         const uint16_t nb = nc[noff / 0x80];
         const uint32_t naddr = kHeap + 0x80u * nb + uint32_t(noff % 0x80);
+        // the sequencer's own record of when that event is due (time in the bar, the bar): moved with it, or the
+        // following deltas are counted from the old event's time and the track plays out of time until it is reset
+        const uint32_t st = kTrackTime + 12u * (kPlayCursor0 + tr);
+        const int64_t in_bar = int64_t(rd16(st)) + (int64_t(ni[m].t) - int64_t(t_ptr));
+        set_track_time(kPlayCursor0 + tr, in_bar, int64_t(rd16(st + 6)));
         wr16(kCountdown + 2u * tr, uint16_t(wait));
         wr16(e + 4, uint16_t(naddr >> 16)); wr16(e + 6, uint16_t(naddr));
         wr16(e + 2, nb);
@@ -395,6 +420,44 @@ unsigned PianoRoll::retarget(uint16_t old_first, const std::vector<uint8_t>& old
         ++moved; ++stats_.retargeted;
     }
     return moved;
+}
+
+void PianoRoll::start_track(unsigned tr, uint16_t first, const std::vector<uint8_t>& bytes) {
+    if (tr > 15) return;
+    const std::vector<Item> ni = stream_items(bytes);
+    const std::vector<uint16_t> nc = chain_blocks(first);
+    if (ni.empty() || !ni.back().end || nc.empty() || ni.back().t == 0) return;
+    const uint32_t lnew = ni.back().t;
+    const uint16_t mask = uint16_t((rd8(kNoPhraseMask) << 8) | rd8(kNoPhraseMask + 1));
+    // the time in the section: the sequencer's bar (0x8C527B88) x the bar length (0x8C524DDA) + its position in the
+    // bar (0x8C527B8E); they restart with the section, as the phrases do.  At the top (stopped, position -1): 0.
+    int64_t now = 0;
+    const uint32_t pos = (uint32_t(rd8(kSongPos)) << 24) | (uint32_t(rd8(kSongPos + 1)) << 16) | (uint32_t(rd8(kSongPos + 2)) << 8) | rd8(kSongPos + 3);
+    if (pos != 0xFFFFFFFFu) {
+        auto r16 = [&](uint32_t a) { return uint32_t((rd8(a) << 8) | rd8(a + 1)); };
+        now = int64_t(r16(kBarInPattern)) * r16(kBarLength) + r16(kInBar);
+    }
+    now = ((now % int64_t(lnew)) + int64_t(lnew)) % int64_t(lnew);
+    size_t m = 0;
+    while (m < ni.size() && int64_t(ni[m].t) < now) ++m;
+    if (m >= ni.size()) m = ni.size() - 1;
+    const size_t noff = ni[m].off;
+    const int64_t wait = std::max<int64_t>(0, int64_t(ni[m].t) - now);
+    if (noff / 0x80 >= nc.size() || wait > 0x7FFF) return;
+    const uint16_t nb = nc[noff / 0x80];
+    const uint32_t naddr = kHeap + 0x80u * nb + uint32_t(noff % 0x80);
+    const uint32_t e = kCursors + 8u * (kPlayCursor0 + tr);
+    auto wr16 = [&](uint32_t a, uint16_t v) { wr8(a, uint8_t(v >> 8)); wr8(a + 1, uint8_t(v)); };
+    {   // when the first event is due: the time in the bar and the bar (see retarget)
+        const int64_t in_bar = pos == 0xFFFFFFFFu ? 0 : int64_t((rd8(kInBar) << 8) | rd8(kInBar + 1));
+        const int64_t bar_start = pos == 0xFFFFFFFFu ? 0 : int64_t(pos) + 1 - in_bar;
+        set_track_time(kPlayCursor0 + tr, in_bar + wait, bar_start);
+    }
+    wr16(kCountdown + 2u * tr, uint16_t(wait));
+    wr16(e + 4, uint16_t(naddr >> 16)); wr16(e + 6, uint16_t(naddr));
+    wr16(e + 2, nb);
+    wr16(e, first);
+    wr16(kNoPhraseMask, uint16_t(mask & ~(1u << tr)));
 }
 
 unsigned PianoRoll::collect() {
@@ -430,7 +493,8 @@ std::string PianoRoll::apply(const Json& msg) {
     ++stats_.edits;
     const Where w = where();
     const Json* key = msg.get("key");
-    if (!session_ || !w.user || !key || key->type != Json::Type::String || key->str != key_of(w)) {
+    const bool empty_new = !w.user && w.phrase >= 0 && empty_key_ == key_of(w) && empty_tpl_.size() > kHeader;
+    if (!session_ || (!w.user && !empty_new) || !key || key->type != Json::Type::String || key->str != key_of(w)) {
         ++stats_.rejected;
         return message(w, false, "not applied: the RS7000 shows another track now");
     }
@@ -440,13 +504,68 @@ std::string PianoRoll::apply(const Json& msg) {
         if (!w.edit) return "";
         return poll(false);
     }
-    return apply_now(msg);
+    return apply_or_defer(msg);
+}
+
+std::string PianoRoll::apply_or_defer(const Json& msg) {
+    if (!sequencer_running()) return apply_now(msg);
+    // the newest edit replaces one still waiting (each carries the whole phrase)
+    deferred_.active = true; deferred_.msg = msg; deferred_.reply_ready = false;
+    ++stats_.deferred;
+    return "";
+}
+
+void PianoRoll::on_tick() {
+    if (!tick_checked_) {                                  // the routine this was found at (OS 1.20 / 1.22)
+        static const uint8_t kCode[] = {0x2F, 0xE6, 0x2F, 0xD6, 0x2F, 0xC6, 0x2F, 0xB6, 0x2F, 0xA6, 0x2F, 0x96, 0x2F, 0x86,
+                                        0x4F, 0x22, 0x4F, 0x12, 0xD4, 0x4E, 0xD9, 0x4E, 0xDE, 0x4F};
+        tick_ok_ = true;
+        for (size_t i = 0; i < sizeof kCode && tick_ok_; ++i) tick_ok_ = rd8(kSeqTick + uint32_t(i)) == kCode[i];
+        tick_checked_ = true;
+    }
+    if (!tick_ok_) return;
+    last_tick_ = now_();
+    if (deferred_.active) {
+        deferred_.active = false;
+        deferred_.reply = apply_now(deferred_.msg); deferred_.reply_ready = true;
+    }
+    if (!pending_.empty()) collect();
+}
+
+bool PianoRoll::find_empty_template(const Where& w) {
+    // The OS's working copy: a chain a cursor points at that starts with a phrase header and is in no phrase table
+    // entry (seen with OS 1.20: cursor 37 on the edit page, 12 spaces, flags 07 1C 40 00 03 7F 00 03 94 00 00 00,
+    // tempo 04B0, F0 00, then the deltas to the section's length and F2).
+    std::vector<uint16_t> in_table;
+    for (uint32_t i = 0; i < 256; ++i) in_table.push_back(uint16_t((rd8(kTrailer + 0x34 + 2 * i) << 8) | rd8(kTrailer + 0x35 + 2 * i)));
+    std::vector<unsigned> order;
+    order.push_back(37);
+    for (unsigned c = 0; c < kCursorCount; ++c) if (c != 37) order.push_back(c);
+    for (unsigned c : order) {
+        const uint32_t e = kCursors + 8u * c;
+        const uint16_t f = uint16_t((rd8(e) << 8) | rd8(e + 1));
+        if (f >= kBlocks || f == 0) continue;
+        if (std::find(in_table.begin(), in_table.end(), f) != in_table.end()) continue;
+        const uint32_t a = kHeap + 0x80u * f;
+        if (rd8(a + 0x0D) != 0x1C || rd8(a + 0x1A) != 0xF0 || rd8(a + 0x1B) != 0x00) continue;
+        std::vector<uint8_t> b = read_chain(f, 0x400);
+        std::vector<proll::Event> ev; uint32_t end = 0;
+        if (b.size() <= kHeader || !proll::decode(b.data() + kHeader, b.size() - kHeader, &ev, &end) || end == 0) continue;
+        // keep the header and the length only (the working copy of a new phrase holds no events)
+        std::vector<uint8_t> t(b.begin(), b.begin() + kHeader);
+        const auto body = proll::encode({}, end);
+        t.insert(t.end(), body.begin(), body.end());
+        empty_key_ = key_of(w); empty_tpl_ = std::move(t);
+        return true;
+    }
+    return false;
 }
 
 std::string PianoRoll::apply_now(const Json& msg) {
     const Where w = where();
     const Json* evs = msg.get("ev");
-    std::vector<uint8_t> cur = read_chain(w.first);
+    const bool empty_new = !w.user && w.phrase >= 0 && empty_key_ == key_of(w) && empty_tpl_.size() > kHeader;
+    std::vector<uint8_t> cur = empty_new ? empty_tpl_ : read_chain(w.first);
     std::vector<proll::Event> ev;
     uint32_t end = 0;
     if (cur.size() <= kHeader || !proll::decode(cur.data() + kHeader, cur.size() - kHeader, &ev, &end) || !evs || evs->type != Json::Type::Array || evs->arr.size() > 200000) {
@@ -481,6 +600,11 @@ std::string PianoRoll::apply_now(const Json& msg) {
     bytes.insert(bytes.end(), body.begin(), body.end());
     std::string why;
     if (!write_phrase(w, bytes, &why)) { ++stats_.rejected; return message(w, false, "not applied: " + why); }
+    if (empty_new) {
+        ++stats_.new_phrases; empty_key_.clear(); empty_tpl_.clear();
+        const Where cw = where();
+        if (cw.user) start_track(unsigned(w.track), cw.first, read_chain(cw.first));
+    }
     Where nw = where();
     last_bytes_ = read_chain(nw.first); last_key_ = key_of(nw);
     ++rev_;

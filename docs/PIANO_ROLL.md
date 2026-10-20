@@ -142,6 +142,67 @@ and 120 in bars 5-6, written while bar 1 played):
 
 `piano_roll_tests` "an edit while the track plays" checks the same on the memory model.
 
+### Out of time after editing, and edits in the middle of a tick (fixed 2026-10-20)
+
+The owner reported that after some CC edits during playback, a track's notes went out of time and stayed so,
+even across STOP / PLAY, until RETURN TO ZERO.
+
+**Cause: the sequencer keeps a second record of time per track.** The countdown is not all of it. For each cursor
+*c* there are 12 bytes at `0x8C5256F4 + 12c`. The values in the table were found by sampling during playback, and
+they agree with the code of the delta reader `0x8C0DEB5C`.
+
+| Offset | Content |
+|---|---|
+| +0 | u16: the time in the bar at which the countdown runs out (position in the bar + countdown) |
+| +6 | u16: the song tick of that bar's start |
+| +8 | u8: that time's sixteenth in the bar, `(t + 60) / 120`, used by the groove |
+
+The delta reader computes each new countdown from these, not by adding the delta to what is left. When an edit
+moved a track to an earlier event of the new phrase (a new CC between "now" and the old next event), the countdown
+was right but this record still held the old event's time. From then on every delta was counted from the wrong
+time.
+
+Reproduced on a sparse phrase (a note every beat, 80 CC edits during playback): without the fix the track went
+236 ticks late at the first such edit and stayed late. Now the record is moved with the cursor: +0 shifts by the
+difference between the old and new event times, then +0, +6 and +8 are normalised to the bar. 0 of 126 notes were
+off by more than 20 ticks, and 0 of 287 with 400 rapid edits. AUTOLD's track 16 never showed the fault, because
+its pitch bend every 15 ticks puts an event at almost every time.
+
+**Edits wait for the sequencer's tick.** An edit used to be written between two of the emulator's chunks of
+instructions, which can fall in the middle of the sequencer's per-tick work, with a cursor or countdown held in its
+registers. The sequencer would then write its stale copy back over the edit. Now, while the pattern plays, an edit
+is held until the start of the next tick:
+* the per-tick routine in pattern mode is `0x8C0E09D8`, called every 2 ms, and a native hook there calls
+  `PianoRoll::on_tick()`;
+* the hook first checks the routine's first 24 bytes, so another OS version is not held back;
+* the newest edit replaces one still waiting, since each edit carries the whole phrase;
+* freeing replaced chains (`collect()`) also runs there.
+
+With no tick for 100 ms (stopped), an edit is written at once.
+
+The countdown routine `0x8C0E1508` subtracts the elapsed ticks from each track's countdown, skips tracks whose bit
+is set in `0x8C5256EE`, and calls the event reader `0x8C0DBD38` when a countdown goes below 0.
+
+### A new phrase (fixed 2026-10-20)
+
+A phrase number that has no chain yet (phrase table entry `0xFEFE`, e.g. a new phrase chosen for the track) could
+not be read. While its edit page is open, the OS keeps a working copy of it, as the RAM dumps show:
+* the copy is a chain that a cursor points at (cursor 37) and that no phrase table entry names;
+* it starts with 12 spaces and the header `07 1C 40 00 03 7F 00 03 94 00 00 00 04 B0 F0 00`;
+* then come the deltas to the section's length and `F2`.
+
+The piano roll takes the header and the length from that working copy and opens an empty, editable phrase
+(`"new":true` in the message). The first edit creates the phrase like any other edit.
+
+**Letting the track into play.** The OS left that track out of play when the section was set up: bit *t* of
+`0x8C5256EE`, cursor unused. Re-selecting the section would bring it in. Instead, the piano roll clears the bit and
+sets the track's cursor, countdown and time record at the place in the new phrase that matches the section's time:
+* the section's time is bar `0x8C527B88` × bar length `0x8C524DDA` + the position in the bar `0x8C527B8E`;
+* at the top it is the phrase's start.
+
+Checked: created while stopped, the new phrase plays from PLAY in time. Created while playing, it starts on the next
+beat in time. Before the time record was set, it ran 208 ticks late after its first note.
+
 `--piano-roll` turns it on without a page and prints every message. `--proll-edit FILE@INSN` applies a
 `proll_edit` message from a file (for tests).
 
