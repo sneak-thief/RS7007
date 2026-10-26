@@ -1,5 +1,7 @@
 # RS7007: a Yamaha RS7000 emulator
 
+<img src="images/RS7007-emulator.jpg" alt="RS7007 Emulator">
+
 *...aren't READMEs these days boring? Terribly so.* 
 
 ## Intro
@@ -28,7 +30,8 @@ More time was spent modelling the filter responses and matched many recordings f
 * Look-and-Feel:
 
  The RS7000 UI was painstakingly recreated and colour-matched and the behaviour was tested and compared extensively to the original hardware. I took the liberty of adding a Piano Roll midi editor because the tracker-style editing can be tedious.
- 
+
+<img src="images/RS7007_piano-roll.jpg" alt="RS7007 Piano roll"> 
  
  Now comes the even more boring part...
  
@@ -59,6 +62,9 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
   * You can use it in the browser (`ui/`) or in a native window (`--panel-native`, [README_NATIVE_PANEL.md](README_NATIVE_PANEL.md)).
   * Computer keyboard shortcuts: `docs/PANEL_KEYS.md`.
   * The knobs follow the OS's values for the current track (`docs/KNOB_SYNC.md`).
+    
+ <img src="images/RS7007-keyboard-shortcuts.jpg" alt="RS7007 Keyboard shortcuts">
+   
 * **MIDI IN, OUT A and OUT B** connect to your computer's MIDI ports or the browser's Web MIDI.
   * Live MIDI OUT is scheduled to keep steady timing (`docs/TIMING.md`).
   * Knob CCs, with optional soft takeover: [README_MIDI.md](README_MIDI.md).
