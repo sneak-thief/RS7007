@@ -33,7 +33,7 @@ More time was spent modelling the filter responses and matched many recordings f
  Now comes the even more boring part...
  
 
-## PROJECT DESCRIPTION
+## PROJECT DESCRIPTION					  
 RS7007 emulates the Yamaha RS7000 music production studio. It runs the unit's own firmware (boot loader, HI7700
 kernel and OS) on an emulated SH-3 CPU, together with models of the RS7000's chips:
 * the SWP30B tone generator;
@@ -45,18 +45,14 @@ kernel and OS) on an emulated SH-3 CPU, together with models of the RS7000's chi
 The current version compiles for Linux, Ubuntu + WSL2, and Windows. You play it from a front panel in your browser or in a window of its own, with live sound and MIDI. The panel is drawn
 from the RS7000's, with the project's RS7007 name in place of the model badge (`ui/src/logo_rs7007.svg`).
 
-
-
-**No Yamaha code or data is included. You supply your own dumps of the unit's ROMs.**
-
+**No Yamaha code or data is included. You supply your own dumps of the unit's ROMs.**																					 
 > **Status:** project status, findings and the to-do list are in [README_STATUS.md](README_STATUS.md).
 
 ![boot sequence](docs/boot_sequence.png)
 
-
 ## Yes, it works. 
 
-* **Booting:** a cold boot from the reset vector to the main screen, with the real firmware (OS 1.20, kernel 1.10).
+* **Booting:** a cold boot from the reset vector to the main screen, with the real firmware (OS 1.22, kernel 1.10).
 * **Playing:** patterns and styles play through the emulated SWP30B, live to your speakers or to the browser.
   The filters, LFO, voice EQ and output level are calibrated against recordings of a real RS7000 (`docs/FILTERS.md`).
 * **Front panel:** every key, knob, encoder, pad and LED, plus the LCD and the BPM display.
@@ -76,6 +72,7 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
   * a Piano Roll editor for the current track (`docs/PIANO_ROLL.md`);
   * a true-peak limiter on the live output (`docs/LIMITER.md`);
   * fast LOAD and SAVE (`docs/FAST_IO.md`).
+* **In progress:** a Maschine Mk3 as the control surface (`docs/MASCHINE_MK3.md`, probe tool in `tools/mk3/`).
 * **Builds** on Linux and natively on Windows ([README_WINDOWS.md](README_WINDOWS.md)).
 
 ## What you need
@@ -84,7 +81,7 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
   and IC93 (the style ROM).
 * **The wave ROM:** a dump of IC65 + IC68 as one image (`wave.bin` below; the format is under "SWP30B tone
   generator").
- * **Dumping the ROMs:** The RS7000 has a built in serial debugging port and a full debugging console which can be used to dump the above ROMs. Here's the repo for the ROM-dumper tool
+ * **Dumping the ROMs:** The RS7000 has a built in serial debugging port and a full debugging console which can be used to dump the above ROMs. Here's the repo for the ROM-dumper tool																																							   
 * **To build:** a C++20 compiler and CMake. SDL2 (`libsdl2-dev`) is needed for the native panel window. Python 3 and
   Playwright with Chromium are only needed for the UI tests.
 
@@ -101,12 +98,11 @@ Windows: see [README_WINDOWS.md](README_WINDOWS.md) (MinGW-w64 cross-build from 
 ## Run
 
 Make a folder called SmartMedia and put your RS7000 files in it.
-
 The panel in its own window, with sound, a card folder, and the SRAM kept in a file:
 
 ```
 ./build/rs7000_boot real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave.bin \
-    --panel-native --audio pulse --card SmartMedia --card-mb 128  --card-writeback --sram-file sram.bin
+    --panel-native --audio pulse --card SmartMedia --card-mb 128 --card-writeback --sram-file sram.bin
 ```
 
 The same with the browser panel: replace `--panel-native` with
@@ -132,6 +128,10 @@ The same with the browser panel: replace `--panel-native` with
   `--realtime`, it is paced by the wall clock.
 * **Output controls:**
   * `--audio-latency MS` is the total queue (default 100 ms).
+  * `--audio-outs 1-2,3-4` sends the mix to several channel pairs of a multi-channel device, e.g. a Maschine Mk3's
+    line out (1-2) and headphones (3-4). The default is 1-2.
+  * `--audio-also DEV` (repeatable) plays the same sound on another device too. The Mk3's Windows driver shows its
+    line out and headphones as two separate stereo devices.
   * MASTER VOLUME scales the live outputs.
   * `--limiter` starts with the true-peak limiter on.
 * **Recording:** `--swp-wav out.wav` records the chip's output (before MASTER VOLUME).
@@ -186,6 +186,7 @@ The same with the browser panel: replace `--panel-native` with
 | `--no-fast-io`, `--no-io-turbo` | Turn off the native LOAD/SAVE loops, or unpaced loading |
 | `--console`, `--png F`, `--trace F` | The OS's debug console, the final LCD picture, an LCD bus trace |
 | `--battery VOLTS` | The backup battery voltage (`--battery 0` shows the "Backup Battery Low" box) |
+| `--key-dwell N` | Each key change from the panel / window / Mk3 is shown to the OS for at least N reads of its key column (default 3; 0 = at once). Quick taps are then never lost (docs/MASCHINE_MK3.md, "Timing") |
 
 ## How it is built
 
