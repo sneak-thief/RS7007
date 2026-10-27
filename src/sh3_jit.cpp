@@ -1,4 +1,4 @@
-// SH-3 block JIT (x86-64).  See include/rs7000lcd/sh3_jit.hpp for the design.
+// SH-3 block JIT (x86-64; arm64 in sh3_jit_a64.inc).  See include/rs7000lcd/sh3_jit.hpp for the design.
 //
 // Generated code, per block:
 //   prologue   push rbx/r12/r13, sub rsp,32 (16-byte aligned, Windows shadow space), rbx = Sh3Cpu*,
@@ -25,7 +25,7 @@
 #include <unistd.h>
 #endif
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__)
 #define RS7000_SH3_JIT 1
 // The two S-MU2000 headers only need MAME's integer type names; their mamecompat.h is C++20, this library is C++17.
 #include <cstdint>
@@ -34,7 +34,11 @@
 using u8 = std::uint8_t; using u16 = std::uint16_t; using u32 = std::uint32_t; using u64 = std::uint64_t;
 using s8 = std::int8_t; using s16 = std::int16_t; using s32 = std::int32_t; using s64 = std::int64_t;
 #include "exec_mem.h"
+#if defined(__aarch64__)
+#include "a64asm.h"
+#else
 #include "x64asm.h"
+#endif
 #endif
 
 namespace rs7000lcd {
@@ -73,6 +77,9 @@ bool Sh3Jit::supported() {
 
 #ifdef RS7000_SH3_JIT
 
+#if defined(__aarch64__)
+#include "sh3_jit_a64.inc"
+#else
 using namespace x64asm;
 
 // One block's code generator.
@@ -546,10 +553,13 @@ struct JitEmitter {
     }
 };
 
+#endif  // x86-64 emitter
+
 Sh3Jit::Sh3Jit(Sh3Cpu& cpu) : c_(cpu) {
     auto off = [&](const void* p) { return int(reinterpret_cast<const char*>(p) - reinterpret_cast<const char*>(&c_)); };
     o_r_ = off(&c_.s_.r[0]); o_sr_ = off(&c_.s_.sr); o_pc_ = off(&c_.s_.pc); o_pr_ = off(&c_.s_.pr);
     o_gbr_ = off(&c_.s_.gbr); o_mach_ = off(&c_.s_.mach); o_macl_ = off(&c_.s_.macl); o_count_ = off(&c_.count_);
+    o_rother_ = off(&c_.s_.rother[0]); o_vbr_ = off(&c_.s_.vbr); o_ssr_ = off(&c_.s_.ssr); o_spc_ = off(&c_.s_.spc);
     o_last_pc_ = off(&c_.last_pc_); o_cur_pc_ = off(&c_.cur_pc_); o_cur_op_ = off(&c_.cur_op_); o_branch_pc_ = off(&c_.branch_pc_);
     o_vbr_ = off(&c_.s_.vbr); o_ssr_ = off(&c_.s_.ssr); o_spc_ = off(&c_.s_.spc); o_rother_ = off(&c_.s_.rother[0]);
     fast_.assign(kFastSize, Fast{});
@@ -570,6 +580,7 @@ void Sh3Jit::flush() {
     map_.clear();
     std::fill(fast_.begin(), fast_.end(), Fast{});
     used_ = 0;
+    chain_stub_ = nullptr;
     cells_used_ = 0;
     ++chain_gen_;
     dirty_ = true;
@@ -601,6 +612,7 @@ Sh3Jit::Cell* Sh3Jit::new_cell() {
     return c;
 }
 
+#if !defined(__aarch64__)
 void* Sh3Jit::compile(uint32_t pc, bool md, uint32_t* n_insns, void** body) {
     *n_insns = 0;
     *body = nullptr;
@@ -725,6 +737,8 @@ void* Sh3Jit::compile(uint32_t pc, bool md, uint32_t* n_insns, void** body) {
 #endif
     return dst;
 }
+
+#endif  // x86-64 compile
 
 bool Sh3Jit::must_exit(uint32_t expect_pc, uint32_t remaining, bool check_pc) const {
     const Sh3Cpu& c = c_;

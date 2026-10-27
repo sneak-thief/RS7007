@@ -16,7 +16,8 @@ as the previous release (only the `speed:`/`jit:` lines differ).
 
 ## Switches
 
-* On by default on x86-64 hosts (Linux, WSL2, macOS Intel, Windows x64). Other hosts (e.g. arm64) use the interpreter.
+* On by default on x86-64 hosts (Linux, WSL2, macOS Intel, Windows x64) and arm64 hosts (Linux arm64, Apple Silicon).
+  Other hosts use the interpreter.
 * `rs7000_boot --no-jit`, or `RS7000_JIT=0` in the environment, runs the interpreter only (for A/B checks).
 * `Sh3Cpu::set_jit(bool)`, `jit_on()`, `jit_stats()`. The harness prints a `jit:` line after `speed:`.
 * The JIT is not used while hooks or breakpoints are set (`--pc-log`, `--break`), while a bus logger is set, or while
@@ -123,10 +124,40 @@ Tools for this:
   operands and flags, `Rn,Rn` forms included); the fuzzer's system section now also generates the control-register
   moves. 2000 fuzz programs (364 M instructions) ran clean.
 
+## arm64 back end
+
+`src/sh3_jit_a64.inc`, included by `sh3_jit.cpp` in place of the x86-64 emitter and `compile()` on `__aarch64__`. It
+uses S-MU2000's `a64asm.h` and has the same structure as the x86-64 one: the same blocks, stubs, chaining cells,
+`exec_one` helper and bookkeeping. Pinned registers: x19 = `Sh3Cpu*`, x20 / x21 = the bus read / write page tables,
+w22 = a dynamic branch target across its delay slot.
+
+Beyond the x86-64 set, it translates the instructions that dominate the RS7000 kernel's helper calls: banked
+`STC`/`LDC`/`STC.L`/`LDC.L` (`Rn_BANK`), `STC` of SR/VBR/SSR/SPC, `STC.L`/`LDC.L`/`LDC` of SR/VBR/SSR/SPC (except the
+writes to SR itself), `ROTCL`, `ROTCR`, `DIV1`, and `BT/S`/`BF/S` with a native delay slot. That cuts helper calls in
+the 30 s test below from 60 M to 23 M. Block exits do not inline the chaining check: they BL to one shared routine at
+the start of the code buffer, which jumps into the next block or returns to the exit.
+
+**`a64::emitter::encode_bitmask` accepts values that are not a replicated pattern.** It only compares the first two
+elements, so `0x22` is encoded as the bitmask immediate `0x22222222`. The differential fuzzing found it through
+`AND/OR/XOR #imm,R0`. This back end therefore loads variable logical immediates into a register, and uses the
+bitmask forms only for fixed masks that are genuine bitmask immediates. (Worth fixing upstream in S-MU2000.)
+
+Checked the same way as the x86-64 back end: `jit_tests` 199/199 on arm64 (Linux, in a container on Apple Silicon).
+A 30 s run (cold boot plus 16 channels of chords over MIDI, 1921 key-ons) renders a byte-identical WAV and LCD PNG
+with `RS7000_JIT=0` and `=1`.
+
+| 30 s of unit time, 1.2 G instructions | CPU time |
+|---|---|
+| Apple M-series, Linux arm64 container, interpreter | 10.3 s |
+| Same, arm64 JIT | 2.5 s |
+| Ableton Move (Cortex-A72, 1.5 GHz), interpreter | 84 s |
+| Same, arm64 JIT | 35.6 s |
+
+On the A72 the generated code runs at about 33 cycles per SH-3 instruction. `perf` shows about 19 L1 instruction-cache
+misses per 1000 instructions, and 16.5 M block entries from `run()`: every SR write ends the block.
+
 ## Not done / limits
 
-* x86-64 only. S-MU2000 also has arm64 and x86-32 back ends (`a64asm.h`); porting the emitter to arm64 is the next step
-  for Apple Silicon hosts.
 * No register allocation: every native instruction loads and stores guest registers in memory. Caching registers
   across a block would gain more but makes the slow paths and helpers more involved.
 * A change of SR.MD, or an SR change while an interrupt is pending, still ends the block (see "Interrupt entry/exit"
