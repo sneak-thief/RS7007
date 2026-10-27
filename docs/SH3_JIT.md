@@ -129,7 +129,7 @@ Tools for this:
 `src/sh3_jit_a64.inc`, included by `sh3_jit.cpp` in place of the x86-64 emitter and `compile()` on `__aarch64__`. It
 uses S-MU2000's `a64asm.h` and has the same structure as the x86-64 one: the same blocks, stubs, chaining cells,
 `exec_one` helper and bookkeeping. Pinned registers: x19 = `Sh3Cpu*`, x20 / x21 = the bus read / write page tables,
-w22 = a dynamic branch target across its delay slot.
+w22 = a dynamic branch target across its delay slot, w4-w15 / w23-w26 = the guest register cache (below).
 
 Beyond the x86-64 set, it translates the instructions that dominate the RS7000 kernel's helper calls: banked
 `STC`/`LDC`/`STC.L`/`LDC.L` (`Rn_BANK`), `STC` of SR/VBR/SSR/SPC, `STC.L`/`LDC.L`/`LDC` of SR/VBR/SSR/SPC (except the
@@ -152,14 +152,31 @@ with `RS7000_JIT=0` and `=1`.
 | Same, arm64 JIT | 2.5 s |
 | Ableton Move (Cortex-A72, 1.5 GHz), interpreter | 84 s |
 | Same, arm64 JIT | 35.6 s |
+| Same, arm64 JIT with the register cache | 31.8 s |
 
 On the A72 the generated code runs at about 33 cycles per SH-3 instruction. `perf` shows about 19 L1 instruction-cache
 misses per 1000 instructions, and 16.5 M block entries from `run()`: every SR write ends the block.
 
+### Register cache (arm64)
+
+Guest R0-R15 live in w4-w15 and w23-w26 within a block. A register is loaded on first use and written back only when
+something outside the block's code can look at `Sh3Cpu::s_`:
+
+* before a helper call, after which the cache is dropped (the helper may change any register);
+* at a block exit or chain, before the split of a conditional branch so that both sides agree;
+* on a memory slow path: the stub writes back what was dirty when the instruction started, runs the instruction in the
+  interpreter, then reloads what the fast path has cached at the join. Fast paths write no guest register before
+  their last check, so the stub always starts from the instruction's own starting state.
+
+The same `jit_tests` and byte-identical 30 s check pass. On the A72 it is a modest gain (35.6 s -> 31.8 s CPU time). The
+instruction count barely changes: the time goes to block dispatch and instruction-cache misses on the kernel path, not
+to the register traffic.
+
 ## Not done / limits
 
-* No register allocation: every native instruction loads and stores guest registers in memory. Caching registers
-  across a block would gain more but makes the slow paths and helpers more involved.
+* x86-64: no register allocation; every native instruction loads and stores guest registers in memory. The arm64 back
+  end caches R0-R15 in host registers within a block (below). The x86-64 one has too few spare registers to do the same
+  simply.
 * A change of SR.MD, or an SR change while an interrupt is pending, still ends the block (see "Interrupt entry/exit"
   below). TRAPA and device (MMIO) accesses still go through the interpreter.
 * Code executed from flash (devices on the bus) and from pages written to more than 64 times is interpreted.

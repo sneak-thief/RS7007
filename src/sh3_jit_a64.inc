@@ -1,7 +1,13 @@
 // SH-3 block JIT, arm64 back end: included by sh3_jit.cpp in place of the x86-64 JitEmitter and compile().
 // Same design as the x86-64 one (see the top of sh3_jit.cpp): guest registers live in Sh3Cpu::s_ and nothing is kept
-// in host registers across instructions.  Pinned (callee-saved): x19 = Sh3Cpu*, x20 = bus read page table, x21 = bus
-// write page table, w22 = a dynamic branch target across its delay slot.  Scratch: w0-w3, x16, x17.
+// in host registers across instructions -- except that R0-R15 are cached in host registers within a block (below).
+// Pinned (callee-saved): x19 = Sh3Cpu*, x20 = bus read page table, x21 = bus write page table, w22 = a dynamic branch
+// target across its delay slot.  Guest R0-R15 cache: w4-w15, w23-w26.  Scratch: w0-w3, x16, x17, w27, w28.
+//
+// Register cache: a guest register is loaded on first use and written back ("flushed") before anything outside the
+// block's own code can look at Sh3Cpu::s_ -- a helper call (then the cache is dropped: the helper may change any
+// register), a block exit or chain, and the slow path of a memory access (which flushes what was dirty when the
+// instruction started, runs it in the interpreter, then reloads what the fast path had cached at the join).
 
 using namespace a64;
 
@@ -9,7 +15,8 @@ struct JitEmitter {
     Sh3Jit& j;
     bool md;
     emitter a;
-    struct Stub { std::vector<size_t> from; size_t join = 0; unsigned pending = 0; uint16_t op = 0; uint32_t at = 0, remaining = 0; bool exit_after = false; };
+    struct Stub { std::vector<size_t> from; size_t join = 0; unsigned pending = 0; uint16_t op = 0; uint32_t at = 0, remaining = 0; bool exit_after = false;
+                  uint32_t dirty_before = 0, valid_join = 0; };
     std::vector<Stub> stubs;
     std::vector<size_t> to_epilogue;                 // branches to patch to the epilogue
     unsigned pending = 0;                            // native instructions not yet added to count_
@@ -17,6 +24,16 @@ struct JitEmitter {
     static constexpr u32 CPU = X19, RDT = X20, WRT = X21, TMP = W22, S16 = 16;
 
     JitEmitter(Sh3Jit& jit, bool md_) : j(jit), md(md_) {}
+
+    // ---- guest register cache ----
+    static constexpr u32 kHost[16] = {4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 23, 24, 25, 26};
+    uint32_t valid = 0, dirty = 0;                   // bit k: guest Rk is in kHost[k] / differs from memory
+    int gidx(int off) const { const int d = off - j.o_r_; return (d >= 0 && d < 64 && (d & 3) == 0) ? d / 4 : -1; }
+    u32 hreg(unsigned k) { if (!(valid >> k & 1)) { raw_ldw(kHost[k], j.o_r_ + int(4 * k)); valid |= 1u << k; } return kHost[k]; }
+    void flush_mask(uint32_t m) { for (unsigned k = 0; k < 16; ++k) if (m >> k & 1) raw_stw(kHost[k], j.o_r_ + int(4 * k)); }
+    void reload_mask(uint32_t m) { for (unsigned k = 0; k < 16; ++k) if (m >> k & 1) raw_ldw(kHost[k], j.o_r_ + int(4 * k)); }
+    void flush() { flush_mask(dirty); dirty = 0; }
+    void drop() { valid = 0; dirty = 0; }
 
     int R(unsigned n) const { return j.o_r_ + int(4 * (n & 15)); }
     int SR() const { return j.o_sr_; }
@@ -27,12 +44,29 @@ struct JitEmitter {
     int MACL() const { return j.o_macl_; }
 
     // Sh3Cpu field access: the scaled imm12 forms when they reach, else through x16
-    void ldw(u32 rt, int off) { if (off >= 0 && off % 4 == 0 && off < 16384) a.ldr_w(rt, CPU, u32(off)); else { a.add_off(X16, CPU, u32(off)); a.ldr_w(rt, X16, 0); } }
-    void stw(u32 rt, int off) { if (off >= 0 && off % 4 == 0 && off < 16384) a.str_w(rt, CPU, u32(off)); else { a.add_off(X16, CPU, u32(off)); a.str_w(rt, X16, 0); } }
+    void raw_ldw(u32 rt, int off) { if (off >= 0 && off % 4 == 0 && off < 16384) a.ldr_w(rt, CPU, u32(off)); else { a.add_off(X16, CPU, u32(off)); a.ldr_w(rt, X16, 0); } }
+    void raw_stw(u32 rt, int off) { if (off >= 0 && off % 4 == 0 && off < 16384) a.str_w(rt, CPU, u32(off)); else { a.add_off(X16, CPU, u32(off)); a.str_w(rt, X16, 0); } }
     void ldx(u32 rt, int off) { if (off >= 0 && off % 8 == 0 && off < 32768) a.ldr_x(rt, CPU, u32(off)); else { a.add_off(X16, CPU, u32(off)); a.ldr_x(rt, X16, 0); } }
     void stx(u32 rt, int off) { if (off >= 0 && off % 8 == 0 && off < 32768) a.str_x(rt, CPU, u32(off)); else { a.add_off(X16, CPU, u32(off)); a.str_x(rt, X16, 0); } }
     void sth(u32 rt, int off) { if (off >= 0 && off % 2 == 0 && off < 8192) a.strh(rt, CPU, u32(off)); else { a.add_off(X16, CPU, u32(off)); a.strh(rt, X16, 0); } }
-    void stwi(int off, uint32_t v) { a.mov_imm32(W1, v); stw(W1, off); }
+    void ldw(u32 rt, int off) {
+        const int k = gidx(off);
+        if (k < 0) { raw_ldw(rt, off); return; }
+        const u32 h = hreg(unsigned(k));
+        if (h != rt) a.mov_reg(rt, h);
+    }
+    void stw(u32 rt, int off) {
+        const int k = gidx(off);
+        if (k < 0) { raw_stw(rt, off); return; }
+        if (kHost[k] != rt) a.mov_reg(kHost[k], rt);
+        valid |= 1u << k; dirty |= 1u << k;
+    }
+    void stwi(int off, uint32_t v) {
+        const int k = gidx(off);
+        if (k < 0) { a.mov_imm32(W1, v); raw_stw(W1, off); return; }
+        a.mov_imm32(kHost[k], v);
+        valid |= 1u << k; dirty |= 1u << k;
+    }
 
     // rd = rn + v (32-bit)
     void addc(u32 rd, u32 rn, int32_t v) {
@@ -80,6 +114,7 @@ struct JitEmitter {
     // block's final address is known (compile()).
     std::vector<size_t> bl_sites;
     void chain_exit(const Bk* bk) {
+        flush();
         Sh3Jit::Cell* cell = j.new_cell();
         a.mov_imm64(X0, uint64_t(uintptr_t(cell)));
         bl_sites.push_back(a.here());
@@ -94,6 +129,11 @@ struct JitEmitter {
         chain_exit(&bk);
     }
     void call_helper(uint16_t op, uint32_t at, uint32_t remaining) {
+        flush();
+        drop();
+        call_helper_raw(op, at, remaining);
+    }
+    void call_helper_raw(uint16_t op, uint32_t at, uint32_t remaining) {
         a.mov_x(X0, CPU);
         a.mov_imm32(W1, op);
         a.mov_imm32(W2, at);
@@ -310,23 +350,24 @@ struct JitEmitter {
     void div1(unsigned n, unsigned m) {
         ldw(W3, SR()); ldw(W0, R(n)); ldw(W1, R(m));
         a.lsr_imm(W2, W0, 31);                                           // q
-        a.and_imm(W4, W3, 1);
-        a.lsl_imm(W0, W0, 1); a.orr_reg(W0, W0, W4);
+        a.and_imm(27, W3, 1);
+        a.lsl_imm(W0, W0, 1); a.orr_reg(W0, W0, 27);
         if (n == m) a.mov_reg(W1, W0);                                   // Rm is the shifted Rn (as in the interpreter)
-        a.lsr_imm(W5, W3, 8); a.and_imm(W5, W5, 1);                      // old Q
-        a.lsr_imm(W6, W3, 9); a.and_imm(W6, W6, 1);                      // M
-        a.cmp_reg(W5, W6);
+        a.lsr_imm(28, W3, 8); a.and_imm(28, 28, 1);                      // old Q
+        a.lsr_imm(17, W3, 9); a.and_imm(17, 17, 1);                      // M
+        a.cmp_reg(28, 17);
         const size_t to_add = a.b_cond(NE);
-        a.subs_reg(W0, W0, W1); a.cset(W7, LO);                          // borrow
+        a.subs_reg(W0, W0, W1); a.cset(16, LO);                          // borrow
         const size_t join = a.b();
         a.patch(to_add);
-        a.adds_reg(W0, W0, W1); a.cset(W7, HS);                          // carry
+        a.adds_reg(W0, W0, W1); a.cset(16, HS);                          // carry
         a.patch(join);
-        a.eor_reg(W7, W7, W2);                                           // q ^ tmp1
-        a.eor_reg(W2, W7, W6);                                           // new Q
-        a.eor_imm(W7, W7, 1);                                            // T
-        andi(W3, W3, ~(SR_Q | SR_T));
-        a.lsl_imm(W2, W2, 8); a.orr_reg(W3, W3, W2); a.orr_reg(W3, W3, W7);
+        a.eor_reg(16, 16, W2);                                           // q ^ tmp1
+        a.eor_reg(W2, 16, 17);                                           // new Q
+        a.eor_imm(16, 16, 1);                                            // T
+        a.mov_imm32(17, ~(SR_Q | SR_T));
+        a.and_reg(W3, W3, 17);
+        a.lsl_imm(W2, W2, 8); a.orr_reg(W3, W3, W2); a.orr_reg(W3, W3, 16);
         stw(W3, SR()); stw(W0, R(n));
     }
 
@@ -339,11 +380,12 @@ struct JitEmitter {
         const bool bts = ((op >> 8) & 0xF) == 0xD;
         ldw(TMP, SR());
         Stub st;
-        st.pending = pending; st.op = op; st.at = at; st.remaining = kBranch; st.exit_after = true;
+        st.pending = pending; st.op = op; st.at = at; st.remaining = kBranch; st.exit_after = true; st.dirty_before = dirty;
         if (!native(slot, at + 2, st)) { a.code.resize(mark); return false; }
         if (!st.from.empty()) stubs.push_back(std::move(st));
         add_count(pending + 2);
         pending = 0;
+        flush();
         const size_t not_taken = bts ? a.tbz(TMP, 0) : a.tbnz(TMP, 0);
         stwi(PC(), at + 4 + uint32_t(sx8(op & 0xFF)) * 2);
         const Bk taken{at, at + 2, slot, at};
@@ -361,6 +403,7 @@ struct JitEmitter {
         add_count(pending + 1);
         pending = 0;
         const Bk bk{at, at, op, at};
+        flush();
         ldw(W0, SR());
         const size_t other = bt ? a.tbz(W0, 0) : a.tbnz(W0, 0);      // BT: T clear -> fall through; BF: T set
         stwi(PC(), at + 4 + uint32_t(sx8(op & 0xFF)) * 2);
@@ -387,7 +430,7 @@ struct JitEmitter {
         }
         if (link) stwi(PR(), at + 4);
         Stub st;
-        st.pending = pending; st.op = op; st.at = at; st.remaining = kBranch; st.exit_after = true;
+        st.pending = pending; st.op = op; st.at = at; st.remaining = kBranch; st.exit_after = true; st.dirty_before = dirty;
         if (!native(slot, at + 2, st)) { a.code.resize(mark); return false; }
         if (!st.from.empty()) stubs.push_back(std::move(st));
         add_count(pending + 2);                                          // the branch and its slot
@@ -469,10 +512,13 @@ void* Sh3Jit::compile(uint32_t pc, bool md, uint32_t* n_insns, void** body) {
 
     JitEmitter e(*this, md);
     emitter& a = e.a;
-    // prologue: stp x29,x30,[sp,#-48]!; stp x19,x20,[sp,#16]; stp x21,x22,[sp,#32]
-    a.stp_x(X29, X30, 31, -48, true);
+    // prologue: save x29/x30 and x19-x28 (96 bytes)
+    a.stp_x(X29, X30, 31, -96, true);
     a.stp_x(X19, X20, 31, 16, false);
     a.stp_x(X21, X22, 31, 32, false);
+    a.stp_x(X23, X24, 31, 48, false);
+    a.stp_x(X25, X26, 31, 64, false);
+    a.stp_x(X27, X28, 31, 80, false);
     a.mov_x(X19, X0); a.mov_x(X20, X1); a.mov_x(X21, X2);
     const size_t body_off = a.here();                                // chained blocks jump here
 
@@ -497,16 +543,18 @@ void* Sh3Jit::compile(uint32_t pc, bool md, uint32_t* n_insns, void** body) {
             if (!Sh3Cpu::slot_illegal(slot) && e.branch(op, at, slot)) { n_native += 2; exited = true; break; }
         }
         JitEmitter::Stub st;
-        st.pending = e.pending; st.op = op; st.at = at; st.remaining = remaining;
+        st.pending = e.pending; st.op = op; st.at = at; st.remaining = remaining; st.dirty_before = e.dirty;
         const size_t mark = a.code.size();
+        const uint32_t valid0 = e.valid, dirty0 = e.dirty;
         if (e.native(op, at, st)) {
-            if (!st.from.empty()) { st.join = a.here(); e.stubs.push_back(std::move(st)); }
+            if (!st.from.empty()) { st.join = a.here(); st.valid_join = e.valid; e.stubs.push_back(std::move(st)); }
             ++e.pending;
             ++n_native;
             last_native = true;
             continue;
         }
         a.code.resize(mark);
+        e.valid = valid0; e.dirty = dirty0;                          // (native() may have touched the cache before declining)
         e.add_count(e.pending);
         e.pending = 0;
         last_native = false;
@@ -526,17 +574,19 @@ void* Sh3Jit::compile(uint32_t pc, bool md, uint32_t* n_insns, void** body) {
         else e.chain_exit(nullptr);
     }
     const size_t epilogue = a.here();
-    a.emit(0xA9400000u | (32u / 8) << 15 | X22 << 10 | 31u << 5 | X21);   // ldp x21,x22,[sp,#32]
-    a.emit(0xA9400000u | (16u / 8) << 15 | X20 << 10 | 31u << 5 | X19);   // ldp x19,x20,[sp,#16]
-    a.ldp_x(X29, X30, 31, 48, true);                                       // ldp x29,x30,[sp],#48
+    auto ldp_off = [&](u32 r1, u32 r2, u32 off) { a.emit(0xA9400000u | (off / 8) << 15 | r2 << 10 | 31u << 5 | r1); };
+    ldp_off(X27, X28, 80); ldp_off(X25, X26, 64); ldp_off(X23, X24, 48); ldp_off(X21, X22, 32); ldp_off(X19, X20, 16);
+    a.ldp_x(X29, X30, 31, 96, true);                                       // ldp x29,x30,[sp],#96
     a.ret();
     for (auto& st : e.stubs) {
         const size_t here = a.here();
         for (size_t f : st.from) a.patch_to(f, here);
+        e.flush_mask(st.dirty_before);                               // memory as of the instruction's start
         e.add_count(st.pending);
-        e.call_helper(st.op, st.at, st.remaining);
+        e.call_helper_raw(st.op, st.at, st.remaining);
         if (st.exit_after) { e.to_epilogue.push_back(a.b()); continue; }
         e.to_epilogue.push_back(a.cbnz_w(W0));
+        e.reload_mask(st.valid_join);                                // the cache the fast path has at the join
         e.sub_count(st.pending + 1);
         a.patch_to(a.b(), st.join);
     }
