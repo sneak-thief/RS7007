@@ -766,6 +766,15 @@ uint32_t Sh3Jit::exec_one(Sh3Cpu* c, uint32_t op, uint32_t at, uint32_t remainin
         return 1;
     }
     ++j->stats_.helper_calls;
+    // An SR write (LDC SR, RTE, exception entry) or an INTC change only has to end the block when an interrupt could
+    // now be accepted, or when the privilege mode changed (blocks are translated per mode).  With nothing pending, a
+    // new IMASK / BL / RB is harmless here (RB: the helper call already dropped any cached register), so the watch is
+    // re-armed and the block goes on -- or chains, for a branch.  The RS7000 kernel writes SR ~100 000 times a second
+    // of unit time; each used to return to run().
+    if (!c->intc_.any() && !((c->s_.sr ^ j->entry_sr_) & SR_MD)) {
+        j->entry_sr_ = c->s_.sr & kWatchSr;
+        j->entry_gen_ = c->intc_.generation();
+    }
     const bool branch = (remaining & JitEmitter::kBranch) != 0;
     return j->must_exit(at + 2, branch ? 0 : remaining, !branch) ? 1 : 0;
 }

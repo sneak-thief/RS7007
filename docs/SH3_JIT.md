@@ -179,4 +179,8 @@ to the register traffic.
   simply.
 * A change of SR.MD, or an SR change while an interrupt is pending, still ends the block (see "Interrupt entry/exit"
   below). TRAPA and device (MMIO) accesses still go through the interpreter.
+* The same rule covers SR writes made in a helper (`exec_one`): the arm64 back end's `LDC Rm,SR`, `LDC.L @Rm+,SR` and
+  `RTE`, and on both back ends `TRAPA` and the exception entry. With no interrupt pending and SR.MD unchanged the
+  SR / INTC watch is re-armed and the block goes on or chains, as `Sh3Jit::set_sr_go_on` does for the x86-64 natives.
+  On arm64 that took the dense MIDI workload from 18.2 M returns to the dispatcher to 0.5 M.
 * Code executed from flash (devices on the bus) and from pages written to more than 64 times is interpreted.
