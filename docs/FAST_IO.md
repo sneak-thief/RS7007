@@ -38,6 +38,34 @@ The SCSI path was profiled the same way. A third of a SCSI LOAD was the driver's
 | `0x8C185BAE` sample upload loop | Writes the words to stream A / B (modes 0–3) with the same status reads and SWP30 counter reads. If a FIFO is full, it stops inside the OS's own wait loop. |
 | `0x8C12F954` ECC of 256 bytes | The OS's arithmetic, with its parity table read from flash. It writes the same three bytes and the same stack contents. |
 | `0x8C10120E` SCSI wait | No time passes. The SCSI controller completes whatever it would have completed during the wait. |
+| `0x8C183B32` delay loop (busy-wait on SWP30 register 0x30F) | Counts the loop's iterations instead of running them and moves the clock to the head of the last one that would not have left, never past the end of the current `run()` slice. Unlike the rows above, emulated time still passes, instruction for instruction; only the polling is skipped. Bit-exact. |
+
+### The sample-counter delay loop
+
+This one is not a LOAD/SAVE loop. It runs all the time. The OS's delay routine (RAM `0x8C183B2A`, called with a
+count of sample periods) re-reads SWP30 register 0x30F about 100 times per sample period until enough periods have
+passed. In a 30 s run with all 16 channels playing, that was 15.4 million SWP30 reads (each one brings the chip up to
+the CPU's time) and about 17 % of the instructions after boot.
+
+The native version replays the loop arithmetically. An iteration reads the counter in its first instruction, and the
+CPU advances its count before it executes an instruction, so the read at a loop head reached at count `h` sees
+`(h + 1) x 25 ns`; the counter is `floor(ns / (1e9 / 44100))`, as `Swp30Port` computes it. An iteration is 9
+instructions, or 11 on the path taken once the counter has wrapped past the value it started from. The native code
+steps from head to head with those numbers until the iteration whose read would end the wait, stalls the CPU to that
+head, and lets the loop's own code run from there: it reads the counter and returns at exactly the instruction the
+loop alone would have. It never goes past `Sh3Cpu::run_end()`; the harness ends every `run()` at the next peripheral
+event, so an interrupt is taken at the same instruction as without it (the loop then comes back here after the
+handler). It only applies while 0x30F is the free-running counter (`Swp30Port::counter_free_running()`: a clock is set
+and no recording runs). `step()` sets `run_end()` to the current count, so `--hist` and hooks see the original loop.
+
+An earlier version stalled to the instruction at which the counter reached its end value. That is up to one
+iteration earlier than the loop leaves, which moved everything after it by a few instructions: the same notes and
+LCD, but not the same bytes.
+
+Effect: bit-exact with the loop run in full on all four `tests/bitexact` workloads (interpreter and JIT: audio, LCD,
+SDRAM, SRAM, MIDI OUT), with and without the SWP30 render thread. On the 16-channel MIDI workload (1.3 G
+instructions) SWP30 reads 15.4 M -> 0.39 M and wall time drops about 5 % (Apple M1, interpreter: 11.98 s -> 11.43 s
+with the render thread, 13.51 s -> 12.92 s without). `RS7000_NO_DELAY_SKIP=1` turns it off.
 
 Each native routine:
 

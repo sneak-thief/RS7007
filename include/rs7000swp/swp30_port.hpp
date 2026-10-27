@@ -181,6 +181,8 @@ public:
     // that counter, computed at the time of the read so that a busy-wait sees it advance; without one it counts the
     // sample periods that advance_ns() has run.
     void set_clock_ns(std::function<uint64_t()> f) { clock_ns_ = std::move(f); }
+    // True while 0x30F reads as that free-running counter (a clock is set and no recording runs).
+    bool counter_free_running() const { return clock_ns_ && !recording_; }
 
     // ---- rendering on a second thread ----------------------------------------
     // Off by default.  On, the chip runs on its own thread: register writes, wave-memory writes, the reset line and

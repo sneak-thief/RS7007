@@ -35,6 +35,7 @@ public:
         uint64_t wave_calls = 0, wave_words = 0;
         uint64_t scsi_waits = 0;
         uint64_t ecc_blocks = 0;        // 256-byte ECC computations
+        uint64_t delay_skips = 0;       // sample-counter delay loops fast-forwarded
         uint64_t declined = 0;          // calls left to the OS's code (other code in RAM, or a case not handled)
     };
     // card_ready: ends the card chip's busy time (the harness: NandChip::finish_busy after a sync).
@@ -59,8 +60,11 @@ public:
     Sh3Bus* bus = nullptr;
     std::function<void()> card_ready;
     std::function<void(uint64_t)> scsi_wait;
+    // Set by the harness: true while SWP30 register 0x30F is the free-running sample counter (no recording).
+    std::function<bool()> counter_free;
 
 private:
+    bool delay_wait(Sh3Cpu& c);
     bool code_is(uint32_t ram, const uint8_t* bytes, uint32_t n) const;
     Stats stats_;
 };

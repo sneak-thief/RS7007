@@ -68,6 +68,16 @@ const uint8_t kEccCode[] = {
     0x63,0x67,0x2a,0x3a,0x76,0x01,0x36,0x12,0x8b,0xef,0x67,0x93,0x66,0x83,0x65,0xb3,0xbf,0x96,0x64,0xa3,0x62,0x80,0x60,0xdc,
     0x62,0x27,0x60,0x07,0x28,0x20,0x40,0x08,0x63,0x90,0xcb,0x03,0x63,0x37,0x29,0x30,0x52,0xf7,0x22,0x00,0x4f,0x26,0x68,0xf6,
     0x69,0xf6,0x6a,0xf6,0x6b,0xf6,0x6c,0xf6,0x00,0x0b,0x6d,0xf6};
+// RAM 0x8C183B2A..0x8C183B4E: the delay routine (r4 = sample periods), a busy-wait on SWP30 register 0x30F
+// (0xB400061E), which ticks once per sample period; literals 0xB400061E and 0x10000 (the wrap) at 0x8C183BB4.
+const uint8_t kDelayCode[] = {
+    0xd7,0x22,0x65,0x71,0xd1,0x22,0x66,0x5d,0x65,0x71,0x63,0x5d,0x36,0x37,0x8b,0x03,0x60,0x5d,0x30,0x68,0xa0,0x02,0x30,0x1c,
+    0x60,0x5d,0x30,0x68,0x63,0x4d,0x30,0x32,0x8b,0xf2,0x00,0x0b,0x00,0x09};
+constexpr uint32_t kDelayBase = 0x8C183B2Au;
+constexpr uint32_t kDelayLoop = 0x8C183B32u;   // the loop head: r6 = counter at entry, r4 = periods to wait
+const uint8_t kDelayLit[] = {0xb4,0x00,0x06,0x1e,0x00,0x01,0x00,0x00};
+constexpr uint32_t kDelayLitAt = 0x8C183BB4u;
+
 constexpr uint32_t kEccBase = 0x8C12F8CCu;
 const uint8_t kEccLit[] = {0x00,0x80,0x01,0x00};
 constexpr uint32_t kEccLitAt = 0x8C12FA14u;
@@ -99,6 +109,7 @@ void FastIo::install(Sh3Cpu& cpu, Sh3Bus& b, std::function<void()> ready, std::f
     cpu.add_native(kPageRead, [this](Sh3Cpu& c) { return page_read(c); });
     cpu.add_native(kPageWrite, [this](Sh3Cpu& c) { return page_write(c); });
     cpu.add_native(kWaveLoop, [this](Sh3Cpu& c) { return wave_loop(c); });
+    cpu.add_native(kDelayLoop, [this](Sh3Cpu& c) { return delay_wait(c); });
 }
 
 // 0x8C1303D6: if the time-out count is 0, return 0; else wait one timer tick (0x8C1303A4 with r4 = 1), count it
@@ -287,6 +298,42 @@ bool FastIo::scsi_wait_native(Sh3Cpu& c) {
     s.r[7] = 0xFFFFFEACu;
     s.pc = s.pr;
     ++stats_.scsi_waits;
+    return true;
+}
+
+// The delay loop re-reads the sample counter about 100 times a sample period and does nothing else, so its iterations
+// can be counted instead of run.  Bit-exact: this replays them arithmetically -- each one reads the counter at the
+// instruction count it would have (the read is the loop's first instruction, and the count is advanced before an
+// instruction executes, so it sees (head + 1) x 25 ns), and takes 9 instructions, or 11 on the path where the counter
+// has wrapped past its start value.  The clock then lands on the loop head of the last iteration that would not have
+// left, and the loop's own code runs from there: it reads the counter and leaves exactly when the real loop would.
+// It never lands past the end of this run() (where the harness raises the next peripheral interrupt), so an
+// interrupt is taken at the same instruction as without the fast-forward.  The counter is
+// floor(ns / (1e9 / 44100)) (Swp30Port::read, clock = instructions x 25 ns).
+bool FastIo::delay_wait(Sh3Cpu& c) {
+    if (!counter_free || !counter_free()) return false;
+    if (!code_is(kDelayBase, kDelayCode, sizeof kDelayCode) || !code_is(kDelayLitAt, kDelayLit, sizeof kDelayLit)) {
+        ++stats_.declined;
+        return false;
+    }
+    auto& s = c.state();
+    constexpr double kPeriod = 1e9 / 44100.0;
+    auto counter_at = [&](uint64_t insn) { return uint32_t(uint64_t(double(insn * 25) / kPeriod)) & 0xFFFFu; };
+    const uint32_t start = s.r[6] & 0xFFFFu, n = s.r[4] & 0xFFFFu;
+    const uint64_t now = c.instructions(), end = c.run_end();
+    uint64_t head = now;
+    for (;;) {
+        const uint32_t v = counter_at(head + 1);
+        const bool wrapped = start > v;                                    // cmp/gt r3,r6: the 11-instruction path
+        const uint32_t elapsed = wrapped ? v - start + 0x10000u : v - start;
+        if (elapsed >= n) break;                                           // this iteration leaves: run it for real
+        const uint64_t next = head + (wrapped ? 11 : 9);
+        if (next > end) break;                                             // the rest of this run(), for real
+        head = next;
+    }
+    if (head == now) return false;
+    c.stall(head - now);
+    ++stats_.delay_skips;
     return true;
 }
 

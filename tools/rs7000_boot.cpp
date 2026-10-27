@@ -27,7 +27,8 @@
 //                         [--no-fast-io] [--io-spans] [--no-io-turbo] [--piano-roll] [--proll-edit FILE@INSN]
 // Fast I/O (on by default; --no-fast-io turns it off): the OS's card ready waits, card page copies, SmartMedia ECC,
 // sample upload loop and SCSI waits run as native code (src/fast_io.cpp, docs/FAST_IO.md), so LOAD and SAVE take
-// much less emulated time.  I/O turbo (on by default; --no-io-turbo turns it off): while the OS loads or saves (card,
+// much less emulated time.  The OS's delay loop (a busy-wait on the SWP30 sample counter) is fast-forwarded to the
+// counter's end value too, never past the next peripheral event (RS7000_NO_DELAY_SKIP=1 turns that off).  I/O turbo (on by default; --no-io-turbo turns it off): while the OS loads or saves (card,
 // SCSI or wave-memory traffic, 64 KB or more), a live run (sound, --realtime, the panel's sound) is not paced and plays
 // silence, so the load runs as fast as the computer allows; real time resumes 0.25 s after the traffic stops.
 // --io-spans prints each burst of card / SCSI / wave-memory traffic with its length in
@@ -1027,7 +1028,10 @@ int main(int argc, char** argv) {
     if (!cold) { cpu.state().pc = entry; cpu.state().r[15] = 0x8C7FFFF0; }
     for (uint32_t b : breaks) cpu.add_breakpoint(b);
     FastIo fast_io;
-    if (fast_io_on) fast_io.install(cpu, bus, [&] { chip.sync(); chip.finish_busy(); }, [&](uint64_t n) { spc.skip_ahead(n); });
+    if (fast_io_on) {
+        fast_io.install(cpu, bus, [&] { chip.sync(); chip.finish_busy(); }, [&](uint64_t n) { spc.skip_ahead(n); });
+        if (!std::getenv("RS7000_NO_DELAY_SKIP")) fast_io.counter_free = [&] { return swp.counter_free_running(); };
+    }
     for (uint32_t a : pc_logs) cpu.add_hook(a, [&pc_log_max, a](Sh3Cpu& c) {
         if (pc_log_max > 0) {
             --pc_log_max;
@@ -1598,6 +1602,8 @@ int main(int argc, char** argv) {
                         (unsigned long long)fs.card_waits, (unsigned long long)fs.scsi_waits, (unsigned long long)fs.pages_read, (unsigned long long)fs.pages_written,
                         (unsigned long long)fs.ecc_blocks, (unsigned long long)fs.wave_words, (unsigned long long)fs.wave_calls, (unsigned long long)fs.declined);
     }
+    if (fast_io_on && fast_io.stats().delay_skips)
+        std::printf("fast I/O: %llu sample-counter delay waits skipped\n", (unsigned long long)fast_io.stats().delay_skips);
     if (have_card) {
         const auto& st = chip.stats();
         std::printf("SmartMedia: resets=%llu id_reads=%llu page_reads=%llu programs=%llu erases=%llu bad_cmds=%llu rejected=%llu ecc(match/mismatch)=%llu/%llu dirty=%d\n",
