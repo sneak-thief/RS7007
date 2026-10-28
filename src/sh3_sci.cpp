@@ -79,6 +79,17 @@ void Sci::advance_ns(uint64_t ns) {
     notify();
 }
 
+double Sci::next_event_ns() const {
+    double e = -1;
+    auto take = [&](double t) { if (t >= 0 && (e < 0 || t < e)) e = t; };
+    if (tsr_busy_) take(tsr_left_ns_);
+    if (scr_ & RE) {
+        if (rx_left_ns_ >= 0) take(rx_left_ns_);
+        else if (!rx_.empty()) take(frame_ns());
+    }
+    return e;
+}
+
 void Sci::drain() {
     for (int i = 0; i < 256 && tsr_busy_; ++i) advance_ns(uint64_t(std::ceil(tsr_left_ns_)) + 1);
     notify();
