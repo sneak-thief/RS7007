@@ -6,8 +6,8 @@
 #   tests/bitexact/run.sh BUILD/rs7000_boot ROMDIR OUTDIR [MODE...]
 #
 # ROMDIR holds real.bin (4 MB flash), ic93_style.bin and wave.bin; nothing from it is written or printed.
-# MODEs: interp (--no-jit), jit, thread (JIT + --swp-thread).  Default: interp jit.  A mode the binary does not
-# support is reported as such.  Two builds are bit-exact when every line matches (diff the two outputs).
+# MODEs: interp (--no-jit, chip on the CPU's thread), jit (the same with the JIT), thread (JIT + the SWP30 render
+# thread, --swp-thread 1).  Default: interp jit.  Two builds are bit-exact when every line matches (diff the outputs).
 #
 # Workloads (all cold boots, RTC fixed, no host timing in the loop):
 #   boot    no input, 1.3 G instructions (32.5 s emulated)
@@ -25,8 +25,7 @@ run() {   # workload mode extra-args...
     local w=$1 m=$2; shift 2
     local d="$OUT/$w-$m"; rm -rf "$d"; mkdir -p "$d"
     local flags=()
-    case $m in interp) flags=(--no-jit);; jit) flags=();; thread) flags=(--swp-thread);; esac
-    if [ "$m" = thread ] && ! grep -q -- "--swp-thread" <(strings "$BIN"); then echo "$w $m unsupported"; return; fi
+    case $m in interp) flags=(--no-jit --swp-thread 0);; jit) flags=(--swp-thread 0);; thread) flags=(--swp-thread 1);; esac
     "$BIN" "$ROMS/real.bin" --cold --style-rom "$ROMS/ic93_style.bin" --swp-wave-image "$ROMS/wave.bin" \
         --rtc-time 2026-01-01T00:00:00 "${flags[@]}" \
         --swp-wav "$d/audio.wav" --png "$d/lcd.png" --dump-ram "$d/sdram.bin" \
