@@ -106,6 +106,7 @@ static bool audio_start(NSString** why) {
     [g_audio attachNode:src];
     [g_audio connect:src to:g_audio.mainMixerNode format:fmt];
     if (![g_audio startAndReturnError:&e]) { *why = e.localizedDescription; return false; }
+    g_engine->set_output_latency(s.outputLatency + s.IOBufferDuration);   // the piano roll's play head follows the speaker
     diag([NSString stringWithFormat:@"audio: route %.0f Hz, I/O buffer %.2f ms (%.0f frames at 44.1k)", s.sampleRate,
                                     s.IOBufferDuration * 1000, s.IOBufferDuration * 44100]);
     [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification object:g_audio queue:NSOperationQueue.mainQueue

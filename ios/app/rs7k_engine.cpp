@@ -7,6 +7,9 @@
 #include "rs7000lcd/machine.hpp"
 #include "rs7000lcd/panel.hpp"
 #include "rs7000lcd/panel_bridge.hpp"
+#include "rs7000lcd/piano_roll.hpp"
+#include "rs7000lcd/sh3_bus.hpp"
+#include "rs7000lcd/sh3_cpu.hpp"
 #include "rs7000lcd/rs7000_lcd.hpp"
 #include "rs7000lcd/virtual_lcd.hpp"
 #include "rs7000lcd/ws_server.hpp"
@@ -40,6 +43,10 @@ struct Engine::Impl {
     std::vector<uint8_t> snap_sram, snap_flash;
     std::unique_ptr<rs7000sm::NandImage> snap_card;      // a copy of the card when the OS had written to it
     std::string card_folder;
+    // The piano roll (docs/PIANO_ROLL.md), wired as rs7000_boot wires it: it reads and edits the OS's phrase data,
+    // applies edits at a sequencer tick, and presses EXIT itself when the OS must leave its edit page first.
+    PianoRoll proll;
+    uint64_t proll_next = 0, proll_pos_next = 0, exit_up_at = 0;   // instruction counts
 };
 
 Engine::Engine() : m_(std::make_unique<Impl>()) {}
@@ -71,6 +78,22 @@ bool Engine::init(std::vector<uint8_t> flash, std::vector<uint8_t> style, std::v
     });
     m.bridge->on_midi_in = [this](const std::vector<uint8_t>& b) { m_->page_midi.insert(m_->page_midi.end(), b.begin(), b.end()); };
     m.machine.on_midi_out = [this](unsigned port, uint8_t b, double ns) { m_->bridge->midi_out(port, b, ns); };
+
+    Sh3Bus& bus = m.machine.bus();
+    m.proll.rd8 = [&bus](uint32_t a) { return bus.read8(a); };
+    m.proll.wr8 = [&bus](uint32_t a, uint8_t v) { bus.write8(a, v); };
+    m.proll.now_ = [this] { return m_->machine.instructions(); };
+    m.proll.lcd_bits = [this] { return m_->machine.lcd().refresh().on_bitmap(); };
+    m.proll.press_exit = [this] {                          // EXIT (0x23) down now, up 3 M instructions later
+        m_->machine.panel().set_switch(0x23, true);
+        m_->exit_up_at = m_->machine.instructions() + 3000000;
+    };
+    m.machine.cpu().add_native(PianoRoll::kSeqTick, [this](Sh3Cpu&) { m_->proll.on_tick(); return false; });
+    auto send = [this](const std::string& msg) { if (!msg.empty()) m_->bridge->send_text(msg); };
+    m.bridge->on_proll = [this, send](bool on) { m_->proll.enabled = on; if (on) send(m_->proll.poll(true)); };
+    m.bridge->on_proll_edit = [this, send](const Json& j) { send(m_->proll.apply(j)); };
+    m.bridge->on_proll_close = [this] { m_->proll.close(); };
+    m.bridge->on_switch = [this](unsigned code, bool down) { m_->proll.key(code, down); };
     return true;
 }
 
@@ -138,6 +161,7 @@ void Engine::render(float* left, float* right, uint32_t frames) {
         done += n;
         m.frames_since_service += n;
     }
+    service_piano_roll();
     if (m.frames_since_service >= 176) {                     // ~4 ms of audio
         m.frames_since_service = 0;
         const uint64_t s0 = now_us();
@@ -151,6 +175,25 @@ void Engine::render(float* left, float* right, uint32_t frames) {
     if (us > stats.worst_us.load(std::memory_order_relaxed)) stats.worst_us.store(us, std::memory_order_relaxed);
     if (double(us) > 1e6 * double(frames) / Machine::kSampleRate) stats.over_budget.fetch_add(1, std::memory_order_relaxed);
     stats.callbacks.fetch_add(1, std::memory_order_relaxed);
+}
+
+// After each block, on the audio thread, at rs7000_boot's rates: the play head every 1 M instructions (25 ms), the
+// OS's phrase every 2 M (50 ms), and the release of an EXIT the piano roll pressed.
+void Engine::service_piano_roll() {
+    Impl& m = *m_;
+    const uint64_t now = m.machine.instructions();
+    if (m.exit_up_at && now >= m.exit_up_at) { m.machine.panel().set_switch(0x23, false); m.exit_up_at = 0; }
+    if (!m.proll.enabled) return;
+    if (now >= m.proll_pos_next) {
+        m.proll_pos_next = now + 1000000;
+        const std::string msg = m.proll.position(double(out_latency_us_.load(std::memory_order_relaxed)) / 1e6);
+        if (!msg.empty()) m.bridge->send_text(msg);
+    }
+    if (now >= m.proll_next) {
+        m.proll_next = now + 2000000;
+        const std::string msg = m.proll.poll(false);
+        if (!msg.empty()) m.bridge->send_text(msg);
+    }
 }
 
 void Engine::snapshot_now() {

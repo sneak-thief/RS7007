@@ -33,6 +33,9 @@ public:
     // Runs the first `seconds` of the boot before the audio device starts (its first blocks are the slow ones).
     void preroll(double seconds);
     uint16_t panel_port() const;
+    // Seconds from render() to the speaker (the session's output latency + I/O buffer): the piano roll's play head
+    // is drawn that much behind the sequencer, so it lines up with what is heard.  Any thread.
+    void set_output_latency(double s) { out_latency_us_.store(int64_t(s * 1e6)); }
 
     // The audio callback: `frames` at 44.1 kHz into two float channels.
     void render(float* left, float* right, uint32_t frames);
@@ -52,6 +55,8 @@ private:
     struct Impl;
     std::unique_ptr<Impl> m_;
     std::atomic<bool> snap_req_{false}, snap_ready_{false};
+    std::atomic<int64_t> out_latency_us_{0};
+    void service_piano_roll();
 };
 
 }  // namespace rs7k
