@@ -97,8 +97,24 @@ option(RS7000_NATIVE_PANEL "Build the SDL2 front panel window (--panel-native)" 
 if(RS7000_NATIVE_PANEL)
   find_package(SDL2 CONFIG QUIET)
   if(SDL2_FOUND)
+    # lunasvg + plutovg (MIT, third_party/lunasvg): draws the panel's SVG at the window's size
+    enable_language(C)                                           # (plutovg is C)
+    file(GLOB PLUTOVG_SRC third_party/lunasvg/plutovg/source/*.c)
+    file(GLOB LUNASVG_SRC third_party/lunasvg/source/*.cpp)
+    add_library(rs7000svg STATIC ${PLUTOVG_SRC} ${LUNASVG_SRC})
+    target_compile_definitions(rs7000svg PUBLIC LUNASVG_BUILD_STATIC PLUTOVG_BUILD_STATIC)
+    target_include_directories(rs7000svg PUBLIC third_party/lunasvg/include third_party/lunasvg/plutovg/include
+                               PRIVATE third_party/lunasvg/source third_party/lunasvg/plutovg/source)
+    set_target_properties(rs7000svg PROPERTIES C_STANDARD 11 CXX_STANDARD 17 POSITION_INDEPENDENT_CODE ON)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(rs7000svg PRIVATE -w)                 # third-party code: no warnings of ours
+    endif()
+    if(NOT WIN32)
+      target_link_libraries(rs7000svg PRIVATE m)
+    endif()
     add_library(rs7000native src/native_panel.cpp src/native_panel_assets.cpp)
     target_include_directories(rs7000native PRIVATE third_party/stb)
+    target_link_libraries(rs7000native PRIVATE rs7000svg)
     target_link_libraries(rs7000native PUBLIC rs7000lcd)
     if(WIN32 AND TARGET SDL2::SDL2-static)
       target_link_libraries(rs7000native PRIVATE SDL2::SDL2-static)
@@ -118,6 +134,8 @@ target_link_libraries(rs7000_boot rs7000native)
 
 add_executable(swp_probe tools/swp_probe.cpp)
 target_link_libraries(swp_probe rs7000swp)
+add_executable(swp30_replay tools/swp30_replay.cpp)
+target_link_libraries(swp30_replay rs7000swp)
 
 add_executable(scif_tests tests/scif_tests.cpp)
 target_link_libraries(scif_tests rs7000lcd)

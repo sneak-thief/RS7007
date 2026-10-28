@@ -22,6 +22,8 @@ the OS stop playing that track's recorded controller until the next PLAY. In the
 * Checked every 1 M CPU instructions (25 ms of CPU time).
 * A knob you have just turned (or `--pot`) is left alone for 12 M instructions, so the sync never fights a turn
   while the OS catches up.
+  The hold is for that parameter only: if the track or the knob mode changes meanwhile, the knob shows the new
+  parameter at once (a client may switch AMP/FILTER/PITCH right after a turn).
 * The four MASTER EFFECT knobs are not synced. They are the same for every track, and their ranges depend on the
   selected master effect (with TEST3's effect, Master Effect 1 is an on/off value).
 

@@ -66,8 +66,45 @@ static void test_codecs() {
 }
 
 // ---------------------------------------------------------------------------------------------- panel device
+// Every key change is seen by the firmware for at least key_dwell reads of its column, in order: a tap whose press
+// and release come in the same instant, and a quick second tap, both reach the OS.  One extra press may wait; more
+// are dropped (with their releases), so nothing plays late.
+static void test_key_dwell() {
+    Panel p;                                                     // key_dwell 3 (the default)
+    Sh3Bus bus;
+    p.attach(bus);
+    CHECK(p.key_dwell == 3);
+    auto read_col = [&](unsigned c) { bus.write16(0xB4180000, uint16_t(1u << c)); return bus.read8(0xB8100000); };
+    // TRACK 1 = 0x08: column 1, row 0
+    p.set_switch(0x08, true); p.set_switch(0x08, false);         // a tap in one instant
+    CHECK(p.switch_down(0x08) && p.switch_queued() == 1);        // the press is shown, the release waits
+    CHECK(read_col(1) == 1 && read_col(1) == 1 && read_col(1) == 1);
+    CHECK(read_col(0) == 0 && p.switch_queued() == 1);           // other columns do not count
+    CHECK(read_col(1) == 0 && !p.switch_down(0x08) && p.switch_queued() == 0);   // the 4th read: released
+    // a second tap at once: it waits until the release has been seen 3 times
+    p.set_switch(0x08, true); p.set_switch(0x08, false);
+    CHECK(!p.switch_down(0x08) && p.switch_queued() == 2);
+    CHECK(read_col(1) == 0 && read_col(1) == 0 && read_col(1) == 1 && read_col(1) == 1 && read_col(1) == 1 && read_col(1) == 0);
+    // taps faster than that: one waits, the rest are dropped with their releases; the key ends up released
+    for (unsigned k = 0; k < 5; ++k) { p.set_switch(0x09, true); p.set_switch(0x09, false); }
+    unsigned presses = 0; bool was = false;
+    for (unsigned k = 0; k < 40; ++k) { const bool d = read_col(1) & 2; if (d && !was) ++presses; was = d; }
+    CHECK(presses == 2 && !p.switch_down(0x09) && p.switch_queued() == 0);
+    // a key held long enough changes at once
+    for (unsigned k = 0; k < 4; ++k) read_col(1);
+    p.set_switch(0x0A, true);
+    CHECK(p.switch_down(0x0A) && p.switch_queued() == 0);
+    for (unsigned k = 0; k < 3; ++k) read_col(1);
+    p.set_switch(0x0A, false);
+    CHECK(!p.switch_down(0x0A));
+    // a repeated state is not a change
+    p.set_switch(0x0B, false);
+    CHECK(p.switch_queued() == 0 && !p.switch_down(0x0B));
+}
+
 static void test_matrix() {
     Panel p;
+    p.key_dwell = 0;                                             // the wiring alone (the key queue: test_key_dwell)
     Sh3Bus bus;
     p.attach(bus);
     // Nothing pressed: every column reads 0.
@@ -315,6 +352,7 @@ static void test_json() {
 
 static void test_bridge_messages() {
     Panel p;
+    p.key_dwell = 0;
     WsServer ws;                                                 // not listening: only the message handler is used
     PanelBridge b(p, ws);
     b.handle_message("{\"t\":\"hello\",\"ui\":\"rs7000-panel\",\"v\":1}");
@@ -699,6 +737,7 @@ static void test_end_to_end_bridge() {
 int main() {
     test_codecs();
     test_matrix();
+    test_key_dwell();
     test_leds();
     test_analog();
     test_pad_curve();

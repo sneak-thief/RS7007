@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 
 #include "rs7000lcd/sh3_bus.hpp"
@@ -43,8 +44,16 @@ public:
 
     // ---- what the user does -----------------------------------------------------------------
     // Matrix codes are column * 8 + row (0..87); 0x58 is the EFFECT button on PTD0.  Returns false for other codes.
+    // A key's state is shown to the firmware for at least `key_dwell` scans of its column (the OS reads one column
+    // about every 1 ms, so a pass over the matrix takes about 11 ms); changes that come sooner are queued and shown
+    // in order.  So a press and release in the same instant, or a quick second press, is never lost or merged,
+    // however the host's input happens to fall between the emulator's bursts.  The OS needs 3 (measured: with 2, a
+    // third of quick taps were lost; with 0, half).  At most one press waits; a key pressed faster than that drops the
+    // extra presses rather than playing them late.  0 = apply at once.
     bool set_switch(unsigned code, bool down);
-    bool switch_down(unsigned code) const;
+    bool switch_down(unsigned code) const;           // the state the firmware sees now
+    unsigned key_dwell = 3;
+    size_t switch_queued() const;                   // changes still waiting to be shown
     void set_column(unsigned column, uint8_t rows);       // whole matrix column at once (UI state snapshot)
     void set_pot(unsigned slot, uint8_t v);              // analog slot 0..23, 8-bit
     uint8_t pot(unsigned slot) const { return slot < kSlots ? pot_[slot] : 0; }
@@ -125,6 +134,13 @@ private:
 
     Reg sw_s_{*this, Reg::SwS}, sw_in_{*this, Reg::SwIn}, led_s_dev_{*this, Reg::LedS}, led_d_dev_{*this, Reg::LedD};
     uint8_t matrix_[kColumns] = {};
+    uint8_t scan_read();                             // SW-IN read: queued key changes due now are shown first
+    void apply_switch(unsigned code, bool down, bool seen_now);
+    uint32_t col_reads_[kColumns] = {};              // SW-IN reads with that column selected
+    uint32_t since_[kColumns * 8] = {};              // col_reads_ of its column when the key's state last changed
+    bool shown_once_[kColumns * 8] = {};
+    std::deque<bool> queue_[kColumns * 8];
+    bool skipping_[kColumns * 8] = {};
     bool effect_ = false;
     bool card_ = false;
     uint8_t pot_[kSlots] = {};

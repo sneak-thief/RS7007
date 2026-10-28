@@ -69,6 +69,8 @@ With the browser panel instead: replace `--panel-native` with `--panel-port 8765
 |---|---|
 | `--audio wasapi` | Plays to the default Windows output device. |
 | `--audio "wasapi:Speakers"` | Plays to the first device whose name contains that text (case-insensitive). A name that matches nothing prints the list of devices. |
+| `--audio-also DEV` | Plays the same sound on another device too; repeat it for more. Some drivers show an interface's line out and its headphones as two separate stereo devices; both are reached with `--audio "wasapi:<line out device>" --audio-also "wasapi:<headphone device>"`. `--audio wasapi:?` prints the device names. Only the first device paces the run. |
+| `--audio-outs 1-2,3-4` | For a device that shows several output pairs as one multi-channel device: sends the mix to these pairs. (Drivers that show each pair as its own device do not; use `--audio-also`.) The default is 1-2 (plain stereo). |
 | `--audio-latency MS` | The total queue, 100 ms by default. Half of it sits in the Windows device buffer, half in the emulator. 20-40 ran without dropouts in testing (after start-up). If you hear crackles, raise it. |
 | `--audio null` | No sound, but the emulator still runs in real time. |
 
@@ -102,6 +104,13 @@ rs7000_boot.exe ... --card card.smc --scsi 0=disk.img
 ```
 
 Windows file names ignore case. On Linux, two host folders called `SONG` and `song` stay separate on the card (the second becomes `SONG~1`). On Windows they are the same folder.
+
+### "port ... is in use" (bind error 10048)
+
+Something is already listening on the `--panel-port`:
+* **Most often, an earlier `rs7000_boot.exe` is still running.** End it in Task Manager. `netstat -ano | findstr :8765` shows the process ID.
+* **Up to pkg72, also for up to 4 minutes after a run ended:** the panel port was bound with `SO_EXCLUSIVEADDRUSE`, which keeps a port blocked while any of the last run's connections is in TIME_WAIT. From pkg73 it uses Windows' default, which allows the new run (other users' programs still cannot take the port).
+* **Or use another port:** `--panel-port 8766` (and that port in the page's Emulator box).
 
 ## What changed for Windows
 

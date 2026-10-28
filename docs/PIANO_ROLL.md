@@ -72,9 +72,18 @@ start. A phrase shorter than the pattern repeats in it, so the line wraps with t
   you, as if you had pressed EXIT. Whatever you had changed in the RS7000's own event list is kept. After that, every
   change is heard the next time the phrase starts. Pressing EDIT again goes back into the RS7000's pages, and the
   window shows what they saved.
-* **Read-only tracks:** a track with no phrase, or with one of the RS7000's preset phrases, opens read-only. The
-  preset phrases' data is in the RS7000's ROM, not in pattern memory. To get a user phrase, record or copy one on the
-  RS7000 first.
+* **Read-only tracks:** a track with no phrase opens empty and read-only. A track that plays one of the RS7000's
+  preset phrases shows that phrase, read-only (the title names it: `preset nnnn` and its name). Its data is in the
+  style/data ROM, not in pattern memory. To edit it, copy it to a user phrase on the RS7000 first.
+* **Where the preset phrases are** (style/data ROM IC93, at CS0 + `0x400000`; found from the sequencer's cursors
+  while the owner's AUTOLD played, whose tracks 8, 12, 14 and 15 use presets):
+  * The section record gives each track a kind byte and a number (`0xF8` = user phrase, `0xFE` = none, anything
+    else = a preset).
+  * `0x430100`: a u16 (big-endian) per kind, the index of that kind's first preset.
+  * `0x430300`: 6001 u32 addresses, one per preset (index = first index of the kind + number).
+  * At the address: the same 28-byte header (the 12-byte name first, e.g. `BkTrnA08`) and event stream as a user
+    phrase. The OS points its own variables at these tables when it starts (`0x8C5265CC`, `0x8C5265D0`).
+  * Without `--style-rom` the addresses are not there, and the track opens empty and read-only as before.
 * **Phrase length:** the phrase keeps its length. Events can't be placed after its end, which is shaded.
 
 ## How the emulator finds and writes a phrase
@@ -202,6 +211,10 @@ sets the track's cursor, countdown and time record at the place in the new phras
 
 Checked: created while stopped, the new phrase plays from PLAY in time. Created while playing, it starts on the next
 beat in time. Before the time record was set, it ran 208 ticks late after its first note.
+
+**Several pages:** the Piano Roll is on while any connected page wants it (2026-10-25). A page sends its button state
+when it connects, and that used to switch off the Piano Roll another client had switched on. All get every message and
+any can edit.
 
 `--piano-roll` turns it on without a page and prints every message. `--proll-edit FILE@INSN` applies a
 `proll_edit` message from a file (for tests).

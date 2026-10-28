@@ -22,20 +22,33 @@ rs7000_boot.exe real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave
 | SmartMedia slot | Click to insert or eject (insert needs `--card`). |
 | Keyboard | The same map as the browser panel (`docs/PANEL_KEYS.md`): Q-P = SECTION A-J, A-L and Z-M = TRACK 1-16, Shift = SHIFT, Ctrl = TRACK SELECT, `[` `]` `\` = RETURN TO ZERO / STOP / PLAY, arrows, PgUp / PgDn / Home / End for the encoders. **Keys** in the toolbar lists them all. |
 
-Toolbar:
+Toolbar: the same as the browser page's bar.
 
-* **LED test** lights every LED.
+* On the left: **RS7007 front panel**, a green dot and "Emulator running", then the MIDI ports in use.
 * **MIDI CC Pickup** turns on soft takeover for the knob CCs coming in on MIDI IN (README_MIDI.md).
-* **Reset knobs** puts every knob back where the drawing shows it.
+* **LCD Contrast** opens the page's popup:
+  * **Contrast** (0–100, 50 = normal; double-click = 50).
+  * **Hue** (0–90 turns the colour round the colour circle at the same lightness, 90–100 fades to a white panel; double-click = 0). The swatch shows the colour.
+  * **INV**: light dots on a dark background.
+  * **reset** returns to 50, green and normal.
+  * The mouse wheel moves a slider by 1. A click outside the popup or Esc closes it (Esc does not press EXIT while it is open).
+* **ABC keys** appears while a naming page is shown.
+* **Limiter On / Off** switches the main output's limiter.
 * **Keys** shows the keyboard help.
-* On the right, the toolbar shows the MIDI ports in use.
+
+The browser's Sound, Piano Roll and Hardware view buttons are not in the window: it plays through the emulator's own `--audio`, and its MIDI ports are set with `--midi-in-port` and so on. LED test and Reset knobs left the page's bar too (double-click a knob to reset it).
+
+The LCD looks as on the page: the same colours, and a line between the dots of 1/8 of the dot pitch. It is drawn at the size it is shown, in screen pixels, each pixel getting the exact share of dot and line it covers, so the lines stay fine and even at any window size.
+
+With `--panel-port N` as well, the browser page can connect while the window is open. Both drive the same panel, and the window's knob pointers follow knobs turned elsewhere (the page, MIDI CCs).
 
 The window can be resized and maximised, and the panel scales to fit. Some settings are kept in `rs7000_panel.ini` in the folder you start the emulator from:
 
 * the window size;
 * the MASTER and REC VOLUME knobs;
-* MIDI CC Pickup on or off;
-* the effect type position.
+* MIDI CC Pickup and Limiter on or off;
+* the effect type position;
+* the LCD contrast, hue and INV (`lcd_contrast`, `lcd_hue`, `lcd_inv`).
 
 ## MIDI
 
@@ -53,18 +66,26 @@ rs7000_boot.exe ... --panel-native --midi-in-port "UM-ONE" --midi-out-a-port "UM
 
 ## How it is made
 
-* `ui/native_assets.py` draws the browser panel's SVG once, with headless Chromium, into `src/native_panel_assets.cpp`. It holds:
-  * the whole panel with everything dark and up;
-  * for each LED, segment and key, a small patch of the pixels that change when it is lit or pressed;
-  * the positions of every control;
-  * a text font (DejaVu Sans).
-* At run time the window draws:
-  * the base picture;
-  * the patches for what is lit or pressed;
-  * the LCD as its 240 × 64 dot grid;
-  * the knob pointers and encoder marks as smooth lines.
+**Vector artwork (2026-10-25).** The window draws the panel from SVG at its own pixel size, so it is sharp at any
+window size and on high-DPI screens. Before, it scaled one 1956 × 1629 picture.
 
-  So it looks like the browser panel without needing a browser. Rerun the script after changing the panel artwork (`ui/build_ui.py`).
+* **`ui/native_assets.py`** loads the browser panel in headless Chromium and writes `src/native_panel_assets.cpp`:
+  * **The panel as plain SVG** (zlib-compressed, 190 KB).
+    * The page's CSS is baked into presentation attributes with the computed styles, so no CSS is needed.
+    * The colour filters of unlit LEDs (brightness, saturation) are applied to their colours.
+    * The 1-pixel LCD outline becomes a 1/3-unit stroke.
+    * The small glow of lit 7-segment digits is left out.
+  * **181 states:** one per LED, segment, key or pad pressed, and the card. Each is the attribute changes that show it, plus its box.
+  * **The positions of every control,** as before.
+  * **DejaVu Sans, cut down to ASCII** (10 KB).
+* **At run time** (`src/native_panel.cpp`):
+  * **lunasvg** (MIT, `third_party/lunasvg`, with its rasteriser plutovg) draws the panel, everything dark and up, at the window's size. It takes 50–200 ms, done once the size has stayed the same for 120 ms; while the window is being resized, the last drawing is scaled.
+  * **A second thread with its own copy of the document** draws each state's box with its changes. It keeps the pixels that differ from the dark panel, about 9 ms each. A state the window needs before then is drawn first; until it is ready, that LED or key shows its dark look for a moment.
+  * **On top:** the LCD (its 240 × 64 dot grid, area-averaged at the window's pixel size), and the knob pointers and encoder marks as smooth lines.
+  * **Text:** toolbar, readouts and help come from the font through stb_truetype at the size asked for.
+  * **Placement:** the panel is placed on whole pixels and drawn 1:1.
+* **Compared with Chromium,** lunasvg's drawing at 1956 × 1629 differs by more than 48 levels in 0.07 % of the pixels: anti-aliasing on thin lines.
+* **After changing the panel artwork** (`ui/build_ui.py`), run `python3 ui/native_assets.py`. `--png DIR` also saves the baked SVG and Chromium's picture, to compare.
 * `include/rs7000lcd/native_panel.hpp`, `src/native_panel.cpp`: the window runs on its own thread. The emulator thread applies the user's input and publishes the LEDs, LCD, card and knob moves (`NativePanel::service()`).
 * `include/rs7000lcd/midi_ports.hpp`, `src/midi_ports.cpp`: the MIDI ports (`tests/midi_ports_tests.cpp`).
 * **Building on Linux:** `sudo apt install libsdl2-dev` before running CMake. Without SDL2 the emulator builds anyway, and `--panel-native` says why it is missing.

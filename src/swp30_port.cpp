@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -33,11 +34,20 @@ bool slurp(const std::string& path, std::vector<uint8_t>* out, std::string* err)
 }  // namespace
 
 Swp30Port::Swp30Port() : impl_(new Impl) {
+    if (const char* f = std::getenv("RS7000_SWP_RECORD"); f && *f) rec_ = std::fopen(f, "wb");
     use_standin_sintab();
     impl_->chip.reset();
     set_sample_memory(4, 64);                            // 4 MB soldered + 2 x 32 MB SIMM
 }
-Swp30Port::~Swp30Port() = default;
+Swp30Port::~Swp30Port() {
+    set_threaded(false);
+    if (rec_) { rec('E', 0, 0); std::fclose(rec_); }
+}
+
+void Swp30Port::rec(char type, uint32_t a, uint32_t b) {
+    struct { uint64_t frame; uint32_t type, a, b, pad; } e{frames_begun_, uint32_t(type), a, b, 0};
+    std::fwrite(&e, sizeof e, 1, rec_);
+}
 
 // ---- memories -----------------------------------------------------------------
 
@@ -82,7 +92,7 @@ void Swp30Port::set_sample_memory(unsigned builtin_mb, unsigned simm_mb) {
     const unsigned mb = simm_mb >= 64 ? simm_mb : builtin_mb + simm_mb;   // 64 MB of SIMMs replaces the soldered RAM
     set_sample_ram(size_t(mb) << 20);
     total_mb_ = dram_cfg_for_total_mb(mb) >= 0 ? mb : 0;
-    apply_dram_view();
+    apply_dram_view(dram_cfg_);
 }
 
 int Swp30Port::dram_cfg_from_smi(uint8_t reg1) {
@@ -108,22 +118,23 @@ int Swp30Port::dram_cfg_for_total_mb(unsigned total_mb) {
 }
 
 void Swp30Port::set_dram_cfg(int code) {
+    if (rec_) rec('C', uint32_t(code), 0);
     dram_cfg_ = code;
-    apply_dram_view();
+    submit({kDramCfg, uint32_t(code), 0});
 }
 
 Swp30Port::DramView Swp30Port::dram_view() const { return impl_->view; }
 int Swp30Port::dram_cfg() const { return dram_cfg_; }
 
 // What the SWP30 sees at the DRAM window for the (installed RAM, SMI geometry) pair; see the header.
-void Swp30Port::apply_dram_view() {
+void Swp30Port::apply_dram_view(int dram_cfg) {
     auto& im = *impl_;
     DramView v = DramView::Flat;
     uint32_t alias_at = 0;
-    if (total_mb_ && dram_cfg_ != -2) {
-        if (dram_cfg_ == dram_cfg_for_total_mb(total_mb_)) v = DramView::Flat;
-        else if (total_mb_ == 20 && dram_cfg_ == 32) { v = DramView::Alias; alias_at = 0x01000000; }
-        else if (total_mb_ == 12 && dram_cfg_ == 16) { v = DramView::Alias; alias_at = 0x01800000; }
+    if (total_mb_ && dram_cfg != -2) {
+        if (dram_cfg == dram_cfg_for_total_mb(total_mb_)) v = DramView::Flat;
+        else if (total_mb_ == 20 && dram_cfg == 32) { v = DramView::Alias; alias_at = 0x01000000; }
+        else if (total_mb_ == 12 && dram_cfg == 16) { v = DramView::Alias; alias_at = 0x01800000; }
         else v = DramView::Hidden;
     }
     im.view = v;
@@ -150,18 +161,20 @@ void SmiPort::write(uint32_t off, unsigned, uint32_t v) {
     if (i == 1) swp_.set_dram_cfg(Swp30Port::dram_cfg_from_smi(uint8_t(v)));
 }
 
-void Swp30Port::dump_meg(const std::string& path) const { impl_->chip.dump_meg(path.c_str()); }
+void Swp30Port::dump_meg(const std::string& path) const {
+    Hold h(const_cast<Swp30Port&>(*this));
+    impl_->chip.dump_meg(path.c_str());
+}
 
 uint16_t Swp30Port::wave_read16(uint32_t h) const {
+    Hold hold(const_cast<Swp30Port&>(*this));
     const uint32_t w = impl_->chip.wave_dword_r(offs_t((h >> 1) & 0x1FFFFFF));
     return uint16_t((h & 1) ? w >> 16 : w);
 }
 
 void Swp30Port::wave_write16(uint32_t h, uint16_t v) {
-    const offs_t a = offs_t((h >> 1) & 0x1FFFFFF);
-    uint32_t w = impl_->chip.wave_dword_r(a);
-    w = (h & 1) ? (w & 0x0000FFFFu) | (uint32_t(v) << 16) : (w & 0xFFFF0000u) | v;
-    impl_->chip.wave_dword_w(a, w);
+    if (rec_) rec('D', h, v);
+    submit({kWaveWrite, h, v});
 }
 
 size_t Swp30Port::sample_ram_bytes() const { return impl_->sample_ram.size(); }
@@ -171,7 +184,7 @@ void Swp30Port::set_sample_ram(size_t bytes, uint32_t word_base) {
     impl_->sample_ram.assign(bytes, 0);
     impl_->sample_ram_base = word_base;
     total_mb_ = 0;                                       // a custom RAM: the SMI does not gate it
-    apply_dram_view();
+    apply_dram_view(dram_cfg_);
 }
 
 void Swp30Port::use_standin_sintab() {
@@ -205,9 +218,9 @@ bool Swp30Port::write_waits(uint32_t idx) {
 
 void Swp30Port::catch_up() {
     if (!sync_on_access_ || !clock_ns_) return;
-    const uint64_t before = stats_.samples;
+    const uint64_t before = requested_;
     advance_to_ns(clock_ns_());
-    if (stats_.samples != before) ++stats_.catchups;
+    if (requested_ != before) ++stats_.catchups;
 }
 
 uint32_t Swp30Port::read(uint32_t off, unsigned size) {
@@ -216,9 +229,15 @@ uint32_t Swp30Port::read(uint32_t off, unsigned size) {
     const uint32_t idx = (off >> 1) & 0xFFF;
     ++stats_.reg_reads;
     if (in_reset_) return 0;
-    uint16_t v = impl_->chip.read16(offs_t(idx));
-    if (idx == 0x30F && !recording_)
-        v = uint16_t(clock_ns_ ? uint64_t(double(clock_ns_()) / (1e9 / kSampleRate)) : stats_.samples);
+    if (rec_) rec('R', idx, 0);
+    uint16_t v;
+    if (idx == 0x30F && !recording_ && clock_ns_)          // (the chip's own value is not used: no need to hold it)
+        v = uint16_t(uint64_t(double(clock_ns_()) / (1e9 / kSampleRate)));
+    else {
+        Hold h(*this);
+        v = impl_->chip.read16(offs_t(idx));
+        if (idx == 0x30F && !recording_) v = uint16_t(xs_.samples);
+    }
     if (trace_) trace_(false, idx, v);
     if (size == 2) return v;
     ++stats_.byte_accesses;
@@ -237,13 +256,15 @@ void Swp30Port::write(uint32_t off, unsigned size, uint32_t val) {
     uint16_t v = uint16_t(val);
     if (size == 1) {
         ++stats_.byte_accesses;
-        const uint16_t cur = impl_->chip.read16(offs_t(idx));
+        uint16_t cur;
+        { Hold h(*this); cur = impl_->chip.read16(offs_t(idx)); }
         v = (off & 1) ? uint16_t((cur & 0xFF00) | (val & 0xFF)) : uint16_t((cur & 0x00FF) | ((val & 0xFF) << 8));
     }
     ++stats_.reg_writes;
     if (idx == 0x20E) {
         ++stats_.keyons;
         if (on_keyon) {
+            Hold h(*this);
             const uint64_t m = (uint64_t(impl_->chip.read16(0x18E)) << 48) | (uint64_t(impl_->chip.read16(0x18F)) << 32)
                              | (uint64_t(impl_->chip.read16(0x1CE)) << 16) | impl_->chip.read16(0x1CF);
             on_keyon(m);
@@ -251,7 +272,8 @@ void Swp30Port::write(uint32_t off, unsigned size, uint32_t val) {
     }
     if (idx == 0x10E) recording_ = (v == 0x7000);
     if (trace_) trace_(true, idx, v);
-    impl_->chip.write16(offs_t(idx), v);
+    if (rec_) rec('W', idx, v);
+    submit({kWrite, idx, v});
     if (write_wait_ns_ && write_waits(idx)) {
         stats_.wait_ns += write_wait_ns_;
         if (on_write_wait) on_write_wait(write_wait_ns_);
@@ -261,32 +283,61 @@ void Swp30Port::write(uint32_t off, unsigned size, uint32_t val) {
 // ---- time and audio ----------------------------------------------------------------
 
 void Swp30Port::reset() {
-    impl_->chip.reset();
+    if (rec_) rec('X', 0, 0);
+    reset_chip();
+    submit({kReset, 0, 0});
+}
+
+void Swp30Port::reset_chip() {                           // the front end's part of a reset
     recording_ = false;
     ++stats_.resets;                                      // the sample grid keeps running: time does not restart
 }
 
 void Swp30Port::set_reset_line(bool asserted) {
-    if (asserted && !in_reset_) reset();
+    if (rec_) rec('S', asserted, 0);
+    if (asserted && !in_reset_) reset_chip();
     in_reset_ = asserted;
+    submit({kResetLine, asserted ? 1u : 0u, 0});
 }
 
 void Swp30Port::push_frame(int16_t l, int16_t r) {
-    if ((queue_.size() - queue_head_) / 2 >= kQueueMaxFrames) {
-        queue_head_ += 2;
-        ++stats_.dropped_frames;
+    xframes_.push_back(l);
+    xframes_.push_back(r);
+    if (xframes_.size() >= 2048) flush_frames();
+}
+
+// Rendered frames reach the queue in batches (at the end of every render command): one lock per batch.
+void Swp30Port::flush_frames() {
+    if (xframes_.empty()) return;
+    std::lock_guard<std::mutex> lk(frames_mu_);
+    for (size_t k = 0; k < xframes_.size(); k += 2) {
+        if ((queue_.size() - queue_head_) / 2 >= kQueueMaxFrames) {
+            queue_head_ += 2;
+            ++xs_.dropped_frames;
+        }
+        if (queue_head_ > 65536 && queue_head_ * 2 > queue_.size()) {
+            queue_.erase(queue_.begin(), queue_.begin() + std::ptrdiff_t(queue_head_));
+            queue_head_ = 0;
+        }
+        queue_.push_back(xframes_[k]);
+        queue_.push_back(xframes_[k + 1]);
     }
-    if (queue_head_ > 65536 && queue_head_ * 2 > queue_.size()) {
-        queue_.erase(queue_.begin(), queue_.begin() + std::ptrdiff_t(queue_head_));
-        queue_head_ = 0;
-    }
-    queue_.push_back(l);
-    queue_.push_back(r);
+    xframes_.clear();
+}
+
+const Swp30Port::Stats& Swp30Port::stats() const {
+    stats_.samples = xs_.samples;
+    stats_.dropped_frames = xs_.dropped_frames;
+    stats_.peak = xs_.peak;
+    stats_.render_s = xs_.render_s;
+    std::copy(std::begin(xs_.melo_peak), std::end(xs_.melo_peak), std::begin(stats_.melo_peak));
+    return stats_;
 }
 
 void Swp30Port::run_one() {
+    ++frames_begun_;
     s32 l = 0, r = 0;
-    if (in_reset_) { ++stats_.samples; push_frame(0, 0); return; }
+    if (chip_in_reset_) { ++xs_.samples; push_frame(0, 0); return; }
     impl_->chip.run_sample(l, r);                         // DAC scale: +-0x20000 (18 bit)
     // RS7000 patch: 16-bit output = DAC value >> 1 (it was >> 2).  The owner's resamplings of the same pattern on the
     // unit and the emulator (TriSineA C2 / C3 / C5, filter, effects and EQ off) differ by exactly 6.0 dB at every note;
@@ -294,10 +345,10 @@ void Swp30Port::run_one() {
     // so it is applied where the core's output becomes 16-bit: here, MELO -> 16 bit (resampling) and the AIEB2.
     const auto cv = [](s32 v) { return int16_t(std::clamp<s32>(v >> 1, -32768, 32767)); };
     int16_t a = cv(l), b = cv(r);
-    stats_.peak = std::max<uint64_t>(stats_.peak, std::max(std::abs(int(a)), std::abs(int(b))));
+    xs_.peak = std::max<uint64_t>(xs_.peak, std::max(std::abs(int(a)), std::abs(int(b))));
     if (on_frame) on_frame(a, b);
-    for (int i = 0; i < 16; ++i) { const int32_t m = std::abs(impl_->chip.melo(i)); if (m > stats_.melo_peak[i]) stats_.melo_peak[i] = m; }
-    ++stats_.samples;
+    for (int i = 0; i < 16; ++i) { const int32_t m = std::abs(impl_->chip.melo(i)); if (m > xs_.melo_peak[i]) xs_.melo_peak[i] = m; }
+    ++xs_.samples;
     push_frame(a, b);
     if (on_sample) on_sample();
 }
@@ -311,28 +362,175 @@ void Swp30Port::advance_to_ns(uint64_t now_ns) {
     constexpr uint64_t kRate = 44100;
     static_assert(kSampleRate == double(kRate), "sample grid");
     const uint64_t due = (chip_ns_ / 1000000000ull) * kRate + (chip_ns_ % 1000000000ull) * kRate / 1000000000ull;
-    if (due <= rendered_) return;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (rendered_ < due) { run_one(); ++rendered_; }
-    stats_.render_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (due <= requested_) return;
+    requested_ = due;
+    submit({kRender, 0, due});
 }
 
 void Swp30Port::run_samples(size_t n) {
+    Hold h(*this);
     for (size_t i = 0; i < n; ++i) run_one();
+    flush_frames();
     offline_ += n;
 }
 
-size_t Swp30Port::frames_available() const { return (queue_.size() - queue_head_) / 2; }
+size_t Swp30Port::frames_available() const {
+    std::lock_guard<std::mutex> lk(frames_mu_);
+    return (queue_.size() - queue_head_) / 2;
+}
 
 size_t Swp30Port::take(int16_t* out, size_t frames) {
-    const size_t n = std::min(frames, frames_available());
+    std::lock_guard<std::mutex> lk(frames_mu_);
+    const size_t n = std::min(frames, (queue_.size() - queue_head_) / 2);
     std::memcpy(out, queue_.data() + queue_head_, n * 2 * sizeof(int16_t));
     queue_head_ += n * 2;
     if (queue_head_ == queue_.size()) { queue_.clear(); queue_head_ = 0; }
     return n;
 }
 
-int Swp30Port::sounding_voices() const { return impl_->chip.sounding_voices(); }
-int32_t Swp30Port::melo(int i) const { return impl_->chip.melo(i & 15); }
+int Swp30Port::sounding_voices() const { Hold h(const_cast<Swp30Port&>(*this)); return impl_->chip.sounding_voices(); }
+int32_t Swp30Port::melo(int i) const { Hold h(const_cast<Swp30Port&>(*this)); return impl_->chip.melo(i & 15); }
+
+// ---- commands and the render thread ---------------------------------------------------
+
+void Swp30Port::exec(const Cmd& c) {
+    switch (c.op) {
+    case kRender: {
+        if (c.b <= rendered_) break;
+        const auto t0 = std::chrono::steady_clock::now();
+        while (rendered_ < c.b) { run_one(); ++rendered_; }
+        flush_frames();
+        xs_.render_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        break;
+    }
+    case kWrite: impl_->chip.write16(offs_t(c.a), uint16_t(c.b)); break;
+    case kWaveWrite: {
+        const offs_t a = offs_t((c.a >> 1) & 0x1FFFFFF);
+        uint32_t w = impl_->chip.wave_dword_r(a);
+        w = (c.a & 1) ? (w & 0x0000FFFFu) | (uint32_t(c.b) << 16) : (w & 0xFFFF0000u) | uint32_t(c.b);
+        impl_->chip.wave_dword_w(a, w);
+        break;
+    }
+    case kResetLine:
+        if (c.a && !chip_in_reset_) impl_->chip.reset();
+        chip_in_reset_ = c.a != 0;
+        break;
+    case kReset: impl_->chip.reset(); break;
+    case kDramCfg: apply_dram_view(int(c.a)); break;
+    }
+}
+
+namespace {
+inline void cpu_relax() {
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield");
+#endif
+}
+}  // namespace
+
+void Swp30Port::submit(const Cmd& c) {
+    if (!threaded_ || owned_here()) { exec(c); return; }
+    const uint32_t h = head_.load(std::memory_order_relaxed);
+    if (h - tail_.load(std::memory_order_acquire) == kRing) { Hold hold(*this); }   // full (rare): carry it all out now
+    ring_[h & (kRing - 1)] = c;
+    head_.store(h + 1, std::memory_order_seq_cst);
+    if (sleeping_.load(std::memory_order_seq_cst)) {
+        std::lock_guard<std::mutex> lk(mu_);
+        work_cv_.notify_one();
+    }
+}
+
+void Swp30Port::drain() {
+    uint32_t t = tail_.load(std::memory_order_relaxed);
+    for (;;) {
+        const uint32_t h = head_.load(std::memory_order_acquire);
+        if (t == h) break;
+        while (t != h) { exec(ring_[t & (kRing - 1)]); ++t; }
+        tail_.store(t, std::memory_order_release);
+    }
+}
+
+// Holding the chip: busy_ taken by exchange.  The front end (the CPU's thread) then carries out whatever is queued
+// itself, so a register read needs no hand-over when the render thread is idle.
+void Swp30Port::acquire() {
+    for (;;) {
+        if (!busy_.exchange(true, std::memory_order_acquire)) break;
+        const auto t0 = std::chrono::steady_clock::now();
+        bool spun_out = false;
+        for (unsigned i = 1; busy_.load(std::memory_order_relaxed); ++i) {
+            cpu_relax();
+            if (!(i & 63) && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(200)) { spun_out = true; break; }
+        }
+        if (spun_out) {
+            std::unique_lock<std::mutex> lk(mu_);
+            main_waiting_.store(true, std::memory_order_seq_cst);
+            while (busy_.load(std::memory_order_seq_cst)) idle_cv_.wait(lk);
+            main_waiting_.store(false, std::memory_order_relaxed);
+        }
+    }
+    owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    drain();
+    hold_depth_ = 1;
+}
+
+void Swp30Port::release() {
+    if (--hold_depth_) return;
+    owner_.store(std::thread::id(), std::memory_order_relaxed);
+    busy_.store(false, std::memory_order_release);
+}
+
+void Swp30Port::sync() { Hold h(*this); }
+
+void Swp30Port::worker_loop() {
+    for (;;) {
+        {   // spin a while for the next command before sleeping (a wake-up through the condition costs microseconds)
+            const auto t0 = std::chrono::steady_clock::now();
+            for (unsigned i = 1; !pending(); ++i) {
+                cpu_relax();
+                if (!(i & 63) && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(100)) break;
+            }
+        }
+        if (!pending()) {
+            sleeping_.store(true, std::memory_order_seq_cst);
+            {
+                std::unique_lock<std::mutex> lk(mu_);
+                while (!stop_ && head_.load(std::memory_order_seq_cst) == tail_.load(std::memory_order_relaxed)) work_cv_.wait(lk);
+            }
+            sleeping_.store(false, std::memory_order_relaxed);
+            if (stop_) return;
+            continue;
+        }
+        if (busy_.exchange(true, std::memory_order_acquire)) { cpu_relax(); continue; }   // the front end holds the chip
+        owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
+        drain();
+        owner_.store(std::thread::id(), std::memory_order_relaxed);
+        busy_.store(false, std::memory_order_seq_cst);
+        if (main_waiting_.load(std::memory_order_seq_cst)) {
+            std::lock_guard<std::mutex> lk(mu_);
+            idle_cv_.notify_all();
+        }
+    }
+}
+
+void Swp30Port::set_threaded(bool on) {
+    if (on == threaded_) return;
+    if (on) {
+        if (rec_) return;                                 // the recording numbers events by the front end's samples
+        threaded_ = true;
+        stop_ = false;
+        worker_ = std::thread([this] { worker_loop(); });
+        return;
+    }
+    sync();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        stop_ = true;
+        work_cv_.notify_all();
+    }
+    worker_.join();
+    threaded_ = false;
+}
 
 }  // namespace rs7000swp

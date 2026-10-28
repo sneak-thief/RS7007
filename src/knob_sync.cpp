@@ -113,7 +113,13 @@ std::vector<unsigned> KnobSync::step(uint64_t insn) {
         const int value = stored_value(p);
         // Move a knob only when what it shows has changed under it: another parameter (track or knob mode) or another
         // value (pattern loaded, MIDI, an edit page).  A knob the user is turning only follows its own value.
-        if (insn < hold_until_[s]) { last_addr_[s] = p.addr; last_kind_[s] = p.kind; last_value_[s] = value; continue; }
+        if (insn < hold_until_[s]) {
+            if (last_addr_[s] == p.addr && last_kind_[s] == p.kind) { last_value_[s] = value; continue; }
+            // The knob now stands for another parameter (track or knob mode changed while it was being turned, e.g. a
+            // control surface that switches AMP/FILTER/PITCH right after a turn): show that one, the hold was for the
+            // parameter that was turned.
+            hold_until_[s] = 0;
+        }
         const bool changed = last_addr_[s] != p.addr || last_kind_[s] != p.kind || last_value_[s] != value;
         last_addr_[s] = p.addr; last_kind_[s] = p.kind; last_value_[s] = value;
         if (!changed) continue;

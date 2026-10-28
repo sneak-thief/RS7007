@@ -36,7 +36,7 @@ modes and two levels. The emulator's model of those modes is checked against the
 | Dual / "+" types | various | **3 / 7 / b / f** | 00 / 00 |
 | BYPASS | 1 | 8 | 00 (dry) / ff (filter off) |
 
-## The modes added for OS V1.20
+## The modes added for OS V1.22
 
 Modes 3, 7, b and f (bits 13 and 12 set) were read as order-2 IIR filters (from MAME). With the OS's values that
 reading went wrong in two ways:

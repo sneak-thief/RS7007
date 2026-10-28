@@ -74,7 +74,7 @@ public:
     std::string position(double audio_delay_s, bool force = false);
     void key(unsigned code, bool down) { if (code == 0x27 && down) edit_pressed_ = now_(); }   // panel keys (EDIT = 0x27)
     std::function<void()> press_exit;                      // press EXIT once (the harness's key queue)
-    // The sequencer's per-tick routine in pattern mode (OS V1.20 / V1.22: 0x8C0E09D8) is about to run: the previous
+    // The sequencer's per-tick routine in pattern mode (OS V1.22: 0x8C0E09D8) is about to run: the previous
     // tick is complete and nothing of the sequencer is half-done.  Edits made while the pattern plays wait for this
     // moment (docs/PIANO_ROLL.md "While it plays": an edit applied in the middle of a tick could be overwritten by the
     // sequencer's own copy of a cursor or countdown, and the track then played out of time until RETURN TO ZERO).
@@ -108,9 +108,17 @@ public:
     static constexpr uint32_t kTrackTime = 0x8C5256F4u;
 
     // public for tests
-    struct Where { bool edit = false; int style = 0, section = 0, track = 0, phrase = -1; uint16_t first = 0xFEFE; bool user = false; };
+    // phrase: user phrase number, -1 = none, -2 = a preset phrase (preset = its index in the style ROM's table, or -1
+    // when the ROM is not there; preset_addr = where its bytes are)
+    struct Where { bool edit = false; int style = 0, section = 0, track = 0, phrase = -1; uint16_t first = 0xFEFE; bool user = false;
+                   int preset = -1; uint32_t preset_addr = 0; };
     Where where();
     std::vector<uint8_t> read_chain(uint16_t first, size_t max_bytes = 0x40000);
+    // A preset phrase from the style/data ROM (IC93 at CS0 + 0x400000): the u16 table at 0x430100 gives the first
+    // index of each phrase kind (the track's kind byte), the u32 table at 0x430300 the address of each of the 6001
+    // phrases (the same 28-byte header and event stream as a user phrase).
+    static constexpr uint32_t kPresetFirst = 0xA0430100u, kPresetAddr = 0xA0430300u, kPresets = 6001;
+    std::vector<uint8_t> read_preset(uint32_t addr, size_t max_bytes = 0x10000);
     bool write_phrase(const Where& w, const std::vector<uint8_t>& bytes, std::string* why);
     // A track playing the chain at `old_first` (bytes `old_bytes`) is moved to the same musical time in the chain at
     // `new_first` (`new_bytes`): the new events ahead of it play on this pass.  Returns how many tracks were moved.

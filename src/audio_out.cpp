@@ -82,6 +82,42 @@ AudioOutput::AudioOutput(size_t ring_frames, size_t block_frames, size_t target_
 
 AudioOutput::~AudioOutput() { close(false); }
 
+bool AudioOutput::parse_outs(const std::string& text, unsigned* pairs, std::string* err) {
+    unsigned m = 0;
+    size_t i = 0;
+    while (i <= text.size()) {
+        size_t j = text.find(',', i);
+        if (j == std::string::npos) j = text.size();
+        const std::string t = text.substr(i, j - i);
+        unsigned a = 0, b = 0;
+        char extra = 0;
+        if (std::sscanf(t.c_str(), "%u-%u%c", &a, &b, &extra) != 2 || a < 1 || a > 7 || a % 2 == 0 || b != a + 1) {
+            if (err) *err = "--audio-outs: '" + t + "' is not a channel pair (1-2, 3-4, 5-6 or 7-8; several with commas)";
+            return false;
+        }
+        m |= 1u << (a / 2);
+        i = j + 1;
+    }
+    *pairs = m;
+    return m != 0;
+}
+
+unsigned AudioOutput::channels_for(unsigned pairs) {
+    unsigned top = 0;
+    for (unsigned p = 0; p < 4; ++p) if (pairs >> p & 1) top = p;
+    return 2 * (top + 1);
+}
+
+const int16_t* AudioOutput::widen(const int16_t* lr, size_t frames) {
+    if (out_channels_ == 2 && pairs_ == 1) return lr;
+    const unsigned ch = out_channels_;
+    wide_.assign(frames * ch, 0);
+    for (size_t f = 0; f < frames; ++f)
+        for (unsigned p = 0; p < ch / 2; ++p)
+            if (pairs_ >> p & 1) { wide_[f * ch + 2 * p] = lr[2 * f]; wide_[f * ch + 2 * p + 1] = lr[2 * f + 1]; }
+    return wide_.data();
+}
+
 void AudioOutput::start() {
     running_ = true;
     thread_.reset(new Thread);
@@ -206,10 +242,12 @@ protected:
         if (written_ > prime_)
             std::this_thread::sleep_until(t0_ + std::chrono::microseconds((written_ - prime_) * 1000000 / kRate));
         written_ += frames;
-        unsigned char b[kBlock * 4];
         const size_t n = std::min(frames, kBlock);
-        for (size_t i = 0; i < n * 2; ++i) { b[2 * i] = uint8_t(lr[i]); b[2 * i + 1] = uint8_t(uint16_t(lr[i]) >> 8); }
-        if (std::fwrite(b, 4, n, pipe_) != n || std::fflush(pipe_) != 0) {
+        const int16_t* w = widen(lr, n);
+        const size_t ch = out_channels_;
+        unsigned char b[kBlock * 16];
+        for (size_t i = 0; i < n * ch; ++i) { b[2 * i] = uint8_t(w[i]); b[2 * i + 1] = uint8_t(uint16_t(w[i]) >> 8); }
+        if (std::fwrite(b, 2 * ch, n, pipe_) != n || std::fflush(pipe_) != 0) {
             error_ = std::string("audio command stopped accepting data (") + std::strerror(errno) + ")";
             return false;
         }
@@ -260,13 +298,19 @@ public:
         strerror_ = reinterpret_cast<pa_strerror_t>(sym("pa_strerror"));   // lives in libpulse, loaded as a dependency
         latency_ = reinterpret_cast<pa_simple_get_latency_t>(sym("pa_simple_get_latency"));
         if (!new_ || !write_ || !free_) { if (err) *err = "libpulse-simple.so.0 lacks the pa_simple_* functions"; return false; }
-        PaSampleSpec ss{kPaSampleS16LE, kRate, uint8_t(kChannels)};
+        PaSampleSpec ss{kPaSampleS16LE, kRate, uint8_t(out_channels_)};
         const uint32_t none = 0xFFFFFFFFu;
         // Half of the latency in the server's buffer, the other half is the ring's target.
-        PaBufferAttr attr{none, uint32_t(size_t(latency_ms) * kRate * 4 / 2000), none, none, none};
+        PaBufferAttr attr{none, uint32_t(size_t(latency_ms) * kRate * 2 * out_channels_ / 2000), none, none, none};
+        // More than 2 channels: front L/R, rear L/R, side L/R, then aux (the order of ALSA's surround profiles, so
+        // a USB device's channels 3-4 are "rear").  pa_channel_map = {uint8 channels; int map[32]}.
+        struct { uint8_t channels; int map[32]; } cmap{};
+        cmap.channels = uint8_t(out_channels_);
+        const int pos[8] = {1, 2, 5, 6, 10, 11, 12, 13};   // FRONT_L/R, REAR_L/R, SIDE_L/R, AUX0/1
+        for (unsigned c = 0; c < out_channels_; ++c) cmap.map[c] = pos[c];
         int e = 0;
         s_ = new_(nullptr, "RS7000 emulator", kPaStreamPlayback, sink.empty() ? nullptr : sink.c_str(), "SWP30 output",
-                  &ss, nullptr, &attr, &e);
+                  &ss, out_channels_ > 2 ? &cmap : nullptr, &attr, &e);
         if (!s_) {
             if (err) {
                 *err = std::string("cannot connect to the PulseAudio server: ") + (strerror_ ? strerror_(e) : "error " + std::to_string(e));
@@ -282,7 +326,7 @@ public:
 protected:
     bool write(const int16_t* lr, size_t frames) override {
         int e = 0;
-        if (write_(s_, lr, frames * 4, &e) < 0) {      // the server's native byte order is fine: S16LE on x86/ARM hosts
+        if (write_(s_, widen(lr, frames), frames * 2 * out_channels_, &e) < 0) {      // the server's native byte order is fine: S16LE on x86/ARM hosts
             error_ = std::string("PulseAudio write failed: ") + (strerror_ ? strerror_(e) : std::to_string(e));
             return false;
         }
@@ -406,23 +450,46 @@ public:
         hr = device_->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client_));
         if (FAILED(hr)) return fail("cannot open the device", hr);
 
+        DWORD mask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+        if (out_channels_ > 2) {
+            // Several output pairs (--audio-outs): open the device with its own channel count and speaker layout, so
+            // Windows passes the channels straight through instead of remixing them.
+            WAVEFORMATEX* mix = nullptr;
+            if (FAILED(hr = client_->GetMixFormat(&mix)) || !mix) return fail("GetMixFormat", hr);
+            const unsigned dev_ch = mix->nChannels;
+            DWORD dev_mask = 0;
+            if (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mix->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX))
+                dev_mask = reinterpret_cast<WAVEFORMATEXTENSIBLE*>(mix)->dwChannelMask;
+            CoTaskMemFree(mix);
+            if (dev_ch < out_channels_) {
+                if (err) *err = "WASAPI: '" + (name.empty() ? std::string("the default output") : name) + "' has " +
+                                std::to_string(dev_ch) + " output channels; --audio-outs needs " + std::to_string(out_channels_) +
+                                ".  Some drivers show each output pair as its own device (e.g. line out and headphones): play to "
+                                "both with --audio-also, e.g. --audio \"wasapi:<line out device>\" --audio-also "
+                                "\"wasapi:<headphone device>\"; --audio wasapi:? lists the devices";
+                return false;
+            }
+            out_channels_ = dev_ch;
+            mask = dev_mask;
+        }
         WAVEFORMATEXTENSIBLE f{};
         f.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-        f.Format.nChannels = kChannels;
+        f.Format.nChannels = WORD(out_channels_);
         f.Format.nSamplesPerSec = kRate;
         f.Format.wBitsPerSample = 16;
-        f.Format.nBlockAlign = kChannels * 2;
+        f.Format.nBlockAlign = WORD(out_channels_ * 2);
         f.Format.nAvgBytesPerSec = kRate * f.Format.nBlockAlign;
         f.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
         f.Samples.wValidBitsPerSample = 16;
-        f.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+        f.dwChannelMask = mask;
         f.SubFormat = kSubtypePcm;
         // Half of the latency in the device buffer, the other half is the ring's target (as for PulseAudio).
         const REFERENCE_TIME buffer = REFERENCE_TIME(latency_ms) * 10000 / 2;
         hr = client_->Initialize(AUDCLNT_SHAREMODE_SHARED,
                                  AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
                                  buffer, 0, reinterpret_cast<WAVEFORMATEX*>(&f), nullptr);
-        if (FAILED(hr)) return fail("cannot start a 44.1 kHz stereo stream", hr);
+        if (FAILED(hr)) return fail(out_channels_ > 2 ? "cannot start a 44.1 kHz " + std::to_string(out_channels_) + "-channel stream"
+                                                       : std::string("cannot start a 44.1 kHz stereo stream"), hr);
         event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!event_ || FAILED(hr = client_->SetEventHandle(event_))) return fail("SetEventHandle", hr);
         if (FAILED(hr = client_->GetBufferSize(&buffer_frames_))) return fail("GetBufferSize", hr);
@@ -432,6 +499,7 @@ public:
         char d[160];
         std::snprintf(d, sizeof d, " (WASAPI shared, buffer %.1f ms, device period %.1f ms)", buffer_frames_ * 1000.0 / kRate, def / 10000.0);
         desc_ = (name.empty() ? std::string("default output") : name) + d;
+        if (out_channels_ > 2) desc_ += ", " + std::to_string(out_channels_) + " channels";
         if (FAILED(hr = client_->Start())) return fail("Start", hr);
         start();
         return true;
@@ -465,7 +533,7 @@ protected:
             const size_t n = std::min(room, frames);
             BYTE* dst = nullptr;
             if (FAILED(hr = render_->GetBuffer(UINT32(n), &dst))) { error_ = "WASAPI: " + hr_text(hr); return false; }
-            std::memcpy(dst, lr, n * 4);
+            std::memcpy(dst, widen(lr, n), n * 2 * out_channels_);
             render_->ReleaseBuffer(UINT32(n), 0);
             lr += n * 2;
             frames -= n;
@@ -496,22 +564,27 @@ private:
 #endif
 }  // namespace
 
-std::unique_ptr<AudioOutput> AudioOutput::open(const std::string& spec, unsigned latency_ms, std::string* err) {
+std::unique_ptr<AudioOutput> AudioOutput::open(const std::string& spec, unsigned latency_ms, std::string* err, unsigned pairs) {
     latency_ms = std::max(20u, std::min(2000u, latency_ms));
+    pairs = pairs ? pairs : 1u;
+    auto outs = [pairs](AudioOutput* o) { o->pairs_ = pairs; o->out_channels_ = channels_for(pairs); };
     const size_t target = std::max<size_t>(kBlock, size_t(latency_ms) * kRate / 2000);   // half the latency in the ring
     if (spec == "null") {
         std::unique_ptr<NullOutput> o(new NullOutput(target));
+        outs(o.get());
         o->open();
         return o;
     }
 #ifdef RS7K_POSIX
     if (spec == "pulse" || spec.rfind("pulse:", 0) == 0) {
         std::unique_ptr<PulseOutput> o(new PulseOutput(target));
+        outs(o.get());
         if (!o->open(spec.size() > 6 ? spec.substr(6) : std::string(), latency_ms, err)) return nullptr;
         return o;
     }
     if (spec.rfind("cmd:", 0) == 0 && spec.size() > 4) {
         std::unique_ptr<CommandOutput> o(new CommandOutput(target));
+        outs(o.get());
         if (!o->open(spec.substr(4), latency_ms, err)) return nullptr;
         return o;
     }
@@ -519,12 +592,18 @@ std::unique_ptr<AudioOutput> AudioOutput::open(const std::string& spec, unsigned
 #ifdef RS7K_WASAPI
     if (spec == "wasapi" || spec.rfind("wasapi:", 0) == 0 || spec == "default") {
         std::unique_ptr<WasapiOutput> o(new WasapiOutput(target));
+        outs(o.get());
         if (!o->open(spec.rfind("wasapi:", 0) == 0 ? spec.substr(7) : std::string(), latency_ms, err)) return nullptr;
         return o;
     }
     if (err) *err = "unknown audio device '" + spec + "' (on Windows use wasapi, wasapi:NAME or null)";
     return nullptr;
 #endif
+    if (spec.rfind("wasapi", 0) == 0) {
+        if (err) *err = "'" + spec + "' is the Windows build's output (rs7000_boot.exe, README_WINDOWS.md); this Linux build "
+                        "(also under WSL2) has pulse, pulse:SINK, cmd:COMMAND and null";
+        return nullptr;
+    }
     if (err) *err = "unknown audio device '" + spec + "' (use pulse, pulse:SINK, cmd:COMMAND or null)";
     return nullptr;
 }

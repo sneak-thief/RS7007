@@ -202,7 +202,10 @@ bool WsServer::listen(uint16_t port, std::string* err, const std::string& host) 
     if (fd_ < 0) return fail("socket", sock_error());
     using S = decltype(::socket(0, 0, 0));
 #if defined(_WIN32)
-    set_opt(fd_, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);       // Windows' SO_REUSEADDR would let another process steal the port
+    // No option on Windows.  SO_REUSEADDR there would let another process take the port; SO_EXCLUSIVEADDRUSE (used up
+    // to pkg72) keeps the port from being bound again while any connection of the last run is in TIME_WAIT, up to
+    // 4 minutes after the emulator ended ("bind: Only one usage of each socket address ... (10048)" on the next start).
+    // The default allows a new listener then, and other users' sockets still cannot take it.
 #else
     set_opt(fd_, SOL_SOCKET, SO_REUSEADDR, 1);
 #endif
@@ -210,7 +213,23 @@ bool WsServer::listen(uint16_t port, std::string* err, const std::string& host) 
     a.sin_family = AF_INET;
     a.sin_port = htons(port);
     if (inet_pton(AF_INET, host.c_str(), &a.sin_addr) != 1) return fail("bad address", EINVAL);
-    if (::bind(S(fd_), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) return fail("bind", sock_error());
+    if (::bind(S(fd_), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+        const int e = sock_error();
+#if defined(_WIN32)
+        const bool in_use = e == WSAEADDRINUSE || e == WSAEACCES;
+#else
+        const bool in_use = e == EADDRINUSE;
+#endif
+        if (in_use && err) {
+            fail("bind", e);
+            *err = "port " + std::to_string(port) + " is in use (" + *err + ").  Most often another rs7000_boot is still "
+                   "running (Task Manager: end rs7000_boot.exe; or netstat -ano | findstr :" + std::to_string(port) +
+                   " shows the process ID).  After an older version ended, Windows may also hold the port for up to "
+                   "4 minutes.  Or use another port: --panel-port 8766";
+            return false;
+        }
+        return fail("bind", e);
+    }
     if (::listen(S(fd_), 8) != 0) return fail("listen", sock_error());
     if (!set_nonblock(fd_)) return fail("nonblock", sock_error());
     socklen_t len = sizeof a;

@@ -164,6 +164,9 @@ PanelBridge::PanelBridge(Panel& panel, WsServer& ws) : panel_(panel), ws_(ws) {
     ws_.on_close = [this](int id) {
         audio_clients_.erase(std::remove(audio_clients_.begin(), audio_clients_.end(), id), audio_clients_.end());
         if (audio_clients_.empty()) audio_pending_.clear();
+        const size_t had = proll_clients_.size();
+        proll_clients_.erase(std::remove(proll_clients_.begin(), proll_clients_.end(), id), proll_clients_.end());
+        if (had && proll_clients_.empty() && on_proll) on_proll(false);
     };
 }
 
@@ -416,7 +419,15 @@ void PanelBridge::handle_message(const std::string& text) {
         if (flag("on", &f)) { stats_.limiter++; if (on_limiter) on_limiter(f); say("limiter %s", f ? "on" : "off"); }
         else stats_.bad++;
     } else if (k == "proll") {
-        if (flag("on", &f)) { stats_.proll++; if (on_proll) on_proll(f); say("piano roll %s", f ? "on" : "off"); }
+        if (flag("on", &f) && cur_client_ != 0) {
+            // On while any connected page wants it (several pages can be connected; the
+            // page sends its button state on connect, which must not switch off the bridge's Piano Roll).
+            stats_.proll++;
+            proll_clients_.erase(std::remove(proll_clients_.begin(), proll_clients_.end(), cur_client_), proll_clients_.end());
+            if (f) proll_clients_.push_back(cur_client_);
+            if (on_proll) on_proll(!proll_clients_.empty());
+            say("piano roll %s (%u page(s) want it)", f ? "on" : "off", unsigned(proll_clients_.size()));
+        } else if (flag("on", &f)) { stats_.proll++; if (on_proll) on_proll(f); say("piano roll %s", f ? "on" : "off"); }
         else stats_.bad++;
     } else if (k == "proll_close") {
         stats_.proll++;

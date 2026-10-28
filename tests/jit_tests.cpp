@@ -179,6 +179,12 @@ struct Gen {
             }
         }
         // system / odd
+        if (p(40)) {                                                                             // control registers (interrupt entry / exit code)
+            static const uint16_t f[] = {0x0032, 0x0042, 0x403E, 0x404E, 0x4033, 0x4043, 0x4037, 0x4047, 0x4003, 0x4087,
+                                         0x0002, 0x0082, 0x408E, 0x4083};
+            const uint16_t b = f[r(sizeof f / 2)];
+            return uint16_t((b & 0x0080) ? (b | n << 8 | r(8) << 4) : (b | n << 8));
+        }
         switch (r(12)) {
         case 0: return uint16_t(0x400E | n << 8);                                               // LDC Rm,SR
         case 1: return uint16_t(0x0002 | n << 8);                                               // STC SR,Rn
@@ -306,6 +312,29 @@ void t_self_modifying() {
     CHECK_EQ(r, StopReason::Sleep);
     CHECK_EQ(p.b.cpu->state().r[1], 20u);           // every pass ran the patched instruction
     CHECK(p.b.cpu->jit_stats().invalidations >= 1);
+}
+
+// The instructions compiled natively for the division loop and the interrupt code, on random operands and flag bits.
+void t_alu_natives() {
+    std::mt19937 rng(7);
+    static const uint16_t ops[] = {0x3214, 0x2217, 0x4224, 0x4225, 0x421C, 0x421D, 0x321E, 0x321A, 0x621A, 0x321F, 0x321B,
+                                   0x3215, 0x321D, 0x221C, 0x0019, 0x3114, 0x2117, 0x311E, 0x311A};   // (and Rn,Rn forms)
+    unsigned bad = 0;
+    for (uint16_t op : ops)
+        for (int k = 0; k < 300 && bad < 5; ++k) {
+            Pair p;
+            std::vector<uint16_t> code;
+            for (int i = 0; i < 8; ++i) code.push_back(op);              // eight in a row, as in a division loop
+            code.push_back(0x001B);
+            p.put(kCode, code);
+            p.pc(kCode);
+            const uint32_t pick[] = {0u, 1u, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFFu, uint32_t(rng()), uint32_t(rng()) & 0x3F, uint32_t(-int32_t(rng() & 0x3F))};
+            p.reg(1, pick[rng() % 8]); p.reg(2, pick[rng() % 8]);
+            const uint32_t flags = (rng() & 1) | (rng() & 2) | (rng() & 0x100) | (rng() & 0x200);
+            for (Rig* x : {&p.a, &p.b}) x->cpu->state().sr = (x->cpu->state().sr & ~0x303u) | flags;
+            if (!p.run(9)) { std::printf("  op %04X\n", op); ++bad; }
+        }
+    CHECK_EQ(bad, 0u);
 }
 
 void t_budget_cut() {
@@ -461,6 +490,7 @@ int main() {
         {"P4 accesses never use the memory fast path", t_p4_not_memory},
         {"stats / switching off", t_stats_and_switch},
         {"native routines inside a translated loop", t_native_routine},
+        {"native ALU / division instructions against the interpreter", t_alu_natives},
         {"differential fuzzing against the interpreter", t_fuzz},
     };
     for (auto& t : tests) {

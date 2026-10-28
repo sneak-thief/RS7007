@@ -39,7 +39,8 @@ class Win:
 
     def scr(self, u, v):
         i = self.idx; vx, vy = i["view"][:2]; S = i["scale"]; W, H = i["size"]
-        z = min(self.ww / W, (self.wh - 34) / H); ox = (self.ww - W * z) / 2; oy = 34 + (self.wh - 34 - H * z) / 2
+        B = 48                                                # the toolbar (bar_h at 96 dpi)
+        z = min(self.ww / W, (self.wh - B) / H); ox = round((self.ww - W * z) / 2); oy = round(B + (self.wh - B - H * z) / 2)
         return int(ox + (u - vx) * S * z), int(oy + (v - vy) * S * z)
 
     def centre(self, id):
@@ -113,10 +114,24 @@ def main():
         check("sw 0x3B down" in t and "sw 0x3B up" in t and "encoder 3" not in t, "clicking ENCODER 4 presses F4")
         mark(); click_at(*w.centre("card")); check("card ejected" in new(), "clicking the slot ejects the card")
         mark(); click_at(*w.centre("card")); check("card inserted" in new(), "and inserts it again")
-        mark(); click_at(300, 17); check("midi cc pickup on" in new(), "toolbar: MIDI CC Pickup on")
-        mark(); click_at(300, 17); check("midi cc pickup off" in new(), "and off")
+        bars = re.findall(r"toolbar: (.*)", log())
+        bar = {m.group(1).strip(): int(m.group(2)) for m in re.finditer(r"([A-Za-z ]+?) @(\d+)", bars[-1].strip())} if bars else {}
+        check(list(bar)[:2] == ["MIDI CC Pickup", "LCD Contrast"] and list(bar)[-1] == "Keys" and "LED test" not in bar and "Reset knobs" not in bar,
+              f"the toolbar has the page's buttons: MIDI CC Pickup, LCD Contrast, Limiter, Keys ({list(bar)})")
+        mark(); click_at(bar.get("MIDI CC Pickup", 0), 24); check("midi cc pickup on" in new(), "toolbar: MIDI CC Pickup on")
+        mark(); click_at(bar.get("MIDI CC Pickup", 0), 24); check("midi cc pickup off" in new(), "and off")
         check("panel input: limiter on" in log(), "the Limiter comes on from the settings file")
-        mark(); click_at(540, 17); check("limiter off" in new(), "toolbar: Limiter (right of Keys) turns it off")
+        lim = [k for k in bar if k.startswith("Limiter")]
+        mark(); click_at(bar.get(lim[0] if lim else "", 0), 24); check("limiter off" in new(), "toolbar: Limiter turns it off")
+        # LCD Contrast popup: under the button, 10 px padding, numbers 16 + 8, slider 160 px; INV 8 px below the labels
+        cx = bar.get("LCD Contrast", 0); top = 9 + 30 + 6; pw = 2 * 46 + 14 + 20; px = cx - pw // 2
+        col0 = px + 10 + 23; sl = top + 10 + 16 + 8
+        mark(); click_at(cx, 24); w.move(col0, sl + 40); sh("xdotool", "click", "1"); time.sleep(0.4)
+        check("lcd contrast 75 hue 0 inv 0" in new(), "LCD Contrast: a click on the slider sets the contrast (75)")
+        inv_y = sl + 160 + 8 + 14 + 8 + 9
+        mark(); click_at(cx - 10, inv_y); check("lcd contrast 75 hue 0 inv 1" in new(), "and INV inverts the display")
+        mark(); sh("xdotool", "key", "--window", w.wid, "Escape"); time.sleep(0.4)
+        check("sw 0x" not in "".join(new()), "Esc closes the popup without pressing EXIT")
         print("closing")
         sh("wmctrl", "-c", "RS7007")
         try: emu.wait(30); ended = True
@@ -131,6 +146,7 @@ def main():
               f"and the OS's MULTI COMP values follow them, as when the knobs are turned (53 14 40 01: {m.group(1) if m else None})")
         ini = (tmp / "rs7000_panel.ini").read_text() if (tmp / "rs7000_panel.ini").exists() else ""
         check("limiter=0" in ini and "\nlimiter on" in t and "\nlimiter off" in t, "the emulator switched its limiter on and off, and the setting is saved")
+        check("lcd_contrast=75" in ini and "lcd_inv=1" in ini, "the LCD contrast and INV are saved")
         check("fx=2" in ini and "mfx1=200" in ini and "mfx4=0" in ini, "the window settings are saved, with the MASTER EFFECT knobs")
     finally:
         if emu.poll() is None: emu.send_signal(signal.SIGINT); time.sleep(3); emu.kill()

@@ -4,7 +4,7 @@ Inputs (the owner's own dumps; not part of this project):
 
 | File | Chip | Content |
 |---|---|---|
-| `ic37_program1.bin` | IC37, flash 2 MB | `0x00000..0x1FFFF` boot loader + HI7700 kernel v1.10, `0x20000..` OS code (firmware 1.20) |
+| `ic37_program1.bin` | IC37, flash 2 MB | `0x00000..0x1FFFF` boot loader + HI7700 kernel v1.10, `0x20000..` OS code (OS 1.22: the version string at `0x20000` reads "1.22", and the OS region is byte-for-byte the V1.22 update file's) |
 | `ic79_program2.bin` | IC79, flash 2 MB | more OS code / data |
 | `ic93_style.bin` | IC93, mask ROM | style / data ROM (data 1.20) at CS0 + `0x400000` |
 

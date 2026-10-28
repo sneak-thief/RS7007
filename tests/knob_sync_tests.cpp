@@ -100,6 +100,16 @@ int main() {
         r.pots[5] = 60; r.step();                            // the user turns it
         CHECK_EQ(r.ks.shown(5), 60);
     }
+    {   // a knob mode change right after a turn (a control surface switching AMP -> FILTER for its next page): the knob
+        // shows the FILTER parameter at once, not the AMP value it was just turned to
+        Rig r;
+        r.ram[0x8C520C00 + 0x3F] = 0;                        // filter EG attack = 0
+        r.step();
+        r.pots[3] = 200; r.step();                           // AMP attack turned
+        CHECK_EQ(r.ks.shown(3), 200);
+        r.ram[0x8C507ED9] = 2; r.step();                     // FILTER, still inside the turn's hold time
+        CHECK_EQ(r.ks.shown(3), 0);
+    }
     std::printf("knob_sync_tests: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

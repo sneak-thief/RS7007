@@ -39,5 +39,5 @@ cmake --build build-win -j"$(nproc)" --target rs7000_boot smcard scsidisk
 
 mkdir -p "$OUT"
 cp build-win/rs7000_boot.exe build-win/smcard.exe build-win/scsidisk.exe "$OUT"/
-cp "$SRC"/ui/dist/rs7000_panel.html "$SRC"/README_WINDOWS.md "$SRC"/README_NATIVE_PANEL.md "$OUT"/
+cp "$SRC"/ui/dist/rs7000_panel.html "$SRC"/README_WINDOWS.md "$SRC"/README_NATIVE_PANEL.md "$SRC"/LICENSE "$SRC"/THIRD_PARTY_NOTICES.md "$OUT"/
 echo "build OK: $OUT (rs7000_boot.exe, smcard.exe, scsidisk.exe, rs7000_panel.html)"

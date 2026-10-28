@@ -612,6 +612,7 @@ window.RS7000PianoRoll = function (api) {
     const sec = 'ABCDEFGHIJKLMNOP'[m.section] || '?';
     $('#pr-title', win).textContent = `Piano Roll — Pattern ${String(m.pattern + 1).padStart(2, '0')} · Section ${sec} · Track ${m.track + 1}` +
       (m.phrase !== undefined && m.phrase >= 0 ? ` · phrase ${String(m.phrase + 1).padStart(3, '0')}${m.name && m.name.trim() ? ' ' + m.name.trim() : ''}` : '') +
+      (m.preset ? ` · preset ${String(m.preset).padStart(4, '0')}${m.name && m.name.trim() ? ' ' + m.name.trim() : ''} (read only)` : '') +
       ` · ${Math.round(S.info.len / S.info.bar)} bar${Math.round(S.info.len / S.info.bar) === 1 ? '' : 's'}`;
     if (m.applied) savedAt = Date.now();
     status(m.error ? m.error : m.readonly ? (m.why || 'read only')

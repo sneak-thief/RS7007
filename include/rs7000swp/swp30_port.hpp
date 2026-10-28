@@ -16,10 +16,15 @@
 // includes this header has to be built as C++20.
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "rs7000lcd/sh3_bus.hpp"
@@ -156,7 +161,7 @@ public:
         double render_s = 0;             // host time spent rendering samples
         int32_t melo_peak[16] = {};      // largest |MELO n| seen (27-bit wire scale): which serial outputs carry sound
     };
-    const Stats& stats() const { return stats_; }
+    const Stats& stats() const;                   // (threaded: call sync() first)
     int sounding_voices() const;
     // MELO serial outputs 0..15 (8 stereo pairs), 27-bit scale clamped as on the wire. Output 0/1 is
     // what a voice routed to "mixer output 0" produces, before the effects DSP.
@@ -177,12 +182,68 @@ public:
     // sample periods that advance_ns() has run.
     void set_clock_ns(std::function<uint64_t()> f) { clock_ns_ = std::move(f); }
 
+    // ---- rendering on a second thread ----------------------------------------
+    // Off by default.  On, the chip runs on its own thread: register writes, wave-memory writes, the reset line and
+    // "render up to sample n" become commands carried out in the order they were given, so every sample, register
+    // value and callback is exactly what the single-threaded port produces.  Whatever needs the chip's current state
+    // (a register read, a wave-memory read, the key-on callback, run_samples) first carries out the pending commands
+    // itself, holding the chip; the render thread meanwhile waits.  on_frame / on_sample run on whichever thread is
+    // rendering, never two at once.  Set the memories and callbacks up before switching it on; read stats() after
+    // sync().  Not available while recording (RS7000_SWP_RECORD).
+    void set_threaded(bool on);
+    bool threaded() const { return threaded_; }
+    void sync();                                  // carry out every pending command (no-op when not threaded)
+    // Exclusive use of the chip for the length of a bus access of a device that shares state with it (the SSI).
+    class Hold {
+    public:
+        explicit Hold(Swp30Port& p) : p_(p.threaded_ && !p.owned_here() ? &p : nullptr) { if (p_) p_->acquire(); }
+        ~Hold() { if (p_) p_->release(); }
+        Hold(const Hold&) = delete;
+        Hold& operator=(const Hold&) = delete;
+    private:
+        Swp30Port* p_;
+    };
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    Stats stats_;
+    mutable Stats stats_;
     uint64_t chip_ns_ = 0;                        // emulated time the chip has been run up to
-    uint64_t rendered_ = 0;                       // sample periods run on the time grid
+    uint64_t requested_ = 0;                      // sample periods asked for on the time grid (front end)
+    uint64_t rendered_ = 0;                       // sample periods run on the time grid (chip side)
+    bool chip_in_reset_ = false;                  // the reset line as the chip side has seen it so far
+    // commands (see set_threaded)
+    enum : uint8_t { kRender, kWrite, kWaveWrite, kResetLine, kReset, kDramCfg };
+    struct Cmd { uint8_t op; uint32_t a; uint64_t b; };
+    void submit(const Cmd& c);                    // carry out now (not threaded, or this thread holds the chip) or queue
+    void exec(const Cmd& c);
+    void acquire();
+    void release();
+    void worker_loop();
+    bool owned_here() const { return owner_.load(std::memory_order_relaxed) == std::this_thread::get_id(); }
+    bool threaded_ = false;
+    std::thread worker_;
+    // Commands: a ring with one producer (the front end) and one consumer at a time (whoever holds the chip).
+    static constexpr uint32_t kRing = 1u << 12;
+    std::unique_ptr<Cmd[]> ring_{new Cmd[kRing]};
+    alignas(64) std::atomic<uint32_t> head_{0};      // next free slot (front end)
+    alignas(64) std::atomic<uint32_t> tail_{0};      // next command to carry out (the holder of the chip)
+    alignas(64) std::atomic<bool> busy_{false};      // who holds the chip: taken by exchange (the render thread or the front end)
+    alignas(64) std::atomic<bool> sleeping_{false};  // the render thread waits on work_cv_
+    std::atomic<bool> main_waiting_{false};          // the front end waits on idle_cv_ for the render thread to let go
+    std::mutex mu_;                                  // the two conditions, stop_
+    std::condition_variable work_cv_, idle_cv_;
+    bool stop_ = false;
+    alignas(64) std::atomic<std::thread::id> owner_{};
+    bool pending() const { return head_.load(std::memory_order_acquire) != tail_.load(std::memory_order_relaxed); }
+    void drain();                                    // (holding the chip) carry out the queued commands
+    // What the rendering side counts (kept apart from the front end's counters: they are written on another thread)
+    struct alignas(64) RenderStats { uint64_t samples = 0, dropped_frames = 0, peak = 0; double render_s = 0; int32_t melo_peak[16] = {}; };
+    RenderStats xs_;
+    std::vector<int16_t> xframes_;                // frames rendered, not yet handed to queue_
+    void flush_frames();
+    int hold_depth_ = 0;
+    mutable std::mutex frames_mu_;                // queue_ / queue_head_ (filled by the rendering side, drained by take())
     uint64_t offline_ = 0;                        // sample periods run by run_samples() (outside the grid)
     bool sync_on_access_ = true;
     uint32_t write_wait_ns_ = 0;
@@ -190,7 +251,13 @@ private:
     bool in_reset_ = false;
     unsigned total_mb_ = 0;                       // set by set_sample_memory(); 0 = custom size, SMI behaviour off
     int dram_cfg_ = -2;                           // SMI geometry code, -1 invalid, -2 not programmed
-    void apply_dram_view();
+    void apply_dram_view(int cfg);
+    // RS7000_SWP_RECORD=FILE: every input the chip gets (register accesses, wave-memory writes, reset line, SMI geometry)
+    // with the number of sample periods begun before it, for tools/swp30_replay (a benchmark of the chip alone).
+    std::FILE* rec_ = nullptr;
+    uint64_t frames_begun_ = 0;
+    void rec(char type, uint32_t a, uint32_t b);
+    void reset_chip();
     std::function<void(bool, uint32_t, uint16_t)> trace_;
     std::function<uint64_t()> clock_ns_;
     bool recording_ = false;                      // wave access register (0x10E) last written 0x7000

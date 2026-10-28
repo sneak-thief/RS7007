@@ -56,9 +56,9 @@ public:
     void set_naming(bool on) { naming_ = on; }
     void set_status(const std::string& s);                    // shown in the toolbar (MIDI ports etc.)
 
-    std::string settings_file = "rs7000_panel.ini";          // window size, volume knobs, pickup, effect type
+    std::string settings_file = "rs7000_panel.ini";          // window size, volume knobs, pickup, effect type, LCD look
 
-    struct Event { enum Kind { Sw, Pot, Enc, Pad, Card, Pickup, Restore, Limiter } kind; int a = 0, b = 0, c = 0; };
+    struct Event { enum Kind { Sw, Pot, Enc, Pad, Card, Pickup, Restore, Limiter, Info } kind; int a = 0, b = 0, c = 0; std::string s = {}; };   // Info: s is logged
 
 private:
     struct Gui;
@@ -85,6 +85,7 @@ private:
     bool pots_valid_ = false;
     std::string status_;
     uint64_t last_lcd_ms_ = 0;
+    uint8_t seen_pots_[Panel::kSlots] = {};                   // the knob values the window knows (others' moves are sent to it)
 };
 
 }  // namespace rs7000lcd

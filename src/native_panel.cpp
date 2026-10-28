@@ -5,6 +5,7 @@
 #define _USE_MATH_DEFINES
 #endif
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -13,13 +14,20 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
 
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 
-#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_IMPLEMENTATION                  // (only its zlib decoder: the artwork and the font are zlib streams)
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -29,9 +37,12 @@
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
 #include "stb_image.h"
+#include "stb_truetype.h"
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+
+#include <lunasvg.h>
 
 #include "rs7000lcd/panel_bridge.hpp"     // Json
 
@@ -41,9 +52,8 @@
 
 namespace rs7000lcd {
 namespace native_assets {
-extern const unsigned char base_png[]; extern const size_t base_png_size;
-extern const unsigned char atlas_png[]; extern const size_t atlas_png_size;
-extern const unsigned char font_png[]; extern const size_t font_png_size;
+extern const unsigned char panel_svg_z[]; extern const size_t panel_svg_z_size;
+extern const unsigned char font_ttf_z[]; extern const size_t font_ttf_z_size;
 extern const char index_json[];
 }  // namespace native_assets
 
@@ -54,7 +64,68 @@ double norm_deg(double a) { return std::fmod(std::fmod(a, 360.0) + 540.0, 360.0)
 double num(const Json* j, double d = 0) { return j && j->is_num() ? j->num : d; }
 std::string str(const Json* j) { return j && j->type == Json::Type::String ? j->str : std::string(); }
 
-constexpr uint8_t LCD_BG[3] = {0xA8, 0xEE, 0x00}, LCD_FG[3] = {0x1E, 0x2A, 0x14}, LCD_GAP[3] = {0x98, 0xD6, 0x00};
+// ---- the LCD's look: the same colours and arithmetic as the browser page (ui/web/panel.js, lcdBase / lcdColors) ----
+using Rgb = std::array<double, 3>;
+const Rgb LCD_BG{0xB7, 0xBD, 0x0D}, LCD_FG{0x18, 0x22, 0x10}, LCD_GAP{0xA5, 0xAA, 0x0C};
+const Rgb LCD_WHITE_BG{0xF0, 0xF1, 0xEC}, LCD_WHITE_FG{0x1A, 0x1C, 0x1E}, LCD_WHITE_GAP{0xD8, 0xD9, 0xD4};
+constexpr double LCD_LINE = 1.0 / 8;                  // the line between dots: 1/8 of the dot pitch
+Rgb mix(const Rgb& a, const Rgb& b, double t) { Rgb r; for (int i = 0; i < 3; ++i) r[i] = std::round(a[i] + (b[i] - a[i]) * t); return r; }
+double lin(double c) { c /= 255; return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
+double gam(double c) { return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * std::pow(c, 1 / 2.4) - 0.055); }
+void to_oklch(const Rgb& rgb, double& L, double& C, double& h) {
+    const double r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]);
+    const double l = std::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = std::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+                 q = std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * q;
+    const double A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * q, B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * q;
+    C = std::hypot(A, B); h = std::atan2(B, A);
+}
+bool from_oklch(double L, double C, double h, Rgb& out) {        // false when outside sRGB
+    const double A = C * std::cos(h), B = C * std::sin(h);
+    const double l = std::pow(L + 0.3963377774 * A + 0.2158037573 * B, 3), m = std::pow(L - 0.1055613458 * A - 0.0638541728 * B, 3),
+                 q = std::pow(L - 0.0894841775 * A - 1.2914855480 * B, 3);
+    const double v[3] = {4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * q,
+                         -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * q};
+    for (double x : v) if (x < -1e-4 || x > 1 + 1e-4) return false;
+    for (int i = 0; i < 3; ++i) out[i] = std::round(gam(std::clamp(v[i], 0.0, 1.0)));
+    return true;
+}
+Rgb hue_turn(const Rgb& rgb, double turn) {           // same lightness, hue + turn (0..1), chroma cut back to fit
+    if (turn == 0) return rgb;
+    double L, C, h; to_oklch(rgb, L, C, h);
+    const double a = h + turn * 2 * M_PI;
+    Rgb best; from_oklch(L, 0, 0, best);
+    double lo = 0, hi = C;
+    for (int i = 0; i < 18; ++i) { const double c = (lo + hi) / 2; Rgb v; if (from_oklch(L, c, a, v)) { best = v; lo = c; } else hi = c; }
+    Rgb v; return from_oklch(L, hi, a, v) ? v : best;
+}
+struct LcdCols { Rgb bg, fg, gap; };
+LcdCols lcd_colors(int contrast, int hue, bool inv) {
+    const double t = hue <= 90 ? hue / 90.0 : 1, turn = std::fmod(t, 1.0);
+    Rgb BG = hue_turn(LCD_BG, turn), FG = hue_turn(LCD_FG, turn), GAP = hue_turn(LCD_GAP, turn);
+    if (hue > 90) { const double w = (hue - 90) / 10.0; BG = mix(BG, LCD_WHITE_BG, w); FG = mix(FG, LCD_WHITE_FG, w); GAP = mix(GAP, LCD_WHITE_GAP, w); }
+    const double k = contrast / 100.0;
+    const Rgb black{0, 0, 0};
+    const Rgb fg = k <= 0.5 ? mix(BG, FG, 0.12 + 0.88 * k / 0.5) : mix(FG, black, (k - 0.5) / 0.5 * 0.6);
+    const double shade = std::max(0.0, k - 0.7) / 0.3 * 0.18;               // unlit dots darken at the top of the range
+    const Rgb bg = mix(BG, FG, shade), gap = mix(GAP, FG, shade);
+    if (!inv) return {bg, fg, gap};
+    return {fg, bg, mix(fg, black, 0.18)};                                    // inverted: light dots on the dark colour
+}
+// Per axis: for each screen pixel, the dots it overlaps and how much of the pixel each dot's inside covers (lcdAxis).
+struct LcdAxis { std::vector<std::vector<std::pair<int, float>>> w; };
+LcdAxis lcd_axis(int px, int dots) {
+    LcdAxis ax; ax.w.resize(size_t(px));
+    const double s = double(dots) / px, inner = 1 - LCD_LINE;
+    for (int p = 0; p < px; ++p) {
+        const double a = p * s, b = a + s;
+        for (int d = int(std::floor(a)); d < std::min(dots, int(std::ceil(b))); ++d) {
+            const double len = std::min(b, d + inner) - std::max(a, double(d));
+            if (len > 0) ax.w[size_t(p)].push_back({d, float(len / s)});
+        }
+    }
+    return ax;
+}
 
 // Reasons a switch is closed (several can hold one key down at once, as on the page).
 enum Why { kMouse = 1, kHold = 2, kFx = 3, kClick = 4, kKey = 1000 };   // kKey + scancode
@@ -67,16 +138,45 @@ struct NativePanel::Gui {
 
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
-    SDL_Texture *base = nullptr, *atlas = nullptr, *font = nullptr, *lcd = nullptr, *disc = nullptr, *bar = nullptr, *ring = nullptr;
+    SDL_Texture *base = nullptr, *lcd = nullptr, *disc = nullptr, *bar = nullptr, *ring = nullptr;
     float ui = 1;                                     // display scale (DPI / 96)
 
     // ---- geometry (panel units = the SVG viewBox) ----
-    double vx = 0, vy = 0, S = 3; int W = 0, H = 0;
-    struct Patch { int x, y, w, h, ax, ay; };
-    std::vector<Patch> patches;
-    std::map<int, int> led_patch;                     // LED id -> patch
-    std::map<std::string, int> face_patch;            // button / pad id -> "down" patch
+    double vx = 0, vy = 0, vw = 0, vh = 0, S = 3; int W = 0, H = 0;   // W x H: the reference size (S px per unit)
+    // ---- the artwork, drawn from the SVG at the window's pixel size (ui/native_assets.py) ----
+    std::unique_ptr<lunasvg::Document> doc;
+    struct Set { std::string id, attr, on, off; };
+    struct State {                                    // an LED lit, a key down, the card in: what changes, and where
+        double bx, by, bw, bh;                        // panel units
+        std::vector<Set> set;
+        SDL_Texture* tex = nullptr; int px = 0, py = 0, pw = 0, ph = 0;   // pixels that differ, at the raster's scale
+        bool done = false;
+    };
+    std::vector<State> states;
+    std::map<int, int> led_patch;                     // LED id -> state
+    std::map<std::string, int> face_patch;            // button / pad id -> "down" state
     int card_patch = -1;
+    int rw = 0, rh = 0;                               // the raster's size in pixels (the panel at zoom zr)
+    float zr = 1;
+    std::vector<uint32_t> base_px;                    // its pixels (ARGB), to find what a state changes
+    int want_w = 0, want_h = 0; uint64_t want_since = 0;
+    // The states are drawn by a thread of their own, with its own copy of the document (each takes ~9 ms: lunasvg
+    // walks the whole panel even for a small box), so the window never waits for them.
+    struct Job { uint64_t gen = 0; int rw = 0, rh = 0; float k = 1; std::shared_ptr<const std::vector<uint32_t>> base; };
+    struct Done { uint64_t gen; int idx; int px, py, pw, ph; std::vector<uint32_t> pixels; };
+    std::thread worker;
+    std::mutex wm;
+    std::condition_variable wcv;
+    Job job; bool job_new = false, wquit = false;
+    std::deque<int> urgent;                           // states the window wants now (drawn first)
+    std::vector<Done> done_q;
+    uint64_t gen = 0;
+    std::string svg_text;
+    // ---- text: DejaVu Sans drawn by stb_truetype at the size asked for ----
+    stbtt_fontinfo font_info{};
+    float font_em = 1;                                // (ascent - descent) / units per em: stbtt sizes by height
+    struct Face { SDL_Texture* tex = nullptr; stbtt_bakedchar ch[96]; int tw = 0, th = 0; float ascent = 0; };
+    std::map<int, Face> faces;
     enum Kind { Btn, Knob, Enc, Sel, Pad, Card };
     struct Hit { Kind kind; std::string id, title; int code = -1, k = -1, n = -1; bool circle = false; double cx = 0, cy = 0, r = 0, x = 0, y = 0, w = 0, h = 0; };
     std::vector<Hit> hits;
@@ -92,9 +192,6 @@ struct NativePanel::Gui {
     PadDef pads[2] = {};
     double lcd_x = 0, lcd_y = 0, lcd_w = 0, lcd_h = 0, pot_min = 240, pot_max = -60;
     std::map<int, std::string> btn_label;
-    struct Glyph { float x, y, w, h, ox, oy, adv; };
-    Glyph glyphs[128] = {};
-    float font_px = 32, font_ascent = 0;
 
     // ---- state ----
     std::map<int, std::set<int>> sources;             // code -> reasons it is closed
@@ -111,6 +208,11 @@ struct NativePanel::Gui {
     bool card_in = false, led_test = false, help = false;
     std::vector<uint8_t> lcd_bits = std::vector<uint8_t>(240 * 64, 0);
     uint32_t lcd_seq = ~0u;
+    // the LCD's look (the LCD Contrast button; saved in the settings file) and its picture at the size it is shown
+    int lcd_contrast = 50, lcd_hue = 0; bool lcd_inv = false;
+    int lcd_tw = 0, lcd_th = 0; bool lcd_stale = true;
+    LcdAxis lcd_ax, lcd_ay;
+    bool pop = false; int pop_drag = -1, pop_hover = -1;   // the LCD Contrast popup; 0 contrast, 1 hue, 2 INV, 3 reset
     std::string status;
     std::string readout; double ro_x = 0, ro_y = 0; uint64_t ro_until = 0;
     int hover = -1, bar_hover = -1, bar_down = -1;
@@ -125,15 +227,15 @@ struct NativePanel::Gui {
     bool dirty = true;
 
     // ---- view transform ----
-    float bar_h() const { return std::round(34 * ui); }
+    float bar_h() const { return std::round(48 * ui); }     // as the page's bar: 10 px padding round 28 px buttons
     float ox = 0, oy = 0, z = 1;
     void layout() {
         int w = 0, h = 0;
         SDL_GetRendererOutputSize(ren, &w, &h);
         const float avail_h = std::max(1.f, float(h) - bar_h());
         z = std::min(float(w) / float(W), avail_h / float(H));
-        ox = (float(w) - float(W) * z) / 2;
-        oy = bar_h() + (avail_h - float(H) * z) / 2;
+        ox = std::round((float(w) - float(W) * z) / 2);       // whole pixels: the artwork is drawn 1:1
+        oy = std::round(bar_h() + (avail_h - float(H) * z) / 2);
     }
     float sx(double u) const { return ox + float((u - vx) * S) * z; }
     float sy(double u) const { return oy + float((u - vy) * S) * z; }
@@ -142,15 +244,126 @@ struct NativePanel::Gui {
     double uy(float py) const { return (py - oy) / (S * z) + vy; }
 
     // ================================================================================== loading
-    SDL_Texture* texture_png(const unsigned char* data, size_t n, std::string* err) {
-        int w = 0, h = 0, c = 0;
-        unsigned char* px = stbi_load_from_memory(data, int(n), &w, &h, &c, 4);
-        if (!px) { *err = "cannot decode built-in image"; return nullptr; }
-        SDL_Texture* t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
-        if (t) { SDL_UpdateTexture(t, nullptr, px, w * 4); SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND); }
-        stbi_image_free(px);
-        if (!t) *err = std::string("SDL_CreateTexture: ") + SDL_GetError();
-        return t;
+    // ---- the artwork at the window's size ----
+    static constexpr uint32_t kBackdrop = 0xFF16171Au;     // the window's background (around the panel)
+    // Draw the panel (everything dark and up) at w x h pixels.  The states are drawn again when they are next needed.
+    void raster(int w, int h) {
+        rw = std::max(1, w); rh = std::max(1, h);
+        zr = float(rw) / float(W);
+        base_px.assign(size_t(rw) * rh, kBackdrop);
+        lunasvg::Bitmap bm(reinterpret_cast<uint8_t*>(base_px.data()), rw, rh, rw * 4);
+        const float k = float(rw) / float(vw);                 // pixels per unit (the SVG's own size is vw x vh units)
+        doc->render(bm, lunasvg::Matrix(k, 0, 0, k, 0, 0));
+        if (base) SDL_DestroyTexture(base);
+        base = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, rw, rh);
+        if (base) { SDL_UpdateTexture(base, nullptr, base_px.data(), rw * 4); SDL_SetTextureBlendMode(base, SDL_BLENDMODE_NONE); }
+        for (State& st : states) { if (st.tex) SDL_DestroyTexture(st.tex); st.tex = nullptr; st.done = false; }
+        std::lock_guard<std::mutex> g(wm);              // the worker draws every state again at this size
+        job = Job{++gen, rw, rh, k, std::make_shared<const std::vector<uint32_t>>(base_px)};
+        job_new = true; urgent.clear();
+        wcv.notify_one();
+    }
+    // the worker thread
+    void work() {
+        std::unique_ptr<lunasvg::Document> d = lunasvg::Document::loadFromData(svg_text);
+        if (!d) return;
+        std::vector<std::vector<std::pair<lunasvg::Element, const Set*>>> els(states.size());
+        for (size_t i = 0; i < states.size(); ++i)
+            for (const Set& s : states[i].set) if (lunasvg::Element e = d->getElementById(s.id)) els[i].push_back({e, &s});
+        Job j;
+        size_t next = 0;
+        for (;;) {
+            int idx = -1;
+            {
+                std::unique_lock<std::mutex> g(wm);
+                wcv.wait(g, [&] { return wquit || job_new || (j.gen && (next < states.size() || !urgent.empty())); });
+                if (wquit) return;
+                if (job_new) { j = job; job_new = false; next = 0; }
+                if (!urgent.empty()) { idx = urgent.front(); urgent.pop_front(); }
+                else idx = int(next++);
+            }
+            if (idx < 0 || size_t(idx) >= states.size()) continue;
+            Done r = draw_state(*d, els[size_t(idx)], states[size_t(idx)], j);
+            r.gen = j.gen; r.idx = idx;
+            std::lock_guard<std::mutex> g(wm);
+            done_q.push_back(std::move(r));
+        }
+    }
+    // A state's pixels: its box drawn with the state's attributes, kept where it differs from the dark panel (so
+    // neighbouring states that overlap do not hide each other).
+    Done draw_state(lunasvg::Document& d, std::vector<std::pair<lunasvg::Element, const Set*>>& set, const State& st, const Job& j) const {
+        Done r{0, 0, 0, 0, 0, 0, {}};
+        const float k = j.k;
+        const int x0 = std::clamp(int(std::floor((st.bx - vx) * k)), 0, j.rw), y0 = std::clamp(int(std::floor((st.by - vy) * k)), 0, j.rh);
+        const int x1 = std::clamp(int(std::ceil((st.bx + st.bw - vx) * k)), 0, j.rw), y1 = std::clamp(int(std::ceil((st.by + st.bh - vy) * k)), 0, j.rh);
+        const int w = x1 - x0, h = y1 - y0;
+        if (w <= 0 || h <= 0) return r;
+        std::vector<uint32_t> px(size_t(w) * h, kBackdrop);
+        for (auto& e : set) e.first.setAttribute(e.second->attr, e.second->on);
+        lunasvg::Bitmap bm(reinterpret_cast<uint8_t*>(px.data()), w, h, w * 4);
+        d.render(bm, lunasvg::Matrix(k, 0, 0, k, -float(x0), -float(y0)));
+        for (auto it = set.rbegin(); it != set.rend(); ++it) it->first.setAttribute(it->second->attr, it->second->off);
+        const std::vector<uint32_t>& base_ = *j.base;
+        int mx0 = w, my0 = h, mx1 = -1, my1 = -1;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                uint32_t& p = px[size_t(y) * w + x];
+                const uint32_t b = base_[size_t(y0 + y) * j.rw + x0 + x];
+                const bool same = std::abs(int(p & 0xFF) - int(b & 0xFF)) <= 2 && std::abs(int((p >> 8) & 0xFF) - int((b >> 8) & 0xFF)) <= 2 &&
+                                  std::abs(int((p >> 16) & 0xFF) - int((b >> 16) & 0xFF)) <= 2;
+                if (same) p &= 0x00FFFFFFu;                     // transparent, but its colour kept (no dark fringe when filtered)
+                else { p |= 0xFF000000u; mx0 = std::min(mx0, x); my0 = std::min(my0, y); mx1 = std::max(mx1, x); my1 = std::max(my1, y); }
+            }
+        if (mx1 < 0) return r;                                  // nothing changes at this size
+        r.px = x0 + mx0; r.py = y0 + my0; r.pw = mx1 - mx0 + 1; r.ph = my1 - my0 + 1;
+        r.pixels.resize(size_t(r.pw) * r.ph);
+        for (int y = 0; y < r.ph; ++y) std::memcpy(&r.pixels[size_t(y) * r.pw], &px[size_t(my0 + y) * w + mx0], size_t(r.pw) * 4);
+        return r;
+    }
+    // finished states -> textures (window thread)
+    bool collect_states() {
+        std::vector<Done> q;
+        { std::lock_guard<std::mutex> g(wm); q.swap(done_q); }
+        bool any = false;
+        for (Done& r : q) {
+            if (r.gen != gen) continue;                         // drawn for an earlier size
+            State& st = states[size_t(r.idx)];
+            if (st.done) continue;
+            st.done = true; any = true;
+            if (r.pixels.empty()) continue;
+            st.tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, r.pw, r.ph);
+            if (!st.tex) continue;
+            SDL_UpdateTexture(st.tex, nullptr, r.pixels.data(), r.pw * 4);
+            SDL_SetTextureBlendMode(st.tex, SDL_BLENDMODE_BLEND);
+            st.px = r.px; st.py = r.py; st.pw = r.pw; st.ph = r.ph;
+        }
+        return any;
+    }
+    // ---- text ----
+    Face& face(float size) {
+        const int px = std::clamp(int(std::lround(size)), 6, 96);
+        auto it = faces.find(px);
+        if (it != faces.end()) return it->second;
+        if (faces.size() > 12) { for (auto& f : faces) if (f.second.tex) SDL_DestroyTexture(f.second.tex); faces.clear(); }
+        Face& f = faces[px];
+        const float height = float(px) * font_em;            // stbtt sizes by ascent - descent, the toolbar by the em
+        int tw = 256, th = 64;
+        std::vector<unsigned char> a;
+        for (;;) {
+            a.assign(size_t(tw) * th, 0);
+            if (stbtt_BakeFontBitmap(font_info.data, 0, height, a.data(), tw, th, 32, 96, f.ch) > 0) break;
+            if (tw <= th) tw *= 2; else th *= 2;
+            if (tw > 4096) break;
+        }
+        std::vector<uint32_t> rgba(a.size());
+        for (size_t i = 0; i < a.size(); ++i) rgba[i] = (uint32_t(a[i]) << 24) | 0xFFFFFFu;
+        f.tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, tw, th);
+        if (f.tex) { SDL_UpdateTexture(f.tex, nullptr, rgba.data(), tw * 4); SDL_SetTextureBlendMode(f.tex, SDL_BLENDMODE_BLEND); }
+        f.tw = tw; f.th = th;
+        int asc = 0, desc = 0, gap = 0;
+        stbtt_GetFontVMetrics(&font_info, &asc, &desc, &gap);
+        f.ascent = float(asc) * stbtt_ScaleForPixelHeight(&font_info, height);
+        return f;
     }
     // Anti-aliased white shapes for pointers and outlines, drawn by the renderer's linear filtering.
     SDL_Texture* make_sprite(int n, const std::function<float(float, float)>& alpha) {
@@ -170,13 +383,41 @@ struct NativePanel::Gui {
         if (!Json::parse(native_assets::index_json, &j) || j.type != Json::Type::Object) { *err = "bad built-in panel index"; return false; }
         S = num(j.get("scale"), 3);
         const Json* v = j.get("view");
-        vx = num(&v->arr[0]); vy = num(&v->arr[1]);
+        vx = num(&v->arr[0]); vy = num(&v->arr[1]); vw = num(&v->arr[2]); vh = num(&v->arr[3]);
         W = int(num(&j.get("size")->arr[0])); H = int(num(&j.get("size")->arr[1]));
-        for (const Json& p : j.get("patches")->arr) {
-            Patch q{int(num(p.get("x"))), int(num(p.get("y"))), int(num(p.get("w"))), int(num(p.get("h"))), int(num(p.get("ax"))), int(num(p.get("ay")))};
+        // the font (also for the card's label in the SVG), then the SVG
+        static std::vector<unsigned char> ttf;                  // lunasvg keeps a pointer to it: for the whole run
+        if (ttf.empty()) {
+            int n = 0;
+            char* t = stbi_zlib_decode_malloc(reinterpret_cast<const char*>(native_assets::font_ttf_z), int(native_assets::font_ttf_z_size), &n);
+            if (!t) { *err = "cannot unpack the built-in font"; return false; }
+            ttf.assign(t, t + n); STBI_FREE(t);
+            lunasvg_add_font_face_from_data(str(j.get("font")->get("family")).c_str(), false, false, ttf.data(), ttf.size(), nullptr, nullptr);
+        }
+        if (!stbtt_InitFont(&font_info, ttf.data(), stbtt_GetFontOffsetForIndex(ttf.data(), 0))) { *err = "bad built-in font"; return false; }
+        {
+            int asc = 0, desc = 0, gap = 0;
+            stbtt_GetFontVMetrics(&font_info, &asc, &desc, &gap);
+            font_em = float(asc - desc) * stbtt_ScaleForMappingEmToPixels(&font_info, 1);
+        }
+        {
+            int n = 0;
+            char* t = stbi_zlib_decode_malloc(reinterpret_cast<const char*>(native_assets::panel_svg_z), int(native_assets::panel_svg_z_size), &n);
+            if (!t) { *err = "cannot unpack the built-in panel artwork"; return false; }
+            svg_text.assign(t, size_t(n));
+            doc = lunasvg::Document::loadFromData(svg_text);
+            STBI_FREE(t);
+            if (!doc) { *err = "cannot read the built-in panel artwork"; return false; }
+        }
+        for (const Json& p : j.get("states")->arr) {
+            State st;
+            const Json* b = p.get("box");
+            st.bx = num(&b->arr[0]); st.by = num(&b->arr[1]); st.bw = num(&b->arr[2]); st.bh = num(&b->arr[3]);
+            for (const Json& x : p.get("set")->arr)
+                st.set.push_back(Set{str(&x.arr[0]), str(&x.arr[1]), str(&x.arr[2]), str(&x.arr[3])});
             const std::string kind = str(p.get("kind"));
-            const int idx = int(patches.size());
-            patches.push_back(q);
+            const int idx = int(states.size());
+            states.push_back(std::move(st));
             if (kind == "led") led_patch[int(num(p.get("key")))] = idx;
             else if (kind == "down") face_patch[str(p.get("key"))] = idx;
             else if (kind == "card") card_patch = idx;
@@ -223,18 +464,6 @@ struct NativePanel::Gui {
         lcd_x = num(l->get("x")); lcd_y = num(l->get("y")); lcd_w = num(l->get("w")); lcd_h = num(l->get("h"));
         pot_min = num(j.get("pot_min_deg"), 240); pot_max = num(j.get("pot_max_deg"), -60);
         for (const Json& b : j.get("buttons")->arr) btn_label[int(num(b.get("code")))] = str(b.get("label"));
-        const Json* f = j.get("font");
-        font_px = float(num(f->get("px"), 32)); font_ascent = float(num(f->get("ascent")));
-        for (const Json& g : f->get("glyphs")->arr) {
-            const int c = int(num(g.get("c")));
-            if (c > 0 && c < 128) glyphs[c] = Glyph{float(num(g.get("x"))), float(num(g.get("y"))), float(num(g.get("w"))), float(num(g.get("h"))),
-                                                     float(num(g.get("ox"))), float(num(g.get("oy"))), float(num(g.get("adv")))};
-        }
-        if (!(base = texture_png(native_assets::base_png, native_assets::base_png_size, err))) return false;
-        if (!(atlas = texture_png(native_assets::atlas_png, native_assets::atlas_png_size, err))) return false;
-        if (!(font = texture_png(native_assets::font_png, native_assets::font_png_size, err))) return false;
-        SDL_SetTextureBlendMode(base, SDL_BLENDMODE_NONE);
-        lcd = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 960, 256);
         disc = make_sprite(32, [](float x, float y) { return 16.f - std::hypot(x - 16, y - 16) + 0.5f; });
         bar = make_sprite(32, [](float, float y) { return 16.f - std::fabs(y - 16) + 0.5f; });
         ring = make_sprite(128, [](float x, float y) { const float d = std::fabs(std::hypot(x - 64, y - 64) - 61.5f); return 2.5f - d; });
@@ -261,6 +490,9 @@ struct NativePanel::Gui {
             else if (k == "win_w") win_w = int(d);
             else if (k == "win_h") win_h = int(d);
             else if (k == "win_max") win_max = d != 0;
+            else if (k == "lcd_contrast") lcd_contrast = std::clamp(int(d), 0, 100);
+            else if (k == "lcd_hue") lcd_hue = std::clamp(int(d), 0, 100);
+            else if (k == "lcd_inv") lcd_inv = d != 0;
         }
     }
     void save_settings() {
@@ -269,7 +501,8 @@ struct NativePanel::Gui {
         f << "# RS7000 native panel (rs7000_boot --panel-native)\n";
         f << "master_vol=" << np.master_vol_.load() << "\nrec_vol=" << np.rec_vol_.load() << "\npickup=" << (np.pickup_.load() ? 1 : 0) << "\nlimiter=" << (np.limiter_.load() ? 1 : 0)
           << "\nfx=" << fx_pos << "\nmfx1=" << int(pot_raw[6]) << "\nmfx2=" << int(pot_raw[14]) << "\nmfx3=" << int(pot_raw[22])
-          << "\nmfx4=" << int(pot_raw[7]) << "\nwin_w=" << win_w << "\nwin_h=" << win_h << "\nwin_max=" << (win_max ? 1 : 0) << "\n";
+          << "\nmfx4=" << int(pot_raw[7]) << "\nwin_w=" << win_w << "\nwin_h=" << win_h << "\nwin_max=" << (win_max ? 1 : 0)
+          << "\nlcd_contrast=" << lcd_contrast << "\nlcd_hue=" << lcd_hue << "\nlcd_inv=" << (lcd_inv ? 1 : 0) << "\n";
     }
 
     // ================================================================================== input -> emulator
@@ -359,10 +592,16 @@ struct NativePanel::Gui {
     // ================================================================================== drawing helpers
     void patch(int idx) {
         if (idx < 0) return;
-        const Patch& p = patches[size_t(idx)];
-        SDL_Rect src{p.ax, p.ay, p.w, p.h};
-        SDL_FRect dst{ox + p.x * z, oy + p.y * z, p.w * z, p.h * z};
-        SDL_RenderCopyF(ren, atlas, &src, &dst);
+        State& st = states[size_t(idx)];
+        if (!st.done) {                                         // not drawn yet at this size: ask for it first
+            std::lock_guard<std::mutex> g(wm);
+            if (std::find(urgent.begin(), urgent.end(), idx) == urgent.end()) { urgent.push_back(idx); wcv.notify_one(); }
+            return;
+        }
+        if (!st.tex) return;
+        const float k = (base && rw == std::max(1, int(std::lround(W * z)))) ? 1.f : z / zr;   // 1 unless the window is being resized
+        SDL_FRect dst{ox + st.px * k, oy + st.py * k, st.pw * k, st.ph * k};
+        SDL_RenderCopyF(ren, st.tex, nullptr, &dst);
     }
     void line(float x1, float y1, float x2, float y2, float w, SDL_Color c) {
         const float L = std::hypot(x2 - x1, y2 - y1);
@@ -398,23 +637,26 @@ struct NativePanel::Gui {
         rot(a, p.cx, p.cy, x1, y1); rot(a, p.cx, p.cy, x2, y2);
         line(sx(x1), sy(y1), sx(x2), sy(y2), std::max(1.f, su(width)), c);
     }
-    float text_width(const std::string& s, float size) const {
+    float text_width(const std::string& s, float size) {
+        Face& f = face(size);
         float w = 0;
-        for (unsigned char ch : s) if (ch < 128) w += glyphs[ch].adv;
-        return w * size / font_px;
+        for (unsigned char ch : s) if (ch >= 32 && ch < 128) w += f.ch[ch - 32].xadvance;
+        return w;
     }
     void text(float x, float y, const std::string& s, float size, SDL_Color c) {     // y = top of the line
-        const float k = size / font_px;
-        SDL_SetTextureColorMod(font, c.r, c.g, c.b); SDL_SetTextureAlphaMod(font, c.a);
+        Face& f = face(size);
+        if (!f.tex) return;
+        SDL_SetTextureColorMod(f.tex, c.r, c.g, c.b); SDL_SetTextureAlphaMod(f.tex, c.a);
+        float xx = std::round(x), yy = std::round(y + f.ascent);
         for (unsigned char ch : s) {
-            if (ch >= 128) continue;
-            const Glyph& g = glyphs[ch];
-            if (ch != ' ' && g.w > 0) {
-                SDL_Rect src{int(g.x), int(g.y), int(g.w), int(g.h)};
-                SDL_FRect dst{x + g.ox * k, y + g.oy * k, g.w * k, g.h * k};
-                SDL_RenderCopyF(ren, font, &src, &dst);
+            if (ch < 32 || ch >= 128) continue;
+            stbtt_aligned_quad q;
+            stbtt_GetBakedQuad(f.ch, f.tw, f.th, ch - 32, &xx, &yy, &q, 1);
+            if (q.x1 > q.x0) {
+                SDL_Rect src{int(q.s0 * f.tw + 0.5f), int(q.t0 * f.th + 0.5f), int((q.s1 - q.s0) * f.tw + 0.5f), int((q.t1 - q.t0) * f.th + 0.5f)};
+                SDL_FRect dst{q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0};
+                SDL_RenderCopyF(ren, f.tex, &src, &dst);
             }
-            x += g.adv * k;
         }
     }
     void fill(float x, float y, float w, float h, SDL_Color c) {
@@ -426,32 +668,239 @@ struct NativePanel::Gui {
         fill(x, y, w, t, c); fill(x, y + h - t, w, t, c); fill(x, y, t, h, c); fill(x + w - t, y, t, h, c);
     }
 
-    // ---- toolbar ----
-    struct BarBtn { const char* label; float x, w; };
+    // rounded rectangles, as the page's buttons (border-radius 6 px): filled row by row
+    void rrect(float x, float y, float w, float h, float r, SDL_Color c) {
+        r = std::min({r, w / 2, h / 2});
+        SDL_SetRenderDrawColor(ren, c.r, c.g, c.b, c.a);
+        const int y0 = int(std::round(y)), y1 = int(std::round(y + h));
+        for (int yy = y0; yy < y1; ++yy) {
+            const float cy = float(yy) + 0.5f - y;
+            float in = 0;
+            if (cy < r) in = r - std::sqrt(std::max(0.f, r * r - (r - cy) * (r - cy)));
+            else if (cy > h - r) in = r - std::sqrt(std::max(0.f, r * r - (cy - (h - r)) * (cy - (h - r))));
+            SDL_FRect row{std::round(x + in), float(yy), std::round(x + w - in) - std::round(x + in), 1};
+            SDL_RenderFillRectF(ren, &row);
+        }
+    }
+    void rbutton(float x, float y, float w, float h, SDL_Color fill_c, SDL_Color line_c, float r = -1) {
+        if (r < 0) r = 6 * ui;
+        rrect(x, y, w, h, r, line_c);
+        rrect(x + 1, y + 1, w - 2, h - 2, std::max(0.f, r - 1), fill_c);
+    }
+
+    // ---- toolbar: as the page's bar (RS7007 front panel, the status, the buttons on the right) ----
+    // The page's Sound, Piano Roll and Hardware view buttons are for the browser (its sound, its piano roll window, its
+    // MIDI ports and connection); this window plays through the emulator and has none of them.
+    enum BarId { kPickup, kContrast, kAbc, kLimiter, kKeys };
+    struct BarBtn { int id; std::string label; float x, w; };
     std::vector<BarBtn> bar_btns;
-    void layout_bar() {
+    std::string bar_logged;
+    float bar_btn_y() const { return std::round((bar_h() - 30 * ui) / 2); }
+    float bar_btn_h() const { return std::round(30 * ui); }
+    void layout_bar(float ow) {
         bar_btns.clear();
-        const float size = 14 * ui, pad = 12 * ui;
-        float x = 10 * ui + text_width("RS7007", 16 * ui) + 20 * ui;
-        for (const char* l : {"LED test", "MIDI CC Pickup", "Reset knobs", "Keys", np.limiter_.load() ? "Limiter On" : "Limiter Off"}) {
-            const float w = text_width(l, size) + 2 * pad;
-            bar_btns.push_back({l, x, w});
-            x += w + 6 * ui;
+        const float size = 14 * ui, pad = 11 * ui;
+        std::vector<std::pair<int, std::string>> items{{kPickup, "MIDI CC Pickup"}, {kContrast, "LCD Contrast"}};
+        if (np.naming_.load()) items.push_back({kAbc, "ABC keys"});
+        items.push_back({kLimiter, np.limiter_.load() ? "Limiter On" : "Limiter Off"});
+        items.push_back({kKeys, "Keys"});
+        float x = ow - 16 * ui;
+        for (auto it = items.rbegin(); it != items.rend(); ++it) {
+            const float w = std::round(text_width(it->second, it->first == kAbc ? 13 * ui : size) + 2 * pad);
+            x -= w;
+            bar_btns.insert(bar_btns.begin(), {it->first, it->second, std::round(x), w});
+            x -= 8 * ui;
+        }
+        if (np.log) {                                     // where the buttons are, for tests (--panel-log)
+            std::string l = "toolbar:";
+            for (const BarBtn& b : bar_btns) l += " " + b.label + " @" + std::to_string(int(b.x + b.w / 2));
+            if (l != bar_logged) { bar_logged = l; np.push({Event::Info, 0, 0, 0, l}); }
         }
     }
     int bar_hit(float x, float y) const {
         if (y >= bar_h()) return -1;
-        for (size_t i = 0; i < bar_btns.size(); ++i) if (x >= bar_btns[i].x && x < bar_btns[i].x + bar_btns[i].w) return int(i);
+        for (size_t i = 0; i < bar_btns.size(); ++i)
+            if (bar_btns[i].id != kAbc && x >= bar_btns[i].x && x < bar_btns[i].x + bar_btns[i].w) return int(i);
         return -1;
     }
-    bool bar_pressed(int i) const { return (i == 0 && led_test) || (i == 1 && np.pickup_.load()) || (i == 3 && help) || (i == 4 && np.limiter_.load()); }
+    bool bar_pressed(int i) const {
+        const int id = bar_btns[size_t(i)].id;
+        return (id == kPickup && np.pickup_.load()) || (id == kContrast && pop) || (id == kKeys && help) || (id == kLimiter && np.limiter_.load());
+    }
     void bar_click(int i) {
-        if (i == 0) led_test = !led_test;
-        else if (i == 1) { const bool on = !np.pickup_.load(); np.pickup_ = on; np.push({Event::Pickup, on ? 1 : 0}); }
-        else if (i == 2) reset_knobs();
-        else if (i == 3) help = !help;
-        else if (i == 4) { const bool on = !np.limiter_.load(); np.limiter_ = on; np.push({Event::Limiter, on ? 1 : 0}); }
+        const int id = bar_btns[size_t(i)].id;
+        if (id == kPickup) { const bool on = !np.pickup_.load(); np.pickup_ = on; np.push({Event::Pickup, on ? 1 : 0}); }
+        else if (id == kContrast) { pop = !pop; pop_drag = -1; }
+        else if (id == kKeys) help = !help;
+        else if (id == kLimiter) { const bool on = !np.limiter_.load(); np.limiter_ = on; np.push({Event::Limiter, on ? 1 : 0}); }
         dirty = true;
+    }
+    void draw_bar(float ow) {
+        fill(0, 0, ow, bar_h(), SDL_Color{0x17, 0x18, 0x1b, 255});
+        fill(0, bar_h() - 1, ow, 1, SDL_Color{0x34, 0x37, 0x3d, 255});
+        layout_bar(ow);
+        const SDL_Color ink{0xe8, 0xe9, 0xec, 255}, dim{0x9a, 0x9e, 0xa7, 255};
+        float x = 16 * ui;
+        const float mid = bar_h() / 2;
+        text(x, mid - 17 * ui * 0.62f, "RS7007", 17 * ui, ink);
+        text(x + 0.6f * ui, mid - 17 * ui * 0.62f, "RS7007", 17 * ui, ink);          // bold: drawn twice, a little apart
+        x += text_width("RS7007", 17 * ui) + 0.6f * ui + 8 * ui;
+        text(x, mid - 14 * ui * 0.62f, "front panel", 14 * ui, dim);
+        x += text_width("front panel", 14 * ui) + 18 * ui;
+        // status: the emulator runs in this program, so it is always live (green); MIDI ports after it
+        const float lim = bar_btns.empty() ? ow : bar_btns.front().x - 18 * ui;
+        if (x + 9 * ui < lim) {
+            const float d = 9 * ui;
+            rrect(x - 3 * ui, mid - d / 2 - 3 * ui, d + 6 * ui, d + 6 * ui, d / 2 + 3 * ui, SDL_Color{0x46, 0xc4, 0x6b, 0x22});
+            rrect(x, mid - d / 2, d, d, d / 2, SDL_Color{0x46, 0xc4, 0x6b, 255});
+            x += d + 8 * ui;
+            std::string st = "Emulator running" + (status.empty() ? std::string() : "    " + status);
+            const float size = 13 * ui;
+            while (!st.empty() && x + text_width(st, size) > lim) { st.pop_back(); if (x + text_width(st + "...", size) <= lim) { st += "..."; break; } }
+            text(x, mid - size * 0.62f, st, size, ink);
+        }
+        for (size_t i = 0; i < bar_btns.size(); ++i) {
+            const BarBtn& b = bar_btns[i];
+            const float y = bar_btn_y(), h = bar_btn_h();
+            if (b.id == kAbc) {                           // a naming page: the letter keys are alphabetical
+                rrect(b.x, y + 2 * ui, b.w, h - 4 * ui, 6 * ui, SDL_Color{0xff, 0x9d, 0x1a, 255});
+                text(b.x + 11 * ui, mid - 13 * ui * 0.62f, b.label, 13 * ui, SDL_Color{0x11, 0x11, 0x11, 255});
+                continue;
+            }
+            const bool on = bar_pressed(int(i)) || bar_down == int(i);
+            rbutton(b.x, y, b.w, h, on ? SDL_Color{0x2b, 0x2e, 0x34, 255} : SDL_Color{0x1f, 0x21, 0x25, 255},
+                    on ? SDL_Color{0xff, 0x9d, 0x1a, 255} : bar_hover == int(i) ? SDL_Color{0x5a, 0x5f, 0x69, 255} : SDL_Color{0x34, 0x37, 0x3d, 255});
+            text(b.x + 11 * ui, mid - 14 * ui * 0.62f, b.label, 14 * ui, ink);
+        }
+    }
+
+    // ---- the LCD Contrast popup (the page's #contrast-pop): Contrast and Hue sliders, INV, reset ----
+    struct PopGeo { float x, y, w, h, col[2], sl_top, sl_h, inv_x, inv_y, inv_w, inv_h, rs_x, rs_y, rs_w, rs_h; };
+    PopGeo pop_geo() {
+        PopGeo g{};
+        const BarBtn* b = nullptr;
+        for (const BarBtn& t : bar_btns) if (t.id == kContrast) b = &t;
+        const float cw = 46 * ui, gap = 14 * ui, pad = 10 * ui;
+        g.w = std::round(2 * cw + gap + 2 * pad);
+        g.sl_h = std::round(160 * ui);
+        g.h = std::round(pad + 16 * ui + 8 * ui + g.sl_h + 8 * ui + 14 * ui + 8 * ui + 18 * ui + 8 * ui + 20 * ui + 8 * ui);
+        int ow = 0, oh = 0; SDL_GetRendererOutputSize(ren, &ow, &oh);
+        const float bx = b ? b->x + b->w / 2 : float(ow) / 2;
+        g.x = std::round(std::clamp(bx - g.w / 2, 4.f, float(ow) - g.w - 4));
+        g.y = std::round(bar_btn_y() + bar_btn_h() + 6 * ui);
+        g.col[0] = g.x + pad + cw / 2; g.col[1] = g.x + pad + cw + gap + cw / 2;
+        g.sl_top = g.y + pad + 16 * ui + 8 * ui;
+        const float row = g.sl_top + g.sl_h + 8 * ui + 14 * ui + 8 * ui;
+        g.inv_w = 50 * ui; g.inv_h = 18 * ui; g.inv_x = g.x + (g.w - g.inv_w) / 2; g.inv_y = row;
+        g.rs_w = std::round(text_width("reset", 11 * ui) + 14 * ui); g.rs_h = 20 * ui;
+        g.rs_x = std::round(g.x + (g.w - g.rs_w) / 2); g.rs_y = row + g.inv_h + 8 * ui;
+        return g;
+    }
+    int pop_part(float x, float y) {                // -1 = in the popup but on nothing, -2 = outside it
+        const PopGeo g = pop_geo();
+        if (x < g.x || x >= g.x + g.w || y < g.y || y >= g.y + g.h) return -2;
+        for (int c = 0; c < 2; ++c)
+            if (std::fabs(x - g.col[c]) <= 14 * ui && y >= g.sl_top - 8 * ui && y <= g.sl_top + g.sl_h + 8 * ui) return c;
+        if (x >= g.inv_x && x < g.inv_x + g.inv_w && y >= g.inv_y && y < g.inv_y + g.inv_h) return 2;
+        if (x >= g.rs_x && x < g.rs_x + g.rs_w && y >= g.rs_y && y < g.rs_y + g.rs_h) return 3;
+        return -1;
+    }
+    void set_look(int contrast, int hue, bool inv) {
+        contrast = std::clamp(contrast, 0, 100); hue = std::clamp(hue, 0, 100);
+        if (contrast == lcd_contrast && hue == lcd_hue && inv == lcd_inv) return;
+        lcd_contrast = contrast; lcd_hue = hue; lcd_inv = inv;
+        lcd_stale = true; dirty = true;
+    }
+    void log_look() {
+        char b[80]; std::snprintf(b, sizeof b, "lcd contrast %d hue %d inv %d", lcd_contrast, lcd_hue, lcd_inv ? 1 : 0);
+        np.push({Event::Info, 0, 0, 0, b});
+    }
+    void pop_slide(int c, float y) {
+        const PopGeo g = pop_geo();
+        const int v = int(std::lround((g.sl_top + g.sl_h - y) / g.sl_h * 100));
+        if (c == 0) set_look(v, lcd_hue, lcd_inv); else set_look(lcd_contrast, v, lcd_inv);
+    }
+    void draw_pop() {
+        const PopGeo g = pop_geo();
+        const SDL_Color ink{0xe8, 0xe9, 0xec, 255}, dim{0x9a, 0x9e, 0xa7, 255}, acc{0xff, 0x9d, 0x1a, 255};
+        rrect(g.x + 2 * ui, g.y + 8 * ui, g.w, g.h, 8 * ui, SDL_Color{0, 0, 0, 0x50});     // shadow
+        rbutton(g.x, g.y, g.w, g.h, SDL_Color{0x1f, 0x21, 0x25, 255}, SDL_Color{0x34, 0x37, 0x3d, 255});
+        const float top = g.y + 10 * ui;
+        // Contrast: its number; Hue: a swatch of the panel colour
+        const std::string cv = std::to_string(lcd_contrast);
+        text(g.col[0] - text_width(cv, 12 * ui) / 2, top, cv, 12 * ui, ink);
+        const Rgb sw = lcd_colors(50, lcd_hue, false).bg;
+        rrect(g.col[1] - 9 * ui, top + 1 * ui, 18 * ui, 14 * ui, 3 * ui, SDL_Color{0, 0, 0, 0x66});
+        rrect(g.col[1] - 8 * ui, top + 2 * ui, 16 * ui, 12 * ui, 2 * ui, SDL_Color{Uint8(sw[0]), Uint8(sw[1]), Uint8(sw[2]), 255});
+        const int vals[2] = {lcd_contrast, lcd_hue};
+        const char* names[2] = {"Contrast", "Hue"};
+        for (int c = 0; c < 2; ++c) {
+            const float cx = g.col[c], t = 4 * ui, fy = g.sl_top + g.sl_h * (1 - vals[c] / 100.f);
+            rrect(cx - t / 2, g.sl_top, t, g.sl_h, t / 2, SDL_Color{0x3a, 0x3d, 0x44, 255});
+            rrect(cx - t / 2, fy, t, g.sl_top + g.sl_h - fy, t / 2, acc);
+            const float r = (pop_drag == c || pop_hover == c ? 8.f : 7.f) * ui;
+            rrect(cx - r, fy - r, 2 * r, 2 * r, r, acc);
+            const float lw = text_width(names[c], 11 * ui);
+            text(cx - lw / 2, g.sl_top + g.sl_h + 8 * ui, names[c], 11 * ui, dim);
+        }
+        // INV
+        const float bs = 13 * ui, bx = g.inv_x + 4 * ui, by = g.inv_y + (g.inv_h - bs) / 2;
+        if (lcd_inv) {
+            rrect(bx, by, bs, bs, 2 * ui, acc);
+            line(bx + bs * 0.22f, by + bs * 0.52f, bx + bs * 0.42f, by + bs * 0.72f, std::max(1.5f, 2 * ui), SDL_Color{0x11, 0x11, 0x11, 255});
+            line(bx + bs * 0.42f, by + bs * 0.72f, bx + bs * 0.80f, by + bs * 0.28f, std::max(1.5f, 2 * ui), SDL_Color{0x11, 0x11, 0x11, 255});
+        } else {
+            rbutton(bx, by, bs, bs, SDL_Color{0x10, 0x11, 0x13, 255}, pop_hover == 2 ? SDL_Color{0x9a, 0x9e, 0xa7, 255} : SDL_Color{0x76, 0x7a, 0x82, 255}, 2 * ui);
+        }
+        text(bx + bs + 5 * ui, g.inv_y + (g.inv_h - 12 * ui) / 2 - 1 * ui, "INV", 12 * ui, ink);
+        // reset
+        rbutton(g.rs_x, g.rs_y, g.rs_w, g.rs_h, SDL_Color{0x1f, 0x21, 0x25, 255}, pop_hover == 3 ? SDL_Color{0x5a, 0x5f, 0x69, 255} : SDL_Color{0x34, 0x37, 0x3d, 255});
+        text(g.rs_x + 7 * ui, g.rs_y + (g.rs_h - 11 * ui) / 2 - 1.5f * ui, "reset", 11 * ui, ink);
+    }
+
+    // ---- the LCD: drawn at the size it is shown, every screen pixel the exact share of dot and line it covers ----
+    void draw_lcd() {
+        const int x0 = int(std::lround(sx(lcd_x))), x1 = int(std::lround(sx(lcd_x + lcd_w)));
+        const int y0 = int(std::lround(sy(lcd_y))), y1 = int(std::lround(sy(lcd_y + lcd_h)));
+        const int w = std::max(1, x1 - x0), h = std::max(1, y1 - y0);
+        const LcdCols col = lcd_colors(lcd_contrast, lcd_hue, lcd_inv);
+        // the backing round the dots (the SVG's lcd-back, inside its outline)
+        const float edge = std::max(1.f, su(1.0 / 6));
+        const SDL_Color bgc{Uint8(col.bg[0]), Uint8(col.bg[1]), Uint8(col.bg[2]), 255};
+        fill(sx(lcd_x - 1.2) + edge, float(y0), float(x0) - sx(lcd_x - 1.2) - edge, float(h), bgc);
+        fill(float(x1), float(y0), sx(lcd_x + lcd_w + 1.2) - edge - float(x1), float(h), bgc);
+        if (!lcd || w != lcd_tw || h != lcd_th) {
+            if (lcd) SDL_DestroyTexture(lcd);
+            lcd = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+            lcd_tw = w; lcd_th = h;
+            lcd_ax = lcd_axis(w, 240); lcd_ay = lcd_axis(h, 64);
+            lcd_stale = true;
+        }
+        if (lcd && lcd_stale) {
+            void* px = nullptr; int pitch = 0;
+            if (SDL_LockTexture(lcd, nullptr, &px, &pitch) == 0) {
+                for (int y = 0; y < h; ++y) {
+                    uint32_t* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(px) + size_t(y) * size_t(pitch));
+                    const auto& yw = lcd_ay.w[size_t(y)];
+                    for (int x = 0; x < w; ++x) {
+                        const auto& xw = lcd_ax.w[size_t(x)];
+                        double lit = 0, dark = 0;
+                        for (const auto& [dy, wy] : yw) {
+                            const uint8_t* bits = &lcd_bits[size_t(dy) * 240];
+                            for (const auto& [dx, wx] : xw) { const double a = double(wy) * wx; if (bits[dx]) lit += a; else dark += a; }
+                        }
+                        const double gp = 1 - lit - dark;
+                        uint32_t v = 0xFF000000u;
+                        for (int i = 0; i < 3; ++i)
+                            v |= uint32_t(std::clamp(std::lround(col.fg[i] * lit + col.bg[i] * dark + col.gap[i] * gp), 0L, 255L)) << (16 - 8 * i);
+                        row[x] = v;
+                    }
+                }
+                SDL_UnlockTexture(lcd);
+                lcd_stale = false;
+            }
+        }
+        if (lcd) { SDL_Rect d{x0, y0, w, h}; SDL_RenderCopy(ren, lcd, nullptr, &d); }
     }
 
     // ================================================================================== render
@@ -463,11 +912,17 @@ struct NativePanel::Gui {
         SDL_SetRenderDrawColor(ren, 0x16, 0x17, 0x1a, 255);
         SDL_RenderClear(ren);
 
-        SDL_FRect pd{ox, oy, W * z, H * z};
+        // the artwork at this size: drawn again once the size has stayed the same for 120 ms (while the window is being
+        // resized, the last drawing is scaled)
+        const int pw = std::max(1, int(std::lround(W * z))), ph = std::max(1, int(std::lround(H * z)));
+        if (pw != rw || ph != rh) {
+            if (pw != want_w || ph != want_h) { want_w = pw; want_h = ph; want_since = now_ms(); }
+            if (!base || now_ms() - want_since >= 120) raster(pw, ph);
+        }
+        const bool exact = pw == rw && ph == rh;
+        SDL_FRect pd{ox, oy, exact ? float(rw) : W * z, exact ? float(rh) : H * z};
         SDL_RenderCopyF(ren, base, nullptr, &pd);
-        // LCD (4 x 4 cells with a gap line, as the page draws it)
-        SDL_FRect ld{sx(lcd_x), sy(lcd_y), su(lcd_w), su(lcd_h)};
-        SDL_RenderCopyF(ren, lcd, nullptr, &ld);
+        draw_lcd();
         // LEDs and segments
         for (auto& [id, idx] : led_patch) if (led_test || led(id)) patch(idx);
         // keys / pads down (switch closed, or pad hit) and latched keys
@@ -515,33 +970,12 @@ struct NativePanel::Gui {
             frame(x, y, tw + 2 * pad, size + 2 * pad, 1, SDL_Color{0xff, 0x9d, 0x1a, 0xaa});
             text(x + pad, y + pad - size * 0.12f, readout, size, SDL_Color{255, 255, 255, 255});
         }
-        // toolbar
-        fill(0, 0, float(ow), bar_h(), SDL_Color{0x1f, 0x21, 0x25, 255});
-        fill(0, bar_h() - 1, float(ow), 1, SDL_Color{0x34, 0x37, 0x3d, 255});
-        layout_bar();
-        text(10 * ui, (bar_h() - 16 * ui) / 2 - 2 * ui, "RS7007", 16 * ui, SDL_Color{255, 255, 255, 255});
-        for (size_t i = 0; i < bar_btns.size(); ++i) {
-            const BarBtn& b = bar_btns[i];
-            const float y = 5 * ui, h = bar_h() - 10 * ui;
-            const bool on = bar_pressed(int(i)) || bar_down == int(i);
-            fill(b.x, y, b.w, h, on ? SDL_Color{0x2b, 0x2e, 0x34, 255} : SDL_Color{0x26, 0x28, 0x2d, 255});
-            frame(b.x, y, b.w, h, 1, on ? SDL_Color{0xff, 0x9d, 0x1a, 255} : bar_hover == int(i) ? SDL_Color{0x5a, 0x5f, 0x69, 255} : SDL_Color{0x3a, 0x3d, 0x44, 255});
-            text(b.x + 12 * ui, y + (h - 14 * ui) / 2 - 2 * ui, b.label, 14 * ui, SDL_Color{0xe6, 0xe6, 0xe6, 255});
-        }
-        if (np.naming_.load()) {                            // a naming page: the letter keys are alphabetical
-            const float size = 13 * ui, tw = text_width("ABC keys", size), pad = 8 * ui;
-            const float x = (bar_btns.empty() ? 120 * ui : bar_btns.back().x + bar_btns.back().w + 16 * ui);
-            fill(x, 7 * ui, tw + 2 * pad, bar_h() - 14 * ui, SDL_Color{0xff, 0x9d, 0x1a, 255});
-            text(x + pad, (bar_h() - size) / 2 - 2 * ui, "ABC keys", size, SDL_Color{0x11, 0x11, 0x11, 255});
-        }
-        if (!status.empty()) {
-            const float size = 13 * ui, tw = text_width(status, size);
-            const float x = std::max(bar_btns.empty() ? 0.f : bar_btns.back().x + bar_btns.back().w + 16 * ui, float(ow) - tw - 12 * ui);
-            text(x, (bar_h() - size) / 2 - 2 * ui, status, size, SDL_Color{0x9a, 0xa0, 0xa8, 255});
-        }
+        draw_bar(float(ow));
+        if (pop) draw_pop();
         if (help) draw_help(float(ow), float(oh));
         SDL_RenderPresent(ren);
         dirty = false;
+
     }
     void draw_help(float ow, float oh) {
         static const char* rows[][2] = {
@@ -572,18 +1006,7 @@ struct NativePanel::Gui {
         }
     }
 
-    void update_lcd() {
-        void* px = nullptr; int pitch = 0;
-        if (SDL_LockTexture(lcd, nullptr, &px, &pitch) != 0) return;
-        const uint32_t bg = 0xFF000000u | (LCD_BG[0] << 16) | (LCD_BG[1] << 8) | LCD_BG[2];
-        const uint32_t fg = 0xFF000000u | (LCD_FG[0] << 16) | (LCD_FG[1] << 8) | LCD_FG[2];
-        const uint32_t gap = 0xFF000000u | (LCD_GAP[0] << 16) | (LCD_GAP[1] << 8) | LCD_GAP[2];
-        for (int y = 0; y < 256; ++y) {
-            uint32_t* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(px) + size_t(y) * pitch);
-            for (int x = 0; x < 960; ++x) row[x] = ((x & 3) == 3 || (y & 3) == 3) ? gap : (lcd_bits[size_t(y >> 2) * 240 + (x >> 2)] ? fg : bg);
-        }
-        SDL_UnlockTexture(lcd);
-    }
+    void update_lcd() { lcd_stale = true; }
 
     // ================================================================================== events
     int hit_at(float px, float py) const {
@@ -606,6 +1029,21 @@ struct NativePanel::Gui {
         const SDL_Keymod mod = SDL_GetModState();
         const bool alt = mod & KMOD_ALT;
         if (help) { help = false; dirty = true; return; }
+        if (pop) {
+            const int part = pop_part(float(e.x), float(e.y));
+            if (part >= -1) {
+                if (e.button != SDL_BUTTON_LEFT) return;
+                if (part == 0 || part == 1) {
+                    if (e.clicks == 2) { set_look(part == 0 ? 50 : lcd_contrast, part == 1 ? 0 : lcd_hue, lcd_inv); log_look(); return; }   // as the page: double-click = default
+                    pop_drag = part; pop_slide(part, float(e.y));
+                } else if (part == 2) { set_look(lcd_contrast, lcd_hue, !lcd_inv); log_look(); }
+                else if (part == 3) { set_look(50, 0, false); log_look(); }
+                dirty = true;
+                return;
+            }
+            const int b = bar_hit(float(e.x), float(e.y));
+            if (b < 0 || bar_btns[size_t(b)].id != kContrast) { pop = false; dirty = true; }   // a click outside closes it (and still counts)
+        }
         if (const int b = bar_hit(float(e.x), float(e.y)); b >= 0) { bar_down = b; dirty = true; return; }
         const int i = hit_at(float(e.x), float(e.y));
         if (i < 0 || drag.hit >= 0) return;
@@ -650,6 +1088,8 @@ struct NativePanel::Gui {
         dirty = true;
     }
     void mouse_move(const SDL_MouseMotionEvent& e) {
+        if (pop_drag >= 0) { pop_slide(pop_drag, float(e.y)); return; }
+        if (pop) { const int p = pop_part(float(e.x), float(e.y)); if (p != pop_hover) { pop_hover = p; dirty = true; } if (p >= -1) return; }
         if (drag.hit < 0) {
             const int h = hit_at(float(e.x), float(e.y)), b = bar_hit(float(e.x), float(e.y));
             if (h != hover || b != bar_hover) { hover = h; bar_hover = b; set_cursor(h); dirty = true; }
@@ -685,6 +1125,7 @@ struct NativePanel::Gui {
         }
     }
     void mouse_up(const SDL_MouseButtonEvent& e) {
+        if (pop_drag >= 0) { if (e.button == SDL_BUTTON_LEFT) { pop_drag = -1; log_look(); dirty = true; } return; }
         if (bar_down >= 0) { if (bar_hit(float(e.x), float(e.y)) == bar_down) bar_click(bar_down); bar_down = -1; dirty = true; return; }
         if (drag.hit < 0 || e.button != drag.button) return;
         const Hit& h = hits[size_t(drag.hit)];
@@ -700,6 +1141,15 @@ struct NativePanel::Gui {
     void wheel(const SDL_MouseWheelEvent& e) {
         int mx = 0, my = 0;
         SDL_GetMouseState(&mx, &my);
+        if (pop) {
+            const int part = pop_part(float(mx), float(my));
+            if (part >= -1) {
+                const int up = (e.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.y : e.y) > 0 ? 1 : -1;
+                if (part == 0) set_look(lcd_contrast + up, lcd_hue, lcd_inv);
+                else if (part == 1) set_look(lcd_contrast, lcd_hue + up, lcd_inv);
+                return;
+            }
+        }
         const int i = hit_at(float(mx), float(my));
         if (i < 0 || e.y == 0) return;
         const Hit& h = hits[size_t(i)];
@@ -760,6 +1210,7 @@ struct NativePanel::Gui {
         const bool alt = e.keysym.mod & KMOD_ALT, gui = e.keysym.mod & KMOD_GUI;   // Ctrl is TRACK SELECT, not a modifier here
         int k = 0, d = 0;
         if (down && help && (s == SDL_SCANCODE_ESCAPE)) { help = false; dirty = true; return; }
+        if (s == SDL_SCANCODE_ESCAPE && (pop || pop_drag >= 0)) { if (down) { pop = false; pop_drag = -1; dirty = true; } return; }   // closes the popup, not EXIT
         if (s == SDL_SCANCODE_SPACE || s == SDL_SCANCODE_DELETE) {
             const int n = s == SDL_SCANCODE_SPACE ? 0 : 1;
             if (down) { if (!e.repeat && !gui && !alt) pad_press(n, kKey + s, pad_vel); }
@@ -829,8 +1280,8 @@ struct NativePanel::Gui {
         SDL_GetDisplayUsableBounds(0, &usable);
         int w = win_w, h = win_h;
         if (w < 400 || h < 300 || w > usable.w || h > usable.h) {     // first run: 90 % of the screen, panel aspect
-            const float k = std::min(usable.w * 0.9f / 1956.f, usable.h * 0.9f / (1629.f + 34 * ui));
-            w = int(1956 * k); h = int(1629 * k + 34 * ui);
+            const float k = std::min(usable.w * 0.9f / 1956.f, (usable.h * 0.9f - bar_h()) / 1629.f);
+            w = int(1956 * k); h = int(1629 * k + bar_h());
         }
         win = SDL_CreateWindow("RS7007", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
                                SDL_WINDOW_RESIZABLE | (win_max ? SDL_WINDOW_MAXIMIZED : 0));
@@ -840,6 +1291,7 @@ struct NativePanel::Gui {
         if (!ren) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
         if (!ren) { *err = std::string("SDL_CreateRenderer: ") + SDL_GetError(); return false; }
         if (!load(err)) return false;
+        worker = std::thread([this] { work(); });
         update_lcd();
         // as the page does at start: the effect type switch has one contact closed, the pad velocity input is set
         set_fx(fx_pos, true);
@@ -857,13 +1309,20 @@ struct NativePanel::Gui {
         return true;
     }
     void close() {
+        if (worker.joinable()) {
+            { std::lock_guard<std::mutex> g(wm); wquit = true; }
+            wcv.notify_all();
+            worker.join();
+        }
         if (win) {
             const Uint32 f = SDL_GetWindowFlags(win);
             win_max = f & SDL_WINDOW_MAXIMIZED;
             if (!win_max) SDL_GetWindowSize(win, &win_w, &win_h);
             save_settings();
         }
-        for (SDL_Texture* t : {base, atlas, font, lcd, disc, bar, ring}) if (t) SDL_DestroyTexture(t);
+        for (SDL_Texture* t : {base, lcd, disc, bar, ring}) if (t) SDL_DestroyTexture(t);
+        for (State& st : states) if (st.tex) SDL_DestroyTexture(st.tex);
+        for (auto& f : faces) if (f.second.tex) SDL_DestroyTexture(f.second.tex);
         if (ren) SDL_DestroyRenderer(ren);
         if (win) SDL_DestroyWindow(win);
         SDL_Quit();
@@ -904,7 +1363,9 @@ struct NativePanel::Gui {
             pull();
             const uint64_t t = now_ms();
             if (!readout.empty() && t >= ro_until && ro_until) { ro_until = 0; dirty = true; }
-            if (dirty || t - last_render > 250) { render(); last_render = t; }
+            const bool resize_due = want_w && (want_w != rw || want_h != rh) && t - want_since >= 120;
+            if (collect_states()) dirty = true;               // states the worker has finished
+            if (dirty || resize_due || t - last_render > 250) { render(); last_render = t; }
         }
     }
 };
@@ -931,7 +1392,7 @@ void NativePanel::send_pot(unsigned slot, uint8_t raw) {
 bool NativePanel::start(std::string* err) {
     {
         std::lock_guard<std::mutex> g(mutex_);
-        for (unsigned s = 0; s < Panel::kSlots; ++s) pots_[s] = panel_.pot(s);
+        for (unsigned s = 0; s < Panel::kSlots; ++s) seen_pots_[s] = pots_[s] = panel_.pot(s);
         pots_valid_ = true;
         card_ = panel_.card();
     }
@@ -972,7 +1433,7 @@ void NativePanel::service() {
             if (e.a != 0x59) panel_.set_switch(unsigned(e.a), e.b != 0);
             std::snprintf(b, sizeof b, "sw 0x%02X %s", unsigned(e.a), e.b ? "down" : "up");
             break;
-        case Event::Pot: panel_.set_pot(unsigned(e.a), uint8_t(e.b)); std::snprintf(b, sizeof b, "pot %d = %d", e.a, e.b); break;
+        case Event::Pot: panel_.set_pot(unsigned(e.a), uint8_t(e.b)); if (unsigned(e.a) < Panel::kSlots) seen_pots_[e.a] = uint8_t(e.b); std::snprintf(b, sizeof b, "pot %d = %d", e.a, e.b); break;
         case Event::Enc:
             for (int i = 0; i < std::abs(e.b); ++i) panel_.encoder_step(unsigned(e.a), e.b > 0 ? 1 : -1);
             std::snprintf(b, sizeof b, "encoder %d %s%d", e.a, e.b > 0 ? "+" : "", e.b);
@@ -985,9 +1446,20 @@ void NativePanel::service() {
         case Event::Card: panel_.set_card(e.a != 0); std::snprintf(b, sizeof b, "card %s", e.a ? "inserted" : "ejected"); break;
         case Event::Pickup: if (on_pickup) on_pickup(e.a != 0); std::snprintf(b, sizeof b, "midi cc pickup %s", e.a ? "on" : "off"); break;
         case Event::Limiter: if (on_limiter) on_limiter(e.a != 0); std::snprintf(b, sizeof b, "limiter %s", e.a ? "on" : "off"); break;
+        case Event::Info: if (log) log(e.s); break;
         case Event::Restore: if (on_mfx_restore) on_mfx_restore(unsigned(e.a), uint8_t(e.b)); std::snprintf(b, sizeof b, "restore pot %d = %d", e.a, e.b); break;
         }
         if (log && b[0]) log(b);
+    }
+    // knobs turned by someone else (the browser page, MIDI CCs): the window's pointers follow
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        for (unsigned s = 0; s < Panel::kSlots; ++s) {
+            const uint8_t v = panel_.pot(s);
+            if (s == Panel::kPadVelocitySlot || v == seen_pots_[s]) continue;
+            seen_pots_[s] = v;
+            pot_moves_.push_back({s, v});
+        }
     }
     // publish
     std::vector<uint8_t> bits;

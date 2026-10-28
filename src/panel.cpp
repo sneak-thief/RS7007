@@ -8,7 +8,7 @@ const uint16_t Panel::kStrobe[10] = {0x401, 0x802, 0x1004, 0x2008, 0x10, 0x20, 0
 uint32_t Panel::Reg::read(uint32_t, unsigned size) {
     switch (k_) {
         case SwS: return p_.sws_;
-        case SwIn: p_.stats_.key_scans++; return p_.row_bits();
+        case SwIn: p_.stats_.key_scans++; return p_.scan_read();
         case LedS: return p_.leds_;
         case LedD: return p_.ledd_;
     }
@@ -39,9 +39,51 @@ void Panel::attach(Sh3Bus& bus) {
 bool Panel::set_switch(unsigned code, bool down) {
     if (code == 0x58) { effect_ = down; return true; }
     if (code >= kColumns * 8) return false;
+    std::deque<bool>& q = queue_[code];
+    if (skipping_[code]) {                                           // a dropped press: drop its release too
+        if (!down) skipping_[code] = false;
+        return true;
+    }
+    const bool last = q.empty() ? switch_down(code) : q.back();
+    if (last == down) return true;                                   // no change
+    const unsigned c = code >> 3;
+    if (q.empty() && (key_dwell == 0 || !shown_once_[code] || col_reads_[c] - since_[code] >= key_dwell)) {
+        apply_switch(code, down, false);
+    } else if (down && q.size() >= 2) {
+        // Presses of one key faster than the OS can see them (about 66 ms per press and release): one more press waits,
+        // later ones are dropped, so nothing plays late.
+        skipping_[code] = true;
+    } else {
+        q.push_back(down);
+    }
+    return true;
+}
+
+// since_ = the column's read count just before the first read that sees the new state (seen_now: this read sees it).
+void Panel::apply_switch(unsigned code, bool down, bool seen_now) {
     const unsigned c = code >> 3, r = code & 7;
     matrix_[c] = uint8_t(down ? (matrix_[c] | (1u << r)) : (matrix_[c] & ~(1u << r)));
-    return true;
+    since_[code] = col_reads_[c] - (seen_now ? 1u : 0u);
+    shown_once_[code] = true;
+}
+
+uint8_t Panel::scan_read() {
+    for (unsigned c = 0; c < kColumns; ++c) {
+        if (!(sws_ & (1u << c))) continue;
+        ++col_reads_[c];
+        for (unsigned r = 0; r < 8; ++r) {
+            const unsigned code = c * 8 + r;
+            std::deque<bool>& q = queue_[code];
+            if (!q.empty() && col_reads_[c] - since_[code] > key_dwell) { apply_switch(code, q.front(), true); q.pop_front(); }
+        }
+    }
+    return row_bits();
+}
+
+size_t Panel::switch_queued() const {
+    size_t n = 0;
+    for (const auto& q : queue_) n += q.size();
+    return n;
 }
 
 bool Panel::switch_down(unsigned code) const {
@@ -51,7 +93,9 @@ bool Panel::switch_down(unsigned code) const {
 }
 
 void Panel::set_column(unsigned column, uint8_t rows) {
-    if (column < kColumns) matrix_[column] = rows;
+    if (column >= kColumns) return;
+    matrix_[column] = rows;
+    for (unsigned r = 0; r < 8; ++r) { queue_[column * 8 + r].clear(); skipping_[column * 8 + r] = false; }
 }
 
 uint8_t Panel::row_bits() const {

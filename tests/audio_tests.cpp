@@ -274,11 +274,60 @@ static void t_limiter() {
     }
 }
 
+static void t_output_pairs() {
+    unsigned m = 0;
+    std::string e;
+    CHECK(AudioOutput::parse_outs("1-2", &m, &e) && m == 1u);
+    CHECK(AudioOutput::parse_outs("1-2,3-4", &m, &e) && m == 3u);
+    CHECK(AudioOutput::parse_outs("3-4", &m, &e) && m == 2u);
+    CHECK(AudioOutput::parse_outs("7-8", &m, &e) && m == 8u);
+    CHECK(!AudioOutput::parse_outs("2-3", &m, &e) && !e.empty());
+    CHECK(!AudioOutput::parse_outs("1-2,", &m, &e));
+    CHECK(!AudioOutput::parse_outs("3", &m, &e));
+    CHECK(!AudioOutput::parse_outs("9-10", &m, &e));
+    CHECK(AudioOutput::channels_for(1) == 2 && AudioOutput::channels_for(3) == 4 && AudioOutput::channels_for(2) == 4 && AudioOutput::channels_for(8) == 8);
+#if !defined(_WIN32)
+    // a 4-channel stream (e.g. line out 1-2 and headphones 3-4) through cmd:, both pairs and 3-4 alone
+    for (unsigned pairs : {3u, 2u}) {
+        const fs::path d = fs::current_path() / "audio_test_tmp4";
+        fs::remove_all(d); fs::create_directories(d);
+        const fs::path cap = d / "cap.raw";
+        auto o = AudioOutput::open("cmd:cat > '" + cap.string() + "'", 100, &e, pairs);
+        CHECK(o != nullptr);
+        if (!o) return;
+        auto v = ramp(441 * 5, 1000);
+        for (size_t i = 0; i < 5; ++i) {
+            o->push(v.data() + i * 882, 441);
+            while (o->queued_frames() > o->target_frames()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        o->close(true);
+        o.reset();
+        std::ifstream f(cap, std::ios::binary);
+        std::vector<unsigned char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        CHECK(b.size() % 8 == 0);
+        std::vector<int16_t> got(b.size() / 2);
+        for (size_t i = 0; i < got.size(); ++i) got[i] = int16_t(uint16_t(b[2 * i] | (b[2 * i + 1] << 8)));
+        size_t at = 0;                                    // first frame with sound in channel 3
+        while (at + 4 <= got.size() && got[at + 2] == 0) at += 4;
+        bool ok = at + v.size() * 2 <= got.size();
+        for (size_t fr = 0; ok && fr < v.size() / 2; ++fr) {
+            const int16_t* g = &got[at + 4 * fr];
+            ok = g[2] == v[2 * fr] && g[3] == v[2 * fr + 1] &&
+                 (pairs == 3 ? (g[0] == v[2 * fr] && g[1] == v[2 * fr + 1]) : (g[0] == 0 && g[1] == 0));
+        }
+        CHECK(ok);
+        std::printf("  output pairs %s: %zu frames of 4 channels, the mix in %s\n", pairs == 3 ? "1-2,3-4" : "3-4",
+                    got.size() / 4, pairs == 3 ? "both pairs" : "3-4 only, 1-2 silent");
+        fs::remove_all(d);
+    }
+#endif
+}
+
 int main() {
     struct T { const char* n; std::function<void()> f; } tests[] = {
         {"ring buffer", t_ring}, {"gain / volume", t_gain}, {"null device clock", t_null_clock},
         {"command pipe", t_command_pipe}, {"real-time pacer", t_pacer}, {"browser block format", t_browser_block},
-        {"true-peak limiter", t_limiter},
+        {"true-peak limiter", t_limiter}, {"output channel pairs", t_output_pairs},
     };
     for (auto& t : tests) {
         const int before = g_fail;

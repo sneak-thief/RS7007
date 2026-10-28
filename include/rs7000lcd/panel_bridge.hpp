@@ -130,6 +130,7 @@ private:
     std::vector<uint8_t> last_lcd_;
     std::vector<int> opened_;                              // clients that connected since the last service()
     std::vector<int> audio_clients_;                       // clients that asked for audio
+    std::vector<int> proll_clients_;                       // clients whose Piano Roll is on
     int cur_client_ = 0;                                   // sender of the message being handled
     std::vector<int16_t> audio_pending_;                   // samples waiting for a full 10 ms block
     uint32_t audio_seq_ = 0;

@@ -5,6 +5,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 #include <cstdio>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -601,7 +602,7 @@ static void t_filter_headroom() {
     }
 }
 
-// Filter modes 3/7/b/f (OS V1.20's HPF12 = 8 + b, BPF6 = 0 + 7): a resonant Chamberlin stage fed by the block's
+// Filter modes 3/7/b/f (OS V1.22's HPF12 = 8 + b, BPF6 = 0 + 7): a resonant Chamberlin stage fed by the block's
 // input, summed with filter 1 at the slot-01 level (ff = muted).  Owner's RS7000 recordings: HPF12 at cutoff -64
 // (a = 0x35D, ~26 Hz) passes a C3 saw unchanged, at +32 (a = 0x70D) the fundamental is 47 dB down; BPF6 tuned onto
 // a partial lifts it by about 1/q.  The order-2 IIR reading of these modes passed HPF12 27 dB down at any cutoff.
@@ -772,10 +773,86 @@ static void t_aieb2() {
     std::filesystem::remove(path);
 }
 
+// The render thread (set_threaded) must not change a single sample, register value or frame: the same random session
+// (voices keyed on and changed at odd times, status reads, wave-memory writes the voices are playing, reset pulses, SMI
+// geometry changes, time advancing in coarse and fine steps) on a threaded and an unthreaded port.
+static void t_threaded() {
+    for (int round = 0; round < 3; ++round) {
+        Swp30Port a, b;
+        uint64_t now = 0;
+        for (Swp30Port* p : {&a, &b}) {
+            p->set_wave_rom(sine_rom());
+            p->set_clock_ns([&now] { return now; });
+            setup_voice(*p, 0, 64);
+            setup_voice(*p, 1, 64);
+            W(*p, 1, 0x16, 0x0100); W(*p, 1, 0x17, 0x0000);   // voice 1 plays the sample RAM at word 0x1000000
+            setup_voice(*p, 5, 64);
+        }
+        std::vector<int32_t> ma, mb;                          // MELO 0 per sample (on_sample runs on the render thread)
+        a.on_sample = [&a, &ma] { ma.push_back(a.melo(0)); };
+        b.on_sample = [&b, &mb] { mb.push_back(b.melo(0)); };
+        b.set_threaded(true);
+        CHECK(b.threaded());
+        uint32_t seed = 12345u + uint32_t(round) * 777u;
+        auto rnd = [&seed](uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+        std::vector<int16_t> fa, fb;
+        auto take = [](Swp30Port& p, std::vector<int16_t>& out) { int16_t buf[1024]; while (size_t n = p.take(buf, 512)) out.insert(out.end(), buf, buf + n * 2); };
+        bool reads_same = true;
+        for (int step = 0; step < 20000; ++step) {
+            now += rnd(4) == 0 ? rnd(400000) : rnd(30000);    // mostly short steps (a few samples), sometimes ~0.4 ms
+            const unsigned what = rnd(100);
+            if (what < 30) {                                  // a register write
+                const unsigned chan = std::array<unsigned, 3>{0, 1, 5}[rnd(3)];
+                const unsigned slot = std::array<unsigned, 4>{0x11, 0x09, 0x03, 0x01}[rnd(4)];
+                const unsigned v = rnd(0x10000);
+                W(a, chan, slot, v); W(b, chan, slot, v);
+            } else if (what < 35) {                           // key on
+                const uint64_t m = (rnd(2) ? 1u : 0u) | (rnd(2) ? 2u : 0u) | (rnd(2) ? 0x20u : 0u);
+                key_on(a, m); key_on(b, m);
+            } else if (what < 70) {                           // a status read (what the OS polls)
+                const unsigned sel = std::array<unsigned, 3>{0, 1, 5}[rnd(3)] | (rnd(2) ? 0x400u : 0u);
+                G(a, 0x04e, sel); G(b, 0x04e, sel);
+                reads_same = reads_same && a.read(0x04f * 2, 2) == b.read(0x04f * 2, 2);
+            } else if (what < 90) {                           // wave memory that voice 1 plays
+                const uint32_t h = Ssi::kDramHalf + rnd(128);
+                const uint16_t v = uint16_t(rnd(0x10000));
+                a.wave_write16(h, v); b.wave_write16(h, v);
+                reads_same = reads_same && a.wave_read16(h + 1) == b.wave_read16(h + 1);
+            } else if (what < 94) {                           // a reset pulse
+                a.set_reset_line(true); b.set_reset_line(true);
+                now += rnd(20000);
+                a.set_reset_line(false); b.set_reset_line(false);
+                for (Swp30Port* p : {&a, &b}) { setup_voice(*p, 0, 64); setup_voice(*p, 1, 64); W(*p, 1, 0x16, 0x0100); W(*p, 1, 0x17, 0); setup_voice(*p, 5, 64); }
+            } else if (what < 96) {                           // SMI geometry
+                const int cfg = std::array<int, 3>{32, 16, 32}[rnd(3)];
+                a.set_dram_cfg(cfg); b.set_dram_cfg(cfg);
+            } else {                                          // the end of a CPU slice
+                a.advance_to_ns(now); b.advance_to_ns(now);
+            }
+            if (rnd(8) == 0) { take(a, fa); take(b, fb); }    // the harness drains the queue now and then
+        }
+        a.advance_to_ns(now); b.advance_to_ns(now);
+        b.sync();
+        take(a, fa); take(b, fb);
+        CHECK(reads_same);
+        CHECK_EQ(fa.size(), fb.size());
+        CHECK(fa == fb);
+        CHECK(fa.size() > 100000);
+        CHECK(ma == mb);
+        int peak = 0; for (int32_t s : ma) peak = std::max(peak, std::abs(s));
+        CHECK(peak > 100000);                                 // (the session did make sound: 16.6 scale)
+        CHECK_EQ(a.stats().samples, b.stats().samples);
+        CHECK_EQ(a.stats().reg_reads, b.stats().reg_reads);
+        CHECK_EQ(a.stats().resets, b.stats().resets);
+        b.set_threaded(false);
+        CHECK(!b.threaded());
+    }
+}
+
 int main() {
     struct T { const char* n; std::function<void()> f; } tests[] = {
         {"registers", t_registers}, {"time & silence", t_time_and_silence}, {"synthetic voice", t_voice},
-        {"wave ROM loading", t_wave_rom_loading}, {"big-endian wave image", t_wave_image_be}, {"sample-accurate register timing", t_sync_on_access}, {"write wait states", t_write_wait}, {"time grid", t_time_grid}, {"sample memory", t_sample_memory}, {"SMI and the RAM-size probe", t_smi_probe}, {"reset line", t_reset_line}, {"period counter 0x30F", t_period_counter}, {"sine table", t_sintab}, {"bus window", t_bus}, {"AIEB2 expansion board", t_aieb2}, {"IC57 wave-memory port", t_ssi}, {"IC57 recording", t_ssi_record}, {"voice EQ section", t_voice_eq}, {"filter headroom", t_filter_headroom}, {"filter modes 3/7/b/f", t_filter_parallel_modes}, {"pitch EG readback", t_peg_readback}, {"LFO rate and filter depth", t_filter_lfo},
+        {"wave ROM loading", t_wave_rom_loading}, {"big-endian wave image", t_wave_image_be}, {"sample-accurate register timing", t_sync_on_access}, {"write wait states", t_write_wait}, {"time grid", t_time_grid}, {"sample memory", t_sample_memory}, {"SMI and the RAM-size probe", t_smi_probe}, {"reset line", t_reset_line}, {"period counter 0x30F", t_period_counter}, {"sine table", t_sintab}, {"bus window", t_bus}, {"AIEB2 expansion board", t_aieb2}, {"IC57 wave-memory port", t_ssi}, {"IC57 recording", t_ssi_record}, {"voice EQ section", t_voice_eq}, {"filter headroom", t_filter_headroom}, {"filter modes 3/7/b/f", t_filter_parallel_modes}, {"pitch EG readback", t_peg_readback}, {"LFO rate and filter depth", t_filter_lfo}, {"render thread: identical output", t_threaded},
     };
     for (auto& t : tests) {
         const int before = g_fail;

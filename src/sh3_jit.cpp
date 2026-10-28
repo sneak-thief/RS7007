@@ -21,6 +21,9 @@
 #include <string>
 
 #include "rs7000lcd/sh3_cpu.hpp"
+#if defined(__linux__)
+#include <unistd.h>
+#endif
 
 #if defined(__x86_64__) || defined(_M_X64)
 #define RS7000_SH3_JIT 1
@@ -39,7 +42,7 @@ namespace rs7000lcd {
 namespace {
 constexpr uint32_t SR_T = 1u, SR_Q = 1u << 8, SR_M = 1u << 9, SR_MD = 1u << 30;
 constexpr uint32_t kWatchSr = 0x700000F0u;          // MD | RB | BL | IMASK: what interrupt acceptance / translation use
-constexpr size_t kBufSize = size_t(32) << 20;
+constexpr size_t kBufSize = size_t(64) << 20;
 constexpr unsigned kMaxInsns = 64;
 constexpr size_t kFastSize = size_t(1) << 16;
 constexpr uint32_t kHotPage = 64;                   // invalidations after which a page is left to the interpreter
@@ -73,6 +76,7 @@ bool Sh3Jit::supported() {
 using namespace x64asm;
 
 // One block's code generator.
+static unsigned dbg_off() { static unsigned v = [] { const char* e = std::getenv("RS7000_JIT_OFF"); return e ? unsigned(std::atoi(e)) : 0u; }(); return v; }
 struct JitEmitter {
     Sh3Jit& j;
     bool md;
@@ -95,7 +99,12 @@ struct JitEmitter {
     mem MACH() const { return cpu(j.o_mach_); }
     mem MACL() const { return cpu(j.o_macl_); }
     mem COUNT() const { return cpu(j.o_count_); }
+    mem VBR() const { return cpu(j.o_vbr_); }
+    mem SSR() const { return cpu(j.o_ssr_); }
+    mem SPC() const { return cpu(j.o_spc_); }
+    mem BANK(unsigned k) const { return cpu(j.o_rother_ + int(4 * (k & 7))); }   // the register bank not selected by SR.RB
     mem TEMP() const { return mem{RSP, NOREG, 1, 32}; }
+    mem TEMP2() const { return mem{RSP, NOREG, 1, 36}; }
 
     void add_count(uint32_t v) { if (v) { a.rm(0, true, {0x81}, 0, COUNT()); a.d32(v); } }
     void sub_count(uint32_t v) { if (v) { a.rm(0, true, {0x81}, 5, COUNT()); a.d32(v); } }
@@ -109,6 +118,40 @@ struct JitEmitter {
     // T = condition cc of the flags just set (setcc first: the and/or below change the flags)
     void set_t(u8 cc) { a.setcc(cc, RAX); a.movzx8(RAX, RAX); a.and32i_mem(SR(), ~SR_T); a.or32mr(SR(), RAX); }
     void mov_rr(unsigned n, unsigned m) { a.load32(RAX, R(m)); a.store32(R(n), RAX); }
+    void mov_mm(const mem& d, const mem& s) { a.load32(RAX, s); a.store32(d, RAX); }
+    void t_to_cf() { a.rm(0, false, {0x0f, 0xba}, 4, SR()); a.byte(0); }      // bt dword [sr], 0: CF = T
+    // The interpreter's code for a register-only instruction (see Sh3Jit::exec_alu).
+    bool alu_call(uint16_t op, uint32_t pc) {
+        if (dbg_off() & 2) return false;
+        a.mov64(ARG0, RBX);
+        a.imm32(ARG1, op);
+        a.imm32(ARG2, pc);
+        a.call_abs(reinterpret_cast<void*>(&Sh3Jit::exec_alu));
+        return true;
+    }
+    // DIV1 Rm,Rn.  With q = Rn bit 31 before the shift, M, and c = the carry / borrow of the add or subtract (subtract
+    // when Q == M): Q' = q ^ c ^ M and T = !(q ^ c), the same as the interpreter's four cases.
+    bool div1(unsigned n, unsigned m) {
+        if (dbg_off() & 1) return false;
+        a.load32(RAX, R(n));
+        a.mov32(RDX, RAX); a.shr32(RDX, 31);                                  // q
+        t_to_cf(); a.rr(0, false, {0xd1}, 2, RAX);                            // rcl eax,1: (Rn << 1) | T
+        a.load32(RCX, SR()); a.and32i(RCX, SR_Q | SR_M);
+        a.test32(RCX, RCX); const size_t s1 = a.jcc_fwd(0x84);               // Q == M == 0: subtract
+        a.cmp32ri(RCX, SR_Q | SR_M); const size_t s2 = a.jcc_fwd(0x84);     // Q == M == 1: subtract
+        a.add32rm(RAX, R(m)); a.setcc(0x92, RCX);
+        const size_t j = a.jmp_fwd();
+        a.patch_to(s1, a.code.size()); a.patch_to(s2, a.code.size());
+        a.rm(0, false, {0x2b}, RAX, R(m)); a.setcc(0x92, RCX);              // sub eax,[Rm]
+        a.patch_to(j, a.code.size());
+        a.store32(R(n), RAX);
+        a.movzx8(RCX, RCX); a.xor32(RDX, RCX);                                // q ^ c
+        a.load32(RCX, SR()); a.shr32(RCX, 9); a.and32i(RCX, 1);              // M
+        a.xor32(RCX, RDX); a.shl32(RCX, 8);                                   // Q'
+        a.xor32ri(RDX, 1); a.or32(RCX, RDX);                                  // | T
+        a.and32i_mem(SR(), ~(SR_Q | SR_T)); a.or32mr(SR(), RCX);
+        return true;
+    }
 
     // What the interpreter leaves in last_pc_/cur_pc_/cur_op_/branch_pc_ after the block's last instruction.
     struct Bk { uint32_t last_pc, cur_pc; uint16_t cur_op; uint32_t branch_pc; };
@@ -207,12 +250,23 @@ struct JitEmitter {
         switch (op >> 12) {
         case 0x0:
             switch (d4) {
-            case 0x2: if (m == 1) { a.load32(RAX, GBR()); a.store32(R(n), RAX); return true; } return false;   // STC GBR,Rn
+            case 0x2:
+                if (m == 1) { a.load32(RAX, GBR()); a.store32(R(n), RAX); return true; }                     // STC GBR,Rn
+                if (!md || (dbg_off() & 8)) return false;                                                  // (privileged)
+                if (m & 8) { mov_mm(R(n), BANK(m)); return true; }                                         // STC Rm_BANK,Rn
+                if (m == 0) { mov_mm(R(n), SR()); return true; }                                           // STC SR,Rn
+                if (m == 2) { mov_mm(R(n), VBR()); return true; }
+                if (m == 3) { mov_mm(R(n), SSR()); return true; }
+                if (m == 4) { mov_mm(R(n), SPC()); return true; }
+                return false;
             case 0x4: case 0x5: case 0x6: ea_r0(n); store(sz(d4 - 4), R(m), st); return true;               // MOV.x Rm,@(R0,Rn)
             case 0x7: a.load32(RAX, R(n)); a.load32(RCX, R(m)); a.imul32(RAX, RCX); a.store32(MACL(), RAX); return true;   // MUL.L
             case 0x8:
                 if (op == 0x0008) { a.and32i_mem(SR(), ~SR_T); return true; }                              // CLRT
                 if (op == 0x0018) { a.or32i_mem(SR(), SR_T); return true; }                                // SETT
+                if (op == 0x0028) { a.store32i(MACH(), 0); a.store32i(MACL(), 0); return true; }           // CLRMAC
+                if (op == 0x0048) { a.and32i_mem(SR(), ~2u); return true; }                                // CLRS
+                if (op == 0x0058) { a.or32i_mem(SR(), 2u); return true; }                                  // SETS
                 return false;
             case 0x9:
                 if (op == 0x0009) return true;                                                             // NOP
@@ -235,6 +289,15 @@ struct JitEmitter {
                 const unsigned s = sz(d4 - 4);
                 ea_reg(n, -int32_t(s)); store(s, R(m), st); a.store32(R(n), RDX); return true;             // value read before the decrement
             }
+            case 0x7: {                                                                                    // DIV0S
+                if (dbg_off() & 1) return false;
+                a.load32(RAX, R(n)); a.shr32(RAX, 31); a.shl32(RAX, 8);                                    // Q
+                a.load32(RCX, R(m)); a.shr32(RCX, 31); a.shl32(RCX, 9); a.or32(RAX, RCX);                  // M
+                a.load32(RCX, R(n)); a.load32(RDX, R(m)); a.xor32(RCX, RDX); a.shr32(RCX, 31); a.or32(RAX, RCX);   // T
+                a.and32i_mem(SR(), ~(SR_M | SR_Q | SR_T)); a.or32mr(SR(), RAX);
+                return true;
+            }
+            case 0xC: return alu_call(op, pc);                                                             // CMP/STR
             case 0x8: a.load32(RAX, R(n)); a.test32rm(RAX, R(m)); set_t(0x94); return true;                // TST
             case 0x9: a.load32(RAX, R(m)); a.and32mr(R(n), RAX); return true;
             case 0xA: a.load32(RAX, R(m)); a.xor32mr(R(n), RAX); return true;
@@ -254,13 +317,37 @@ struct JitEmitter {
             case 0x7: cc = 0x9F; break;    // CMP/GT  setg
             case 0x8: a.load32(RAX, R(m)); a.sub32mr(R(n), RAX); return true;                               // SUB
             case 0xC: a.load32(RAX, R(m)); a.add32mr(R(n), RAX); return true;                               // ADD
+            case 0x4: return n == m ? alu_call(op, pc) : div1(n, m);                                        // DIV1 (Rn,Rn: the shifted value is the divisor)
+            case 0x5: case 0xA: case 0xB: case 0xD: case 0xE: case 0xF: return alu_call(op, pc);           // DMULU SUBC SUBV DMULS ADDC ADDV
             default: return false;
             }
             a.load32(RAX, R(n)); a.cmp32rm(RAX, R(m)); set_t(cc); return true;
         }
         case 0x4:
-            if ((op & 0x80) && ((op & 0xF) == 0x7 || (op & 0xF) == 0x3 || (op & 0xF) == 0xE)) return false;   // banked LDC/STC
+            if ((op & 0x80) && ((op & 0xF) == 0x7 || (op & 0xF) == 0x3 || (op & 0xF) == 0xE)) {           // banked LDC/STC
+                if (!md || (dbg_off() & 16)) return false;
+                if ((op & 0xF) == 0xE) { mov_mm(BANK(m), R(n)); return true; }                                // LDC Rm,Rn_BANK
+                if ((op & 0xF) == 0x3) { ea_reg(n, -4); store(4, BANK(m), st); a.store32(R(n), RDX); return true; }   // STC.L Rn_BANK,@-Rm
+                ea_reg(n); load(4, st); a.add32i_mem(R(n), 4); a.store32(BANK(m), RAX); return true;          // LDC.L @Rm+,Rn_BANK
+            }
+            if (d4 == 0xC || d4 == 0xD) return alu_call(op, pc);                                              // SHAD / SHLD
             switch (d8) {
+            case 0x24: if (dbg_off() & 1) return false; t_to_cf(); a.rm(0, false, {0xd1}, 2, R(n)); set_t(0x92); return true;                // ROTCL
+            case 0x25: if (dbg_off() & 1) return false; t_to_cf(); a.rm(0, false, {0xd1}, 3, R(n)); set_t(0x92); return true;                // ROTCR
+            case 0x03: case 0x23: case 0x33: case 0x43: {                                                  // STC.L SR/VBR/SSR/SPC,@-Rn
+                if (!md || (dbg_off() & 8)) return false;
+                const mem src = d8 == 0x03 ? SR() : d8 == 0x23 ? VBR() : d8 == 0x33 ? SSR() : SPC();
+                ea_reg(n, -4); store(4, src, st); a.store32(R(n), RDX); return true;
+            }
+            case 0x27: case 0x37: case 0x47: {                                                             // LDC.L @Rm+,VBR/SSR/SPC
+                if (!md || (dbg_off() & 8)) return false;
+                const mem dst = d8 == 0x27 ? VBR() : d8 == 0x37 ? SSR() : SPC();
+                ea_reg(n); load(4, st); a.add32i_mem(R(n), 4); a.store32(dst, RAX); return true;
+            }
+            case 0x0E: return md && ldc_sr(n, pc, op);                                                     // LDC Rm,SR
+            case 0x2E: case 0x3E: case 0x4E:                                                               // LDC Rm,VBR/SSR/SPC
+                if (!md || (dbg_off() & 8)) return false;
+                mov_mm(d8 == 0x2E ? VBR() : d8 == 0x3E ? SSR() : SPC(), R(n)); return true;
             case 0x00: case 0x20: a.shl32i_mem(R(n), 1); set_t(0x92); return true;                         // SHLL / SHAL  (T = CF)
             case 0x01: a.shr32i_mem(R(n), 1); set_t(0x92); return true;                                    // SHLR
             case 0x21: sar1_mem(R(n)); set_t(0x92); return true;                                           // SHAR
@@ -302,6 +389,7 @@ struct JitEmitter {
                 return true;
             }
             case 0x7: a.load32(RAX, R(m)); a.not32(RAX); a.store32(R(n), RAX); return true;                 // NOT
+            case 0xA: return alu_call(op, pc);                                                             // NEGC
             case 0x8: a.load32(RAX, R(m)); rol16(RAX); a.store32(R(n), RAX); return true;                   // SWAP.B
             case 0x9: a.load32(RAX, R(m)); a.rol32(RAX, 16); a.store32(R(n), RAX); return true;             // SWAP.W
             case 0xB: a.load32(RAX, R(m)); a.neg32(RAX); a.store32(R(n), RAX); return true;                 // NEG
@@ -358,6 +446,72 @@ struct JitEmitter {
         chain_exit(&bk);
     }
 
+    // LDC Rm,SR: set it through Sh3Jit::set_sr_go_on; the block goes on unless that says to return to run().
+    bool ldc_sr(unsigned n, uint32_t at, uint16_t op) {
+        if (dbg_off() & 32) return false;
+        a.mov64(ARG0, RBX);
+        a.load32(ARG1, R(n));
+        a.call_abs(reinterpret_cast<void*>(&Sh3Jit::set_sr_go_on));
+        a.test32(RAX, RAX);
+        const size_t go_on = a.jcc_fwd(0x84);
+        add_count(pending + 1);
+        a.store32i(PC(), at + 2);
+        bookkeeping(Bk{at, at, op, at});
+        to_epilogue.push_back(a.jmp_fwd());
+        a.patch_to(go_on, a.code.size());
+        return true;
+    }
+
+    // RTE with a native delay slot: SPC and SSR are taken before the slot, SR is set after it (Sh3Cpu::exec).  Then
+    // to run() if Sh3Jit::set_sr_go_on says so (an interrupt may be accepted now), else chained.
+    bool rte(uint32_t at, uint16_t slot) {
+        if (dbg_off() & 32) return false;
+        const size_t mark = a.code.size();
+        a.load32(RAX, SPC()); a.store32(TEMP(), RAX);
+        a.load32(RAX, SSR()); a.store32(TEMP2(), RAX);
+        Stub st;
+        st.pending = pending; st.op = 0x002B; st.at = at; st.remaining = kBranch; st.exit_after = true;
+        if (!native(slot, at + 2, st)) { a.code.resize(mark); return false; }
+        if (!st.from.empty()) stubs.push_back(std::move(st));
+        add_count(pending + 2);
+        pending = 0;
+        a.load32(RAX, TEMP()); a.store32(PC(), RAX);
+        a.mov64(ARG0, RBX);
+        a.load32(ARG1, TEMP2());
+        a.call_abs(reinterpret_cast<void*>(&Sh3Jit::set_sr_go_on));
+        const Bk bk{at, at + 2, slot, at};
+        a.test32(RAX, RAX);
+        const size_t go_on = a.jcc_fwd(0x84);
+        bookkeeping(bk);
+        to_epilogue.push_back(a.jmp_fwd());
+        a.patch_to(go_on, a.code.size());
+        chain_exit(&bk);
+        return true;
+    }
+
+    // BT/S, BF/S with a native delay slot.  Taken: the slot runs, then the block exits to the target.  Not taken: the
+    // block goes on, and the slot is the next instruction as usual.  The condition is T before the slot (the slot may
+    // change it).  A slow memory access in the slot re-runs the branch in the interpreter, as in branch().  Returns false
+    // (nothing emitted) if the slot is not native.
+    bool cond_branch_delayed(uint16_t op, uint32_t at, uint16_t slot) {
+        if (dbg_off() & 4) return false;
+        const size_t mark = a.code.size();
+        const bool bt = ((op >> 8) & 0xF) == 0xD;
+        a.test32i_mem(SR(), SR_T);
+        const size_t not_taken = a.jcc_fwd(bt ? 0x84 : 0x85);
+        Stub st;
+        st.pending = pending; st.op = op; st.at = at; st.remaining = kBranch; st.exit_after = true;
+        if (!native(slot, at + 2, st)) { a.code.resize(mark); return false; }
+        if (!st.from.empty()) stubs.push_back(std::move(st));
+        add_count(pending + 2);                                          // the branch and its slot
+        a.store32i(PC(), at + 4 + uint32_t(sx8(op & 0xFF)) * 2);
+        const Bk bk{at, at + 2, slot, at};
+        chain_exit(&bk);
+        a.patch_to(not_taken, a.code.size());
+        ++pending;                                                       // (not taken: the branch, then on)
+        return true;
+    }
+
     // BRA, BSR, BRAF, BSRF, JMP, JSR, RTS with a native delay slot.  The target is taken before the slot runs (the
     // slot may change its register), PR is written before it (the slot may store it), as in Sh3Cpu::exec.  A slow
     // memory access in the slot re-runs the branch with its slot in the interpreter (nothing has changed that the
@@ -397,6 +551,7 @@ Sh3Jit::Sh3Jit(Sh3Cpu& cpu) : c_(cpu) {
     o_r_ = off(&c_.s_.r[0]); o_sr_ = off(&c_.s_.sr); o_pc_ = off(&c_.s_.pc); o_pr_ = off(&c_.s_.pr);
     o_gbr_ = off(&c_.s_.gbr); o_mach_ = off(&c_.s_.mach); o_macl_ = off(&c_.s_.macl); o_count_ = off(&c_.count_);
     o_last_pc_ = off(&c_.last_pc_); o_cur_pc_ = off(&c_.cur_pc_); o_cur_op_ = off(&c_.cur_op_); o_branch_pc_ = off(&c_.branch_pc_);
+    o_vbr_ = off(&c_.s_.vbr); o_ssr_ = off(&c_.s_.ssr); o_spc_ = off(&c_.s_.spc); o_rother_ = off(&c_.s_.rother[0]);
     fast_.assign(kFastSize, Fast{});
     buf_ = static_cast<uint8_t*>(exec_mem::alloc_rwx(kBufSize));
     c_.bus_.code_write_hook = [this](uint32_t page) { invalidate_page(page); };
@@ -487,6 +642,14 @@ void* Sh3Jit::compile(uint32_t pc, bool md, uint32_t* n_insns, void** body) {
             exited = true;
             break;
         }
+        if (top == 0x8 && (sub == 0xD || sub == 0xF) && ((at + 2) & 0xFFF) != 0 && !c_.native_at(at + 2)) {   // BT/S / BF/S
+            const uint16_t slot = fetch(at + 2);
+            if (!Sh3Cpu::slot_illegal(slot) && e.cond_branch_delayed(op, at, slot)) { ++n_native; last_native = true; continue; }
+        }
+        if (op == 0x002B && md && ((at + 2) & 0xFFF) != 0 && !c_.native_at(at + 2)) {                  // RTE
+            const uint16_t slot = fetch(at + 2);
+            if (!Sh3Cpu::slot_illegal(slot) && e.rte(at, slot)) { n_native += 2; exited = true; break; }
+        }
         if (ends_block(op) && op != 0x002B && op != 0x001B && top != 0xC && ((at + 2) & 0xFFF) != 0) {   // branch, slot in this page
             const uint16_t slot = fetch(at + 2);
             if (!Sh3Cpu::slot_illegal(slot) && e.branch(op, at, slot)) { n_native += 2; exited = true; break; }
@@ -549,6 +712,17 @@ void* Sh3Jit::compile(uint32_t pc, bool md, uint32_t* n_insns, void** body) {
     stats_.insns_helper += n - std::min(n, n_native);
     *n_insns = n;
     *body = dst + body_off;
+#if defined(__linux__)
+    // RS7000_PERF_MAP=1: name each block for Linux perf (/tmp/perf-PID.map), so a profile shows its SH-3 address
+    static FILE* perf_map = [] {
+        const char* env = std::getenv("RS7000_PERF_MAP");
+        if (!env || !*env || *env == '0') return static_cast<FILE*>(nullptr);
+        char name[64];
+        std::snprintf(name, sizeof name, "/tmp/perf-%d.map", int(::getpid()));
+        return std::fopen(name, "w");
+    }();
+    if (perf_map) { std::fprintf(perf_map, "%llx %zx sh3_%08X_n%u\n", (unsigned long long)(uintptr_t)dst, a.code.size(), pc, n); std::fflush(perf_map); }
+#endif
     return dst;
 }
 
@@ -580,6 +754,25 @@ uint32_t Sh3Jit::exec_one(Sh3Cpu* c, uint32_t op, uint32_t at, uint32_t remainin
     ++j->stats_.helper_calls;
     const bool branch = (remaining & JitEmitter::kBranch) != 0;
     return j->must_exit(at + 2, branch ? 0 : remaining, !branch) ? 1 : 0;
+}
+
+void Sh3Jit::exec_alu(Sh3Cpu* c, uint32_t op, uint32_t at) noexcept {
+    c->exec(uint16_t(op), at);                       // (only instructions that cannot throw: see JitEmitter::native)
+}
+
+// The interpreter checks for an interrupt before every instruction (Sh3Cpu::run).  After an SR change the block may
+// go on only if that check would find nothing to do: the bits it reads are unchanged, or no request is pending at
+// all.  A change of MD always returns to run(), since blocks are translated per mode.
+uint32_t Sh3Jit::set_sr_go_on(Sh3Cpu* c, uint32_t v) noexcept {
+    Sh3Jit* j = c->jit_.get();
+    const uint32_t old = c->s_.sr;
+    c->set_sr(v);
+    const uint32_t now = c->s_.sr;
+    ++j->stats_.helper_calls;
+    if (((old ^ now) & kWatchSr) == 0) return 0;
+    if (((old ^ now) & SR_MD) || c->intc_.any()) return 1;
+    j->entry_sr_ = now & kWatchSr;
+    return 0;
 }
 
 // The block to chain to at an exit (pc already stored): only blocks already translated, and only if they fit the
@@ -682,6 +875,8 @@ bool Sh3Jit::must_exit(uint32_t, uint32_t, bool) const { return true; }
 Sh3Jit::Cell* Sh3Jit::new_cell() { return nullptr; }
 void* Sh3Jit::chain_lookup(Sh3Cpu*, Cell*) noexcept { return nullptr; }
 uint32_t Sh3Jit::exec_one(Sh3Cpu*, uint32_t, uint32_t, uint32_t) noexcept { return 1; }
+void Sh3Jit::exec_alu(Sh3Cpu*, uint32_t, uint32_t) noexcept {}
+uint32_t Sh3Jit::set_sr_go_on(Sh3Cpu*, uint32_t) noexcept { return 1; }
 bool Sh3Jit::run_block(uint64_t) { return false; }
 
 #endif

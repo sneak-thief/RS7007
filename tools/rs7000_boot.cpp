@@ -9,13 +9,13 @@
 //                         [--hist-targets] [--hist-from N] [--hist-to N] [--hist-top N]
 //                         [--swp-rom WAVE_L.bin WAVE_H.bin] [--swp-sintab F.bin] [--swp-wav out.wav]
 //                         [--swp-wave-image wave_words_lo_hi.bin [--swp-wave-le]] [--swp-trace N] [--swp-simm MB]
-//                         [--audio pulse|pulse:SINK|cmd:COMMAND|wasapi|wasapi:NAME|null] [--audio-latency MS] [--audio-volume V] [--realtime]
-//                         [--swp-batch] [--swp-write-wait NS | --swp-write-wait-mu2000] [--no-jit] [--battery VOLTS]
+//                         [--audio pulse|pulse:SINK|cmd:COMMAND|wasapi|wasapi:NAME|null] [--audio-latency MS] [--audio-outs 1-2,3-4] [--audio-also DEV] [--audio-volume V] [--realtime]
+//                         [--swp-batch] [--swp-thread 0|1] [--swp-write-wait NS | --swp-write-wait-mu2000] [--no-jit] [--battery VOLTS]
 //                         [--aieb2] [--aieb2-wav F] [--aieb2-monitor]
 //                         [--midi-in F] [--midi HEX@INSN]... [--midi-out-a F] [--midi-out-b F]
 //                         [--sram-file F] [--flash-file F] [--save-every N]
 //                         [--panel-port N] [--panel-host ADDR] [--panel-html F] [--panel-log]
-//                         [--card-detect-high] [--invert-encoders]
+//                         [--card-detect-high] [--invert-encoders] [--key-dwell N]
 //                         [--cold] [--style-rom ic93.bin] [--dump-ram F] [--periph-irq] [--rtc-time YYYY-MM-DDTHH:MM:SS | --rtc-host]
 //                         [--scsi ID=IMAGE[,cdrom|,removable][,ro]]... [--scsi-trace N] [--scsi-log N]
 //                         [--no-spc] [--spc-open VAL] [--spc-ints V] [--spc-st2 V] [--spc-cmd V] [--spc-log N]
@@ -72,11 +72,15 @@
 // null = discard at the real-time rate).  The run is then paced to real time by the device's clock.  The browser
 // panel can also play the sound (its SOUND button); while a page listens and there is no --audio device, the run is
 // paced by the wall clock.  --realtime paces by the wall clock without any audio.  --audio-latency (default 100 ms)
-// is the total queue; the panel's MASTER VOLUME knob scales the live outputs (--audio-volume sets it until a page
+// is the total queue; --audio-outs 1-2,3-4 sends the mix to several channel pairs of a multi-channel device (e.g. an
+// interface's 1-2 = line out, 3-4 = headphones; default 1-2); --audio-also DEV (repeatable) plays the same sound on another
+// device too (some Windows drivers show line out and headphones as two stereo devices); the panel's MASTER VOLUME knob scales the live outputs (--audio-volume sets it until a page
 // reports the knob).  --swp-wav still records the unscaled output.
 //
 // SWP30 timing: by default every SWP30 register access first runs the chip up to the CPU's current time (sample-accurate,
-// like S-MU2000's lock-step); --swp-batch restores the old per-slice rendering.  --swp-write-wait NS holds the CPU NS
+// like S-MU2000's lock-step); --swp-batch restores the old per-slice rendering.  --swp-thread 0 renders the tone
+// generator on the CPU's thread; the default (1 on hosts with two or more cores, RS7000_SWP_THREAD=0 also turns it
+// off) renders it on its own thread with the same output, sample for sample.  --swp-write-wait NS holds the CPU NS
 // nanoseconds per SWP30 register write (S-MU2000's rule for which writes wait); --swp-write-wait-mu2000 uses the value
 // S-MU2000 measured on a real MU2000 (440 cycles at 28 MHz = 15714 ns).  Unmeasured on the RS7000, so off by default.
 //
@@ -284,10 +288,13 @@ int main(int argc, char** argv) {
     int swp_trace = 0, swp_simm_mb = 64, swp_tail = 0;
     bool swp_wave_le = false;
     std::string audio_dev_spec;                                // --audio
+    std::vector<std::string> audio_also_specs;                 // --audio-also (repeatable): more outputs, same sound
     unsigned audio_latency_ms = 100;
+    unsigned audio_pairs = 1;                    // --audio-outs: output channel pairs that get the mix (bit p = 2p+1 / 2p+2)
     double audio_volume = 1.0;
     bool realtime = false;
     bool swp_batch = false;
+    int swp_thread = -1;                           // --swp-thread: -1 = by the number of cores
     bool no_jit = false;
     bool aieb2_on = false, aieb2_monitor = false;
     std::string aieb2_wav;
@@ -304,6 +311,7 @@ int main(int argc, char** argv) {
     int panel_port = -1;                                   // -1 = no server
     std::string panel_host = "127.0.0.1", panel_html;
     bool card_detect_high = false, invert_encoders = false, panel_log = false;
+    int key_dwell = -1;                                            // --key-dwell N (scans of a key's column; -1 = Panel's default)
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--entry" && i + 1 < argc) entry = uint32_t(std::stoul(argv[++i], nullptr, 16));
@@ -346,10 +354,16 @@ int main(int argc, char** argv) {
         else if (a == "--swp-wave-image" && i + 1 < argc) swp_wave_image = argv[++i];
         else if (a == "--swp-wave-le") swp_wave_le = true;
         else if (a == "--audio" && i + 1 < argc) audio_dev_spec = argv[++i];
+        else if (a == "--audio-also" && i + 1 < argc) audio_also_specs.push_back(argv[++i]);
         else if (a == "--audio-latency" && i + 1 < argc) audio_latency_ms = unsigned(std::max(20, std::atoi(argv[++i])));
+        else if (a == "--audio-outs" && i + 1 < argc) {
+            std::string e;
+            if (!rs7000swp::AudioOutput::parse_outs(argv[++i], &audio_pairs, &e)) { std::fprintf(stderr, "%s\n", e.c_str()); return 2; }
+        }
         else if (a == "--audio-volume" && i + 1 < argc) audio_volume = std::max(0.0, std::min(1.0, std::atof(argv[++i])));
         else if (a == "--realtime") realtime = true;
         else if (a == "--swp-batch") swp_batch = true;
+        else if (a == "--swp-thread" && i + 1 < argc) swp_thread = std::atoi(argv[++i]) != 0;
         else if (a == "--no-jit") no_jit = true;
         else if (a == "--aieb2") aieb2_on = true;
         else if (a == "--aieb2-monitor") { aieb2_on = true; aieb2_monitor = true; }
@@ -482,6 +496,7 @@ int main(int argc, char** argv) {
         else if (a == "--rtc-host") rtc_host = true;
         else if (a == "--rtc-time" && i + 1 < argc) rtc_time = argv[++i];
         else if (a == "--invert-encoders") invert_encoders = true;
+        else if (a == "--key-dwell" && i + 1 < argc) key_dwell = std::atoi(argv[++i]);
         else if (a == "--break" && i + 1 < argc) breaks.push_back(uint32_t(std::stoul(argv[++i], nullptr, 16)));
     }
 
@@ -574,6 +589,7 @@ int main(int argc, char** argv) {
     panel.attach(bus);
     panel.card_detect_high = card_detect_high;
     panel.invert_encoders = invert_encoders;
+    if (key_dwell >= 0) panel.key_dwell = unsigned(key_dwell);
     onchip.add_pins(0xA4000126, 0x01, [&] { return panel.ptd_pins(); });            // PTD0: EFFECT switch
     onchip.add_pins(0xA4000124, 0x01, [&] { return panel.ptc_pins(); });            // PTC0: card detect
     onchip.add_pins(0xA400012A, 0xFF, [&] { return panel.ptf_pins(); });            // PTF: encoders
@@ -786,6 +802,11 @@ int main(int argc, char** argv) {
             ssi.record_frame(l, r);
         };
     }
+    if (swp_thread < 0) {
+        const char* e = std::getenv("RS7000_SWP_THREAD");
+        swp_thread = e && *e ? (*e != '0') : std::thread::hardware_concurrency() >= 2;
+    }
+    swp.set_threaded(swp_thread != 0);                       // (after the callbacks above: they run on the render thread)
     bus.map_device("cs6b", 0x18100000, 0x03F00000, 1, cs6b);
 
     // ---- SmartMedia card --------------------------------------------------
@@ -893,7 +914,7 @@ int main(int argc, char** argv) {
         if (!panel_on && !native) return;
         static auto last = std::chrono::steady_clock::now();
         const auto now = std::chrono::steady_clock::now();
-        if (!force && now - last < std::chrono::milliseconds(4)) return;
+        if (!force && now - last < std::chrono::milliseconds(1)) return;   // input reaches the OS within about 1 ms
         last = now;
         if (panel_on) panel_bridge.service();
         if (native) { native->service(); if (native->quit_requested()) g_stop = 1; }
@@ -1067,12 +1088,23 @@ int main(int argc, char** argv) {
     uint64_t done = 0, last_save = 0;
     // ---- live audio -----------------------------------------------------------------------------------------------
     std::unique_ptr<rs7000swp::AudioOutput> audio_dev;
+    // --audio-also: more devices that get the same samples, e.g. an interface's line out and headphone endpoints,
+    // which some Windows drivers show as separate stereo devices.  Only the first device paces the run; the others are
+    // kept topped up from it (on the same hardware they run on the same clock).
+    std::vector<std::unique_ptr<rs7000swp::AudioOutput>> audio_also;
     rs7000swp::use_fine_timer();                                // Windows: 1 ms sleeps instead of 15.6 ms (no-op elsewhere)
+    if (audio_dev_spec.empty() && !audio_also_specs.empty()) { std::fprintf(stderr, "--audio-also needs --audio (the device that paces the run)\n"); return 2; }
     if (!audio_dev_spec.empty()) {
         std::string err;
-        audio_dev = rs7000swp::AudioOutput::open(audio_dev_spec, audio_latency_ms, &err);
+        audio_dev = rs7000swp::AudioOutput::open(audio_dev_spec, audio_latency_ms, &err, audio_pairs);
         if (!audio_dev) { std::fprintf(stderr, "audio: %s\n", err.c_str()); return 1; }
         std::printf("audio: %s, %u ms latency target; the run is paced by the audio clock\n", audio_dev->description().c_str(), audio_latency_ms);
+        for (const auto& spec : audio_also_specs) {
+            std::unique_ptr<rs7000swp::AudioOutput> o = rs7000swp::AudioOutput::open(spec, audio_latency_ms, &err);
+            if (!o) { std::fprintf(stderr, "audio (--audio-also): %s\n", err.c_str()); return 1; }
+            std::printf("audio: also %s (the same sound; paced by the first device)\n", o->description().c_str());
+            audio_also.push_back(std::move(o));
+        }
         std::fflush(stdout);
     }
     rs7000swp::RealtimePacer pacer;
@@ -1260,6 +1292,7 @@ int main(int argc, char** argv) {
                 rs7000swp::apply_gain(live_pcm.data(), live_pcm.size(), rs7000swp::volume_to_gain(knob));
                 limiter.process(live_pcm.data(), live_pcm.size() / 2);   // (off: a 2.2 ms delay, samples unchanged)
                 if (audio_dev) audio_dev->push(live_pcm.data(), live_pcm.size() / 2);
+                for (auto& o : audio_also) if (o->alive()) o->push(live_pcm.data(), live_pcm.size() / 2);
                 if (to_page) panel_bridge.send_audio(live_pcm.data(), live_pcm.size() / 2);
             }
             t_swp += std::chrono::duration<double>(clk::now() - t0).count();
@@ -1290,6 +1323,8 @@ int main(int argc, char** argv) {
             if (turbo.on && audio_dev && audio_dev->alive()) {   // keep the device fed with silence, no waiting
                 static const std::vector<int16_t> zeros(2 * 1024, 0);
                 while (audio_dev->queued_frames() < audio_dev->target_frames()) audio_dev->push(zeros.data(), 1024);
+                for (auto& o : audio_also)
+                    while (o->alive() && o->queued_frames() < o->target_frames()) o->push(zeros.data(), 1024);
             }
         }
         // ---- real-time pacing: by the audio device's clock if there is one, else by the wall clock -------------------
@@ -1298,7 +1333,7 @@ int main(int argc, char** argv) {
         } else if (audio_dev && audio_dev->alive()) {
             while (audio_dev->queued_frames() > audio_dev->target_frames() && audio_dev->alive() && !g_stop) {
                 panel_service(false);
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                std::this_thread::sleep_for(std::chrono::microseconds(700));
             }
         } else {
             if (audio_dev && !audio_dev_warned) {
@@ -1362,6 +1397,11 @@ int main(int argc, char** argv) {
         done = cpu.instructions();
         if (why != StopReason::None) break;
     }
+    swp.sync();                                                // the render thread's last samples
+    if (!swp_wav.empty()) {
+        int16_t buf[1024];
+        while (size_t got = swp.take(buf, 512)) swp_pcm.insert(swp_pcm.end(), buf, buf + got * 2);
+    }
     if (io_spans) {   // a fingerprint of the sample DRAM, to compare runs (e.g. with and without --no-fast-io)
         uint64_t h = 1469598103934665603ull;
         for (uint32_t i = 0; i < (32u << 20); ++i) { h ^= swp.wave_read16(rs7000swp::Ssi::kDramHalf + i); h *= 1099511628211ull; }
@@ -1374,10 +1414,15 @@ int main(int argc, char** argv) {
 
     if (audio_dev) {
         audio_dev->close(!g_stop);                              // play out what is queued unless interrupted
-        const auto st = audio_dev->stats();
-        std::printf("audio: %llu frames in, %llu played (%llu silence), %llu underruns, %llu dropped%s\n",
-                    (unsigned long long)st.frames_in, (unsigned long long)st.frames_played, (unsigned long long)st.silence_frames,
-                    (unsigned long long)st.underruns, (unsigned long long)st.frames_dropped, st.device_errors ? ", device error" : "");
+        for (auto& o : audio_also) o->close(!g_stop);
+        auto report = [](const char* what, const rs7000swp::AudioOutput& o) {
+            const auto st = o.stats();
+            std::printf("audio%s: %llu frames in, %llu played (%llu silence), %llu underruns, %llu dropped%s\n", what,
+                        (unsigned long long)st.frames_in, (unsigned long long)st.frames_played, (unsigned long long)st.silence_frames,
+                        (unsigned long long)st.underruns, (unsigned long long)st.frames_dropped, st.device_errors ? ", device error" : "");
+        };
+        report("", *audio_dev);
+        for (auto& o : audio_also) report(" (also)", *o);
     }
     if (panel_on && panel_bridge.stats().audio_blocks)
         std::printf("audio: %llu blocks streamed to the page, %llu skipped for a slow page\n",
@@ -1386,9 +1431,13 @@ int main(int argc, char** argv) {
         const double wall = std::chrono::duration<double>(clk::now() - wall_start).count();
         const double unit = double(cpu.instructions()) * 25e-9;
         const double swp_render = swp.stats().render_s;
-        std::printf("speed: %.2f s of unit time in %.2f s wall = %.2fx real time (CPU %.2f s, SWP30 rendering %.2f s, rest %.2f s)\n",
-                    unit, wall, wall > 0 ? unit / wall : 0.0, std::max(0.0, t_cpu + t_swp - swp_render), swp_render,
-                    wall - t_cpu - t_swp);
+        if (swp.threaded())   // rendering overlaps the CPU (and part of it runs on this thread when the CPU needs the chip's state)
+            std::printf("speed: %.2f s of unit time in %.2f s wall = %.2fx real time (CPU thread %.2f s, SWP30 rendering %.2f s on its own thread, rest %.2f s)\n",
+                        unit, wall, wall > 0 ? unit / wall : 0.0, t_cpu + t_swp, swp_render, wall - t_cpu - t_swp);
+        else
+            std::printf("speed: %.2f s of unit time in %.2f s wall = %.2fx real time (CPU %.2f s, SWP30 rendering %.2f s, rest %.2f s)\n",
+                        unit, wall, wall > 0 ? unit / wall : 0.0, std::max(0.0, t_cpu + t_swp - swp_render), swp_render,
+                        wall - t_cpu - t_swp);
         const auto js = cpu.jit_stats();
         if (!cpu.jit_on()) std::printf("jit: off (interpreter only)\n");
         else std::printf("jit: %llu blocks (%llu insns native, %llu via interpreter, %llu KB code), %llu block runs from the dispatcher + %llu chained by lookup, %llu helper calls, "

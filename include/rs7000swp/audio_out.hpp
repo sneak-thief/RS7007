@@ -14,6 +14,12 @@
 //                  contains NAME (case-insensitive).  Lowest latency of the outputs (no WSL / PulseAudio in the way).
 //   "null"         Consumes audio at the real-time rate and throws it away (tests, or pacing without sound).
 //
+// Output pairs (`pairs`, from --audio-outs): the stereo mix can go to more than one channel pair of a multi-channel
+// device, e.g. an interface with outputs 1-2 = line out, 3-4 = headphones: bit p = channels 2p+1 / 2p+2.  The device
+// is then opened with as many channels as the highest pair needs (WASAPI: the device's own channel count and speaker
+// layout; PulseAudio: front L/R, rear L/R, ... as ALSA's surround profiles order them; cmd: that many interleaved
+// channels), and the pairs not chosen get silence.  Default: 1 = channels 1-2 only, a plain stereo stream.
+//
 // Pacing: a device consumes exactly `rate` frames per second of its own clock, so an emulator that waits while
 // queued_frames() is above its latency target runs in real time, locked to the audio clock (no drift).  When the
 // emulator is slower than real time the ring runs dry; the audio thread then plays silence and counts an underrun.
@@ -63,7 +69,10 @@ public:
 
     // `spec` as above.  `latency_ms` is the queue target (ring + device buffer).  Returns nullptr and fills *err if
     // the device cannot be opened.
-    static std::unique_ptr<AudioOutput> open(const std::string& spec, unsigned latency_ms, std::string* err);
+    static std::unique_ptr<AudioOutput> open(const std::string& spec, unsigned latency_ms, std::string* err, unsigned pairs = 1);
+    // "1-2", "3-4", "1-2,3-4" ... (up to 7-8) -> the `pairs` bit mask.  Returns false (and *err) on anything else.
+    static bool parse_outs(const std::string& text, unsigned* pairs, std::string* err);
+    static unsigned channels_for(unsigned pairs);          // 2 x the highest pair
     virtual ~AudioOutput();
 
     // Emulation thread.  push() never blocks; frames that do not fit are dropped (counted).
@@ -91,6 +100,10 @@ protected:
     // stall of the emulation thread does not become an audible gap.  0 = unknown (pad at once).
     virtual double buffered_seconds() { return 0; }
     void start();                                          // derived open() calls this when the device is ready
+    // The block as the device's frames: `lr` itself for plain stereo, else out_channels_ channels with the stereo in
+    // the chosen pairs (a buffer kept by this object, valid until the next call).
+    const int16_t* widen(const int16_t* lr, size_t frames);
+    unsigned out_channels_ = 2, pairs_ = 1;
 
     std::string desc_, error_;
 
@@ -103,6 +116,7 @@ private:
     bool started_audio_ = false;
     struct Thread;
     std::unique_ptr<Thread> thread_;
+    std::vector<int16_t> wide_;
 };
 
 // Keeps emulated time within `lead` of the wall clock.  Call wait(emulated_seconds) from the emulation loop; it

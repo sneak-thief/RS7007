@@ -12,6 +12,7 @@ uint16_t Ssi::status() const {
 }
 
 uint32_t Ssi::read(uint32_t off, unsigned size) {
+    Swp30Port::Hold hold(swp_);                      // record_frame() runs on the tone generator's render thread
     const uint32_t r = off & 0x7FE;
     uint32_t v = 0xFFFF;
     if (r == 0x7FE) v = status();
@@ -34,6 +35,7 @@ uint32_t Ssi::read(uint32_t off, unsigned size) {
 }
 
 void Ssi::write(uint32_t off, unsigned size, uint32_t val) {
+    Swp30Port::Hold hold(swp_);
     const uint32_t r = off & 0x7FE;
     if (size != 2) return;
     const uint16_t v = uint16_t(val);

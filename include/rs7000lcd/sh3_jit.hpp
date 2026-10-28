@@ -55,6 +55,13 @@ public:
     // Called from generated code.  `remaining` = instructions of the block after this one; bit 31 set = this
     // instruction ends the block (a branch), so a changed pc is expected.
     static uint32_t exec_one(Sh3Cpu* c, uint32_t op, uint32_t at, uint32_t remaining) noexcept;
+    // Called from generated code for register-only instructions that cannot fault, change control flow or touch the
+    // SR bits a block watches (SHAD, SHLD, ADDC, SUBC, ...): the interpreter's own code, without exec_one's bookkeeping
+    // and exit checks.
+    static void exec_alu(Sh3Cpu* c, uint32_t op, uint32_t at) noexcept;
+    // LDC Rm,SR / the SR load of RTE from generated code: sets SR; returns nonzero if the block must return to run()
+    // (MD changed, or the interrupt mask or block bit changed while a request is pending), else goes on.
+    static uint32_t set_sr_go_on(Sh3Cpu* c, uint32_t v) noexcept;
     // Block chaining: an exit's cache cell names the block that ran after it last time.
     struct Cell { void* body = nullptr; uint64_t gen = 0; uint32_t pc = 0; uint32_t n = 0; };
     static void* chain_lookup(Sh3Cpu* c, Cell* cell) noexcept;
@@ -82,7 +89,7 @@ private:
     std::unordered_map<uint32_t, uint32_t> page_inval_;            // physical page -> times invalidated
     // offsets of the CPU fields generated code touches
     int o_r_ = 0, o_sr_ = 0, o_pc_ = 0, o_pr_ = 0, o_gbr_ = 0, o_mach_ = 0, o_macl_ = 0, o_count_ = 0, o_last_pc_ = 0,
-        o_cur_pc_ = 0, o_cur_op_ = 0, o_branch_pc_ = 0;
+        o_cur_pc_ = 0, o_cur_op_ = 0, o_branch_pc_ = 0, o_vbr_ = 0, o_ssr_ = 0, o_spc_ = 0, o_rother_ = 0;
     friend struct JitEmitter;
     uint64_t chain_gen_ = 1;                                       // bumped when any translation is dropped
     std::vector<std::unique_ptr<Cell[]>> cells_;                   // chaining cells, 4096 per chunk

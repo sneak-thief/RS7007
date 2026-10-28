@@ -1,4 +1,4 @@
-# RS7007: a Yamaha RS7000 emulator
+# RS7007: an RS7000 emulator
 
 <img src="images/RS7007-emulator.jpg" alt="RS7007 Emulator">
 
@@ -37,7 +37,7 @@ More time was spent modelling the filter responses and matched many recordings f
  
 
 ## PROJECT DESCRIPTION					  
-RS7007 emulates the Yamaha RS7000 music production studio. It runs the unit's own firmware (boot loader, HI7700
+RS7007 emulates an RS7000 music production studio. It runs the unit's own firmware (boot loader, HI7700
 kernel and OS) on an emulated SH-3 CPU, together with models of the RS7000's chips:
 * the SWP30B tone generator;
 * the SED1335 LCD;
@@ -78,7 +78,8 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
   * a Piano Roll editor for the current track (`docs/PIANO_ROLL.md`);
   * a true-peak limiter on the live output (`docs/LIMITER.md`);
   * fast LOAD and SAVE (`docs/FAST_IO.md`).
-* **In progress:** a Maschine Mk3 as the control surface (`docs/MASCHINE_MK3.md`, probe tool in `tools/mk3/`).
+* **Speed:** the SH-3 runs as compiled x86-64 code, interrupt handling and the C library's division included, and the
+  tone generator renders on a second core (`docs/SH3_JIT.md`, `docs/SWP30_THREAD.md`).
 * **Builds** on Linux and natively on Windows ([README_WINDOWS.md](README_WINDOWS.md)).
 
 ## What you need
@@ -134,15 +135,16 @@ The same with the browser panel: replace `--panel-native` with
   `--realtime`, it is paced by the wall clock.
 * **Output controls:**
   * `--audio-latency MS` is the total queue (default 100 ms).
-  * `--audio-outs 1-2,3-4` sends the mix to several channel pairs of a multi-channel device, e.g. a Maschine Mk3's
+  * `--audio-outs 1-2,3-4` sends the mix to several channel pairs of a multi-channel device, e.g. an interface's
     line out (1-2) and headphones (3-4). The default is 1-2.
-  * `--audio-also DEV` (repeatable) plays the same sound on another device too. The Mk3's Windows driver shows its
-    line out and headphones as two separate stereo devices.
+  * `--audio-also DEV` (repeatable) plays the same sound on another device too, e.g. when a driver shows an
+    interface's line out and headphones as two separate stereo devices.
   * MASTER VOLUME scales the live outputs.
   * `--limiter` starts with the true-peak limiter on.
 * **Recording:** `--swp-wav out.wav` records the chip's output (before MASTER VOLUME).
-* **The run's speed:** it prints `speed: ... x real time` at the end. With the SH-3 JIT a 2-core machine runs the
-  boot at about 6× real time. If the host can't keep up, the run says "falling behind real time".
+* **The run's speed:** it prints `speed: ... x real time` at the end. On a 2-core machine a playing song runs at about
+  8.5× real time (SH-3 JIT, SWP30B on its own thread; about 6.5× with `--swp-thread 0`). A live run needs only 1×, so
+  this is headroom. If the host can't keep up, the run says "falling behind real time".
 
 ### MIDI
 
@@ -192,13 +194,14 @@ The same with the browser panel: replace `--panel-native` with
 | `--no-fast-io`, `--no-io-turbo` | Turn off the native LOAD/SAVE loops, or unpaced loading |
 | `--console`, `--png F`, `--trace F` | The OS's debug console, the final LCD picture, an LCD bus trace |
 | `--battery VOLTS` | The backup battery voltage (`--battery 0` shows the "Backup Battery Low" box) |
-| `--key-dwell N` | Each key change from the panel / window / Mk3 is shown to the OS for at least N reads of its key column (default 3; 0 = at once). Quick taps are then never lost (docs/MASCHINE_MK3.md, "Timing") |
+| `--key-dwell N` | Each key change from the browser panel or the window is shown to the OS for at least N reads of its key column (default 3; 0 = at once). The OS reads one key column a millisecond and needs a state on 3 reads, so quick taps are then never lost |
+| `--swp-thread 0` | Render the SWP30B on the CPU's thread (default: its own thread on 2+ cores; same output either way, `docs/SWP30_THREAD.md`) |
 
 ## How it is built
 
 ```
  SH-3 CPU (interpreter + x86-64 block JIT) ── bus ─┬─ flash IC37/IC79, style ROM IC93, SDRAM, battery SRAM
- on-chip: INTC, TMU, WDT, RTC, ADC, ports,         ├─ SWP30B tone generator (S-MU2000 core) + IC57 wave-memory port
+ on-chip: INTC, TMU, WDT, RTC, ADC, ports,         ├─ SWP30B tone generator (S-MU2000 core, own thread) + IC57 port
           BSC, DMAC, SCI0 console, SCIF1/2 MIDI    ├─ SED1335 LCD controller → 240×64 panel
                                                    ├─ front panel: switch matrix, LEDs, pots, encoders, pads
                                                    ├─ SmartMedia NAND ↔ host folder / image
@@ -235,6 +238,12 @@ The same with the browser panel: replace `--panel-native` with
 * **MMU:** a 4-way × 32-entry TLB. The cache's registers are stored, but the cache itself isn't simulated.
 * **JIT:** `src/sh3_jit.cpp` is S-MU2000's SH-2 block JIT ported to the SH-3 (x86-64). Its output is byte-identical to
   the interpreter's. `--no-jit` uses the interpreter.
+  * Native code covers the kernel's interrupt entry and exit (`LDC`/`STC` of SR, SSR, SPC, VBR and the banked
+    registers, `RTE`), software division (`DIV0S`, `DIV1`, `ROTCL`, `ROTCR`) and `BT/S` / `BF/S` with their delay slot.
+    Only about 300 of the OS's instructions still go through the interpreter.
+  * Checked by differential fuzzing against the interpreter (`jit_tests`, `JIT_FUZZ_PROGRAMS=N` for a soak).
+  * `RS7000_PERF_MAP=1` (Linux) names each compiled block for `perf`; `RS7000_JIT_OFF=N` turns groups of the native
+    forms off again, for bisecting.
 * **Timing:** each instruction is taken as 25 ns, i.e. 2 cycles at 80 MHz. That is a guess, see README_STATUS.
 * **Unverified:** some system details come from memory of the SH7709 manual and Linux's SH-3 code, not from hardware;
   README_STATUS lists them.
@@ -254,6 +263,11 @@ The same with the browser panel: replace `--panel-native` with
 * **IC57 (the "SSI"):** modelled as far as its wave-memory port (loading samples) and its recording path (sampling and
   resampling). Its digital-audio router is not modelled (`docs/SSI_IC57.md`).
 * **Reset:** the chip is held in reset while CPU pin PE6 (SWP-RES) is high, as the boot loader drives it.
+* **Render thread:** by default the chip renders on its own thread, in parallel with the CPU. Every input becomes a
+  command carried out in order, and whatever needs the chip's state (a register read, the IC57 port) first brings it
+  up to date, so the output is byte-identical to one thread. `--swp-thread 0` turns it off (`docs/SWP30_THREAD.md`).
+* **Benchmarking the chip alone:** `RS7000_SWP_RECORD=FILE` records every input the chip gets during a run;
+  `swp30_replay FILE wave.bin` replays it without the CPU and prints the speed and a hash of the output.
 * **Comparison:** `docs/S-MU2000_COMPARISON.md` compares this driver with S-MU2000's and lists what was taken over.
 
 ### LCD
@@ -317,9 +331,9 @@ The register details, and what has been checked, are in `docs/SMARTMEDIA.md` and
 
 ## Tests
 
-* **`ctest --test-dir build`:** 21 programs, about 10 900 checks, with no test framework:
+* **`ctest --test-dir build`:** 21 programs, about 11 000 checks, with no test framework:
   * CPU, JIT, bus and peripherals;
-  * SWP30, audio and limiter;
+  * SWP30 (including the render thread against one thread), audio and limiter;
   * SCIF, SCI, SPC and SCSI;
   * SmartMedia, flash and panel;
   * knob sync, piano roll, MIDI, timing.
@@ -329,8 +343,16 @@ The register details, and what has been checked, are in `docs/SMARTMEDIA.md` and
     These need your dumps.
 * **`scripts/cold_boot_check.sh` and `scripts/card_check.sh`:** boot and card regression checks.
 
+## License
+
+RS7007 is released under the BSD 3-Clause License ([LICENSE](LICENSE)), the license of the code it builds on.
+
 ## Third-party code
 
 `third_party/s-mu2000/` is from tarboh's S-MU2000 (BSD-3-Clause; `LICENSE` and `NOTICE.md` in that folder).
 `src/sh3_jit.cpp` is a port of S-MU2000's SH-2 JIT under the same license. The MAME driver and devices in `mame/` are
-BSD-3-Clause, as MAME requires. Yamaha's firmware, wave ROM and style data are not part of this project.
+BSD-3-Clause, as MAME requires. `third_party/lunasvg/` is MIT, `third_party/stb/` is public domain (or MIT), and the
+Windows build downloads SDL2 (zlib). Their notices are collected in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md);
+keep it with binary releases.
+
+Yamaha's firmware, wave ROM and style data are not part of this project and are not covered by its license.

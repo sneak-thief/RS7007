@@ -74,12 +74,61 @@ as the previous release (only the `speed:`/`jit:` lines differ).
 * `Sh3Cpu`'s constructor and destructor are out of line (the JIT is an incomplete type in the header); `Sh3Cpu` is not
   copyable (it never was meant to be).
 
+## Interrupt entry/exit, division and BT/S (2026-10-28)
+
+The profile of a running song (AUTOLD, steady state) showed the interpreter at 18 % and the dispatcher at 9 % of the
+host time, almost all of it from three kinds of code: the kernel's interrupt entry/exit (~42 000 interrupts per second
+of unit time), the C library's software division (`DIV0S`/`DIV1`/`ROTCL` loops) and `BT/S`/`BF/S` loops. Now native:
+
+| | Instructions | How |
+|---|---|---|
+| Division | `DIV0S`, `DIV1`, `ROTCL`, `ROTCR` | `DIV1` inline (Q/M/T as the interpreter computes them); `DIV1 Rn,Rn` calls the interpreter. `ROTCL/ROTCR` = x86 `rcl/rcr` through CF |
+| Delayed conditional branches | `BT/S`, `BF/S` with a native slot | Target and condition taken before the slot, as `Sh3Cpu::exec` does; not taken = the slot runs as the next instruction |
+| Control registers (privileged mode only) | `STC SR/VBR/SSR/SPC/GBR/Rm_BANK,Rn`, `LDC Rm,VBR/SSR/SPC/Rn_BANK`, `STC.L ...,@-Rn`, `LDC.L @Rm+,...`, `CLRMAC`, `CLRS`, `SETS` | Plain moves; in user mode they stay interpreted (privilege exception) |
+| SR writes | `LDC Rm,SR`, `LDC.L @Rm+,SR`, `RTE` | `Sh3Jit::set_sr_go_on` writes SR (bank swap included) and the block goes on unless SR.MD changed or an interrupt is pending; then it exits exactly as before. `RTE` is native when its slot is: PC = SPC and SR = SSR taken before the slot, SR set after it |
+| Other ALU forms | `ADDC/ADDV/SUBC/SUBV/NEGC`, `DMULS/DMULU`, `SHAD/SHLD`, `CMP/STR` | `exec_alu`: one direct interpreter call without the exit checks (they cannot change SR.MD/BL/IMASK, raise an exception or touch memory) |
+
+Results, AUTOLD (62.5 s of unit time, 2.5 G instructions, unpaced, 2-vCPU VM), WAV and MIDI OUT byte-identical to the
+previous build:
+
+| | previous | now |
+|---|---|---|
+| wall time / x real time | 13.3 s / 4.69x | 9.7 s / **6.42x** |
+| CPU (SH-3 side) | 9.71 s | 6.24 s |
+| instructions via the interpreter (static, per block) | 17 604 | 301 |
+| block runs from the dispatcher | 64.2 M | 3.6 M |
+| helper calls | 175.4 M | 41.7 M |
+
+Steady-state host time per second of unit time (Linux `perf`, 8 s sampled 12 s into the song):
+
+| | previous | now |
+|---|---|---|
+| SH-3 compiled code | 73.7 ms | 67.3 ms |
+| SH-3 interpreter | 38.6 ms | 4.6 ms |
+| SH-3 dispatch / block lookup | 18.3 ms | 6.8 ms |
+| memory and bus routing | 7.1 ms | 3.6 ms |
+| SWP30 voices, mixer, output | 36.7 ms | 37.4 ms |
+| SWP30 effects (MEG JIT) | 28.9 ms | 27.6 ms |
+| other (peripherals, LCD, built-ins, host) | 9.8 ms | 8.5 ms |
+| **total** | **213 ms** | **156 ms** |
+
+The SWP30 (voices + MEG, ~65 ms) is now about 42 % of the time; the SH-3 about 51 %.
+
+Tools for this:
+* `RS7000_PERF_MAP=1` (Linux) writes `/tmp/perf-PID.map`, so `perf report` names each block `sh3_<pc>_n<insns>`.
+* `RS7000_JIT_OFF=N` switches groups of the new native forms off again (bit mask: 1 division/rotate, 2 `exec_alu`
+  forms, 4 `BT/S`/`BF/S`, 8 control-register moves, 16 banked moves, 32 `LDC SR`/`RTE`), for bisecting a difference
+  against the interpreter. Default 0.
+* `jit_tests`: new case "native ALU / division instructions against the interpreter" (each form 8x in a row on random
+  operands and flags, `Rn,Rn` forms included); the fuzzer's system section now also generates the control-register
+  moves. 2000 fuzz programs (364 M instructions) ran clean.
+
 ## Not done / limits
 
 * x86-64 only. S-MU2000 also has arm64 and x86-32 back ends (`a64asm.h`); porting the emitter to arm64 is the next step
   for Apple Silicon hosts.
 * No register allocation: every native instruction loads and stores guest registers in memory. Caching registers
   across a block would gain more but makes the slow paths and helpers more involved.
-* `LDC Rm,SR`, `RTE`, banked `STC/LDC` and the interrupt entry/exit code run through helpers, and a change of SR.IMASK
-  ends the block (it may let an interrupt in). They are now the largest share of helper calls.
+* A change of SR.MD, or an SR change while an interrupt is pending, still ends the block (see "Interrupt entry/exit"
+  below). TRAPA and device (MMIO) accesses still go through the interpreter.
 * Code executed from flash (devices on the bus) and from pages written to more than 64 times is interpreted.
