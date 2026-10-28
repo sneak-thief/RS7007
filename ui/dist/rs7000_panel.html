@@ -1949,19 +1949,21 @@ registerProcessor('rs7000-player', RS7000Player);`;
     const d = drags.get(e.pointerId); if (!d) return;
     const dy = d.y - e.clientY, dx = e.clientX - d.x;
     if (d.kind === 'knob') {
+      // up or right = up, along whichever axis the drag has moved further (a finger rarely moves straight)
       const range = e.altKey ? 900 : 170;                                 // Alt = fine
-      setKnob(d.id, d.v0 + dy / range);
+      setKnob(d.id, d.v0 + (Math.abs(dx) > Math.abs(dy) ? dx : dy) / range);
       showReadout(knobById[d.id].x, knobById[d.id].y - 10, knobText(knobById[d.id]), 1500);
     } else if (d.kind === 'enc') {
       let steps = 0;
-      if (d.mouse) {
-        // locked pointer: movementX/Y keep coming at the screen edge; right/up = up.  Faster movement gives more detents.
-        const locked = document.pointerLockElement === svg;
+      {
+        // right/up = up, faster movement gives more detents; a mouse also locks the pointer so movementX/Y keep
+        // coming at the screen edge.  Touch drags straight too (it used to have to circle the centre).
+        const locked = d.mouse && document.pointerLockElement === svg;
         const clamp = (v) => Math.max(-150, Math.min(150, v));
         const mx = clamp(locked ? e.movementX : e.clientX - d.x), my = clamp(locked ? e.movementY : e.clientY - d.y);
         d.x = e.clientX; d.y = e.clientY;
         // lock the pointer once it is clearly a drag (a click or a hold never hides the cursor)
-        if (!locked && !d.lockAsked && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 6 && svg.requestPointerLock) {
+        if (d.mouse && !locked && !d.lockAsked && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 6 && svg.requestPointerLock) {
           d.lockAsked = true;
           try { const r = svg.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (x) { /* refused: a plain drag still works */ }
         }
@@ -1970,14 +1972,6 @@ registerProcessor('rs7000-player', RS7000Player);`;
         if (!d.moved && Math.abs(d.acc) >= 3) d.moved = true;
         while (d.acc >= ENC_PX) { steps++; d.acc -= ENC_PX; }
         while (d.acc <= -ENC_PX) { steps--; d.acc += ENC_PX; }
-      } else {
-        // touch / pen: rotate around the centre, 15 degrees per detent, clockwise = up
-        const a = Math.atan2(e.clientY - d.cy, e.clientX - d.cx);
-        let da = a - d.ang; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
-        d.ang = a; d.acc += da * 180 / Math.PI;
-        if (!d.moved && Math.abs(d.acc) >= 4) d.moved = true;
-        while (d.acc >= 15) { steps++; d.acc -= 15; }
-        while (d.acc <= -15) { steps--; d.acc += 15; }
       }
       if (d.moved) clearTimeout(d.holdTimer);
       if (steps) { d.turned = true; encTurn(d.k, steps); }
