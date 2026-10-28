@@ -491,6 +491,9 @@ registerProcessor('rs7000-player', RS7000Player);`;
   // SHIFT on the RS7000 already gives steps of 10, so there is no x10 modifier here (Ctrl is TRACK SELECT).
   const ENC_PX = 9;                                   // mouse travel per detent at slow speed
   const ENC_TOUCH_PX = 12;                            // finger travel per detent, at any speed
+  // a device with a touch screen, whatever points at it now: an iPad with a Magic Keyboard reports its trackpad as a
+  // mouse, and may report a fine pointer while it is attached, but still has touch points
+  const TOUCH_DEVICE = (navigator.maxTouchPoints || 0) > 0;
   const encGesture = { k: -1, total: 0 };
   function encShow(k, d) {
     const e = P.encoders.find((x) => x.k === k);
@@ -589,7 +592,9 @@ registerProcessor('rs7000-player', RS7000Player);`;
       const [cx, cy] = encCentre(el);
       d.cx = cx; d.cy = cy; d.ang = Math.atan2(e.clientY - cy, e.clientX - cx); d.moved = false;
       d.dir = e.clientX >= cx ? 1 : -1; d.x0 = e.clientX; d.y0 = e.clientY;
-      if (d.mouse) encHoldStart(d);                    // touch: no hold-to-spin (a resting finger would set it off)
+      // no hold-to-spin on a touch device at all, whatever this event's pointer type (a resting finger set it off, and
+      // on an iPad a long click with the Magic Keyboard's trackpad, which reports as a mouse); desktop mice keep it
+      if (d.mouse && !TOUCH_DEVICE) encHoldStart(d);
       encShow(d.k, 0);
     }
     else if (kind === 'sel') { const k = fxFromPoint(el, e); setFx(k); showReadout(SEL.x, SEL.y - 12, SEL.names[k], 1400); }
