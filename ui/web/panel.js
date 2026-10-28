@@ -490,6 +490,10 @@ registerProcessor('rs7000-player', RS7000Player);`;
   //   * a click (press and release without turning, before the hold starts spinning) = the F1..F4 key above it.
   // SHIFT on the RS7000 already gives steps of 10, so there is no x10 modifier here (Ctrl is TRACK SELECT).
   const ENC_PX = 9;                                   // mouse travel per detent at slow speed
+  const ENC_TOUCH_PX = 12;                            // finger travel per detent, at any speed
+  // a device with a touch screen, whatever points at it now: an iPad with a Magic Keyboard reports its trackpad as a
+  // mouse, and may report a fine pointer while it is attached, but still has touch points
+  const TOUCH_DEVICE = (navigator.maxTouchPoints || 0) > 0;
   const encGesture = { k: -1, total: 0 };
   function encShow(k, d) {
     const e = P.encoders.find((x) => x.k === k);
@@ -588,7 +592,9 @@ registerProcessor('rs7000-player', RS7000Player);`;
       const [cx, cy] = encCentre(el);
       d.cx = cx; d.cy = cy; d.ang = Math.atan2(e.clientY - cy, e.clientX - cx); d.moved = false;
       d.dir = e.clientX >= cx ? 1 : -1; d.x0 = e.clientX; d.y0 = e.clientY;
-      encHoldStart(d);
+      // no hold-to-spin on a touch device at all, whatever this event's pointer type (a resting finger set it off, and
+      // on an iPad a long click with the Magic Keyboard's trackpad, which reports as a mouse); desktop mice keep it
+      if (d.mouse && !TOUCH_DEVICE) encHoldStart(d);
       encShow(d.k, 0);
     }
     else if (kind === 'sel') { const k = fxFromPoint(el, e); setFx(k); showReadout(SEL.x, SEL.y - 12, SEL.names[k], 1400); }
@@ -605,35 +611,32 @@ registerProcessor('rs7000-player', RS7000Player);`;
     const d = drags.get(e.pointerId); if (!d) return;
     const dy = d.y - e.clientY, dx = e.clientX - d.x;
     if (d.kind === 'knob') {
+      // up or right = up, along whichever axis the drag has moved further (a finger rarely moves straight)
       const range = e.altKey ? 900 : 170;                                 // Alt = fine
-      setKnob(d.id, d.v0 + dy / range);
+      setKnob(d.id, d.v0 + (Math.abs(dx) > Math.abs(dy) ? dx : dy) / range);
       showReadout(knobById[d.id].x, knobById[d.id].y - 10, knobText(knobById[d.id]), 1500);
     } else if (d.kind === 'enc') {
       let steps = 0;
-      if (d.mouse) {
-        // locked pointer: movementX/Y keep coming at the screen edge; right/up = up.  Faster movement gives more detents.
-        const locked = document.pointerLockElement === svg;
+      {
+        // right/up = up, faster movement gives more detents; a mouse also locks the pointer so movementX/Y keep
+        // coming at the screen edge.  Touch drags straight too (it used to have to circle the centre).
+        const locked = d.mouse && document.pointerLockElement === svg;
         const clamp = (v) => Math.max(-150, Math.min(150, v));
         const mx = clamp(locked ? e.movementX : e.clientX - d.x), my = clamp(locked ? e.movementY : e.clientY - d.y);
         d.x = e.clientX; d.y = e.clientY;
         // lock the pointer once it is clearly a drag (a click or a hold never hides the cursor)
-        if (!locked && !d.lockAsked && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 6 && svg.requestPointerLock) {
+        if (d.mouse && !locked && !d.lockAsked && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 6 && svg.requestPointerLock) {
           d.lockAsked = true;
           try { const r = svg.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (x) { /* refused: a plain drag still works */ }
         }
         const v = mx - my, speed = Math.abs(v);
-        d.acc += v * (speed > 24 ? 3 : speed > 10 ? 1.8 : 1);
+        // mouse: faster movement gives more detents; touch: a fixed distance per detent, so the value stays under
+        // the finger (acceleration there felt like momentum)
+        d.acc += d.mouse ? v * (speed > 24 ? 3 : speed > 10 ? 1.8 : 1) : v;
+        const px = d.mouse ? ENC_PX : ENC_TOUCH_PX;
         if (!d.moved && Math.abs(d.acc) >= 3) d.moved = true;
-        while (d.acc >= ENC_PX) { steps++; d.acc -= ENC_PX; }
-        while (d.acc <= -ENC_PX) { steps--; d.acc += ENC_PX; }
-      } else {
-        // touch / pen: rotate around the centre, 15 degrees per detent, clockwise = up
-        const a = Math.atan2(e.clientY - d.cy, e.clientX - d.cx);
-        let da = a - d.ang; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
-        d.ang = a; d.acc += da * 180 / Math.PI;
-        if (!d.moved && Math.abs(d.acc) >= 4) d.moved = true;
-        while (d.acc >= 15) { steps++; d.acc -= 15; }
-        while (d.acc <= -15) { steps--; d.acc += 15; }
+        while (d.acc >= px) { steps++; d.acc -= px; }
+        while (d.acc <= -px) { steps--; d.acc += px; }
       }
       if (d.moved) clearTimeout(d.holdTimer);
       if (steps) { d.turned = true; encTurn(d.k, steps); }
@@ -937,7 +940,54 @@ registerProcessor('rs7000-player', RS7000Player);`;
   })();
   function potRefreshNames() { P.knobs.forEach((k) => { if (k.slot !== null && k.param && k.param.fixed === undefined) potDirty.add(k.slot); }); }
   $('#pad-vel').oninput = (e) => { padVel = +e.target.value; $('#pad-vel-o').textContent = padVel; };
-  $('#btn-drawer').onclick = (e) => { const s = $('#stage'); s.classList.toggle('no-drawer'); e.currentTarget.setAttribute('aria-expanded', !s.classList.contains('no-drawer')); };
+  $('#btn-drawer').onclick = (e) => { const s = $('#stage'); s.classList.toggle('no-drawer'); e.currentTarget.setAttribute('aria-expanded', !s.classList.contains('no-drawer')); fitPanel(); };
+  // The whole panel stays on screen: its width is capped so that its height (set by its aspect ratio) fits below
+  // the header.  Without this a wide window (an iPad in landscape with the hardware view hidden) pushes the bottom
+  // rows of keys off the screen.
+  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): the strip under the track row, with the
+  // card slot, is cropped off, and a sliver of the top edge.
+  const FULL_TOP = 203, FULL_BOTTOM = 697;
+  function fitPanel() {
+    const wrap = $('#wrap'); if (!wrap) return;
+    const col = wrap.parentElement;
+    const [vw, vh] = getComputedStyle(wrap).aspectRatio.split('/').map(Number);
+    if (!vw || !vh) return;
+    if (document.body.classList.contains('full')) {
+      const vb = svg.viewBox.baseVal;
+      const top = FULL_TOP - vb.y, shown = FULL_BOTTOM - FULL_TOP;
+      const s = Math.min(window.innerWidth / vb.width, window.innerHeight / shown);   // pixels per panel unit
+      wrap.style.maxWidth = 'none';
+      wrap.style.width = `${vb.width * s}px`;
+      wrap.style.marginTop = `${-top * s}px`;
+      col.style.width = `${vb.width * s}px`;
+      col.style.height = `${shown * s}px`;
+      col.style.marginTop = `${Math.max(0, (window.innerHeight - shown * s) / 2)}px`;
+      return;
+    }
+    wrap.style.width = ''; wrap.style.marginTop = '';
+    col.style.width = ''; col.style.height = ''; col.style.marginTop = '';
+    const top = wrap.getBoundingClientRect().top + window.scrollY;
+    const avail = window.innerHeight - top - 12;
+    wrap.style.maxWidth = avail > 200 ? `min(1500px, ${Math.floor(avail * vw / vh)}px)` : '';
+  }
+  // In full screen the header's Piano Roll button is hidden: a corner button stands in for it and shows its state.
+  const prFull = $('#btn-proll-full');
+  const prSync = () => prFull.setAttribute('aria-pressed', $('#btn-proll').getAttribute('aria-pressed') === 'true');
+  prFull.onclick = () => { $('#btn-proll').click(); prSync(); };
+  function setFull(on) {
+    document.body.classList.toggle('full', on);
+    $('#btn-full-exit').hidden = !on;
+    prFull.hidden = !on; prSync();
+    $('#btn-full').setAttribute('aria-pressed', on);
+    try { localStorage.setItem('rs7000.full', on ? '1' : '0'); } catch (e) { /* ignore */ }
+    fitPanel();
+  }
+  $('#btn-full').onclick = () => setFull(true);
+  $('#btn-full-exit').onclick = () => setFull(false);
+  try { if (localStorage.getItem('rs7000.full') === '1') setFull(true); } catch (e) { /* ignore */ }
+  window.addEventListener('resize', fitPanel);
+  if (window.ResizeObserver) new ResizeObserver(fitPanel).observe(document.querySelector('header') || document.body);
+  fitPanel();
   $('#btn-keys').onclick = () => { $('#help').hidden = !$('#help').hidden; };
   $('#help-close').onclick = () => { $('#help').hidden = true; };
   $('#help').onclick = (e) => { if (e.target.id === 'help') $('#help').hidden = true; };

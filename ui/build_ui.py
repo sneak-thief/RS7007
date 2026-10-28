@@ -180,6 +180,9 @@ def build_svg():
     # four digits, slanted like the drawing; DP at the bottom right of each cell
     cw = (S["w"] - 5.0) / 4
     dw, dh, t = cw * 0.70, S["h"] - 7.0, 2.0
+    # full screen only: panel grey over the CARD label and the slot's line, which sit beside TRACK SELECT's label,
+    # below the crop line's reach (the card slot itself is cropped off)
+    o.append('<rect class="full-only card-cover" x="134" y="681.2" width="64" height="22"/>')
     o.append('<g id="seg">')
     for d in range(4):
         x0 = S["x"] + 3.0 + d * cw
