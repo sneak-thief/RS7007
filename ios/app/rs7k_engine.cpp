@@ -6,6 +6,7 @@
 
 #include "rs7000lcd/machine.hpp"
 #include "rs7000lcd/panel.hpp"
+#include "rs7000lcd/knob_sync.hpp"
 #include "rs7000lcd/panel_bridge.hpp"
 #include "rs7000lcd/piano_roll.hpp"
 #include "rs7000lcd/sh3_bus.hpp"
@@ -47,6 +48,9 @@ struct Engine::Impl {
     // applies edits at a sequencer tick, and presses EXIT itself when the OS must leave its edit page first.
     PianoRoll proll;
     uint64_t proll_next = 0, proll_pos_next = 0, exit_up_at = 0;   // instruction counts
+    // Knob sync (docs/KNOB_SYNC.md): the page draws each knob at the OS's value for the current track and knob mode.
+    std::unique_ptr<KnobSync> knob_sync;
+    uint64_t knob_next = 0;
 };
 
 Engine::Engine() : m_(std::make_unique<Impl>()) {}
@@ -88,6 +92,13 @@ bool Engine::init(std::vector<uint8_t> flash, std::vector<uint8_t> style, std::v
         m_->machine.panel().set_switch(0x23, true);
         m_->exit_up_at = m_->machine.instructions() + 3000000;
     };
+    if (auto* ram = bus.memory("sdram")) {                 // read the OS's values straight from SDRAM, as rs7000_boot does
+        Panel& panel = m.machine.panel();
+        m.knob_sync = std::make_unique<KnobSync>(
+            [ram](uint32_t a) { const uint32_t o = a & 0x00FFFFFF; return o < ram->size() ? (*ram)[o] : uint8_t(0); },
+            [&panel](unsigned s) { return panel.pot(s); });
+        m.bridge->pot_view = [this](unsigned s) { return uint8_t(m_->knob_sync->shown(s)); };
+    }
     m.machine.cpu().add_native(PianoRoll::kSeqTick, [this](Sh3Cpu&) { m_->proll.on_tick(); return false; });
     auto send = [this](const std::string& msg) { if (!msg.empty()) m_->bridge->send_text(msg); };
     m.bridge->on_proll = [this, send](bool on) { m_->proll.enabled = on; if (on) send(m_->proll.poll(true)); };
@@ -161,7 +172,7 @@ void Engine::render(float* left, float* right, uint32_t frames) {
         done += n;
         m.frames_since_service += n;
     }
-    service_piano_roll();
+    service_panel();
     if (m.frames_since_service >= 176) {                     // ~4 ms of audio
         m.frames_since_service = 0;
         const uint64_t s0 = now_us();
@@ -177,11 +188,15 @@ void Engine::render(float* left, float* right, uint32_t frames) {
     stats.callbacks.fetch_add(1, std::memory_order_relaxed);
 }
 
-// After each block, on the audio thread, at rs7000_boot's rates: the play head every 1 M instructions (25 ms), the
-// OS's phrase every 2 M (50 ms), and the release of an EXIT the piano roll pressed.
-void Engine::service_piano_roll() {
+// After each block, on the audio thread, at rs7000_boot's rates: knob sync and the play head every 1 M instructions
+// (25 ms), the OS's phrase every 2 M (50 ms), and the release of an EXIT the piano roll pressed.
+void Engine::service_panel() {
     Impl& m = *m_;
     const uint64_t now = m.machine.instructions();
+    if (m.knob_sync && now >= m.knob_next) {               // knob sync, every 1 M instructions (25 ms)
+        m.knob_next = now + 1000000;
+        for (unsigned s : m.knob_sync->step(now)) m.bridge->send_pot(s, uint8_t(m.knob_sync->shown(s)));
+    }
     if (m.exit_up_at && now >= m.exit_up_at) { m.machine.panel().set_switch(0x23, false); m.exit_up_at = 0; }
     if (!m.proll.enabled) return;
     if (now >= m.proll_pos_next) {

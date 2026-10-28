@@ -56,7 +56,7 @@ private:
     std::unique_ptr<Impl> m_;
     std::atomic<bool> snap_req_{false}, snap_ready_{false};
     std::atomic<int64_t> out_latency_us_{0};
-    void service_piano_roll();
+    void service_panel();
 };
 
 }  // namespace rs7k
