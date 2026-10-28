@@ -1853,6 +1853,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
   //   * a click (press and release without turning, before the hold starts spinning) = the F1..F4 key above it.
   // SHIFT on the RS7000 already gives steps of 10, so there is no x10 modifier here (Ctrl is TRACK SELECT).
   const ENC_PX = 9;                                   // mouse travel per detent at slow speed
+  const ENC_TOUCH_PX = 12;                            // finger travel per detent, at any speed
   const encGesture = { k: -1, total: 0 };
   function encShow(k, d) {
     const e = P.encoders.find((x) => x.k === k);
@@ -1951,7 +1952,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
       const [cx, cy] = encCentre(el);
       d.cx = cx; d.cy = cy; d.ang = Math.atan2(e.clientY - cy, e.clientX - cx); d.moved = false;
       d.dir = e.clientX >= cx ? 1 : -1; d.x0 = e.clientX; d.y0 = e.clientY;
-      encHoldStart(d);
+      if (d.mouse) encHoldStart(d);                    // touch: no hold-to-spin (a resting finger would set it off)
       encShow(d.k, 0);
     }
     else if (kind === 'sel') { const k = fxFromPoint(el, e); setFx(k); showReadout(SEL.x, SEL.y - 12, SEL.names[k], 1400); }
@@ -1987,10 +1988,13 @@ registerProcessor('rs7000-player', RS7000Player);`;
           try { const r = svg.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (x) { /* refused: a plain drag still works */ }
         }
         const v = mx - my, speed = Math.abs(v);
-        d.acc += v * (speed > 24 ? 3 : speed > 10 ? 1.8 : 1);
+        // mouse: faster movement gives more detents; touch: a fixed distance per detent, so the value stays under
+        // the finger (acceleration there felt like momentum)
+        d.acc += d.mouse ? v * (speed > 24 ? 3 : speed > 10 ? 1.8 : 1) : v;
+        const px = d.mouse ? ENC_PX : ENC_TOUCH_PX;
         if (!d.moved && Math.abs(d.acc) >= 3) d.moved = true;
-        while (d.acc >= ENC_PX) { steps++; d.acc -= ENC_PX; }
-        while (d.acc <= -ENC_PX) { steps--; d.acc += ENC_PX; }
+        while (d.acc >= px) { steps++; d.acc -= px; }
+        while (d.acc <= -px) { steps--; d.acc += px; }
       }
       if (d.moved) clearTimeout(d.holdTimer);
       if (steps) { d.turned = true; encTurn(d.k, steps); }
