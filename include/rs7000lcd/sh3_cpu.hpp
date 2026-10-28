@@ -101,8 +101,8 @@ public:
     const Sh3State& state() const { return s_; }
     uint64_t instructions() const { return count_; }
     // ---- JIT -----------------------------------------------------------------------------------------------------
-    // Block translation to x86-64 (src/sh3_jit.cpp; a port of S-MU2000's SH-2 JIT design).  On by default where it
-    // is built (x86-64), unless the environment says RS7000_JIT=0.  Results are identical to the interpreter; it is
+    // Block translation to x86-64 or arm64 (src/sh3_jit.cpp; a port of S-MU2000's SH-2 JIT design).  On by default
+    // where it is built (x86-64, arm64), unless the environment says RS7000_JIT=0.  Results are identical to the interpreter; it is
     // used only inside run() when no hooks or breakpoints are set and the MMU is off.
     void set_jit(bool on);
     bool jit_on() const { return jit_wanted_; }

@@ -1,4 +1,5 @@
-// Block JIT for the SH-3 core: SH-3 code is translated, one straight-line block at a time, into x86-64 machine code.
+// Block JIT for the SH-3 core: SH-3 code is translated, one straight-line block at a time, into x86-64 or arm64
+// machine code (the arm64 emitter is src/sh3_jit_a64.inc).
 //
 // The design follows S-MU2000's SH-2 JIT (src/mame/cpu/sh2_jit.cpp, BSD-3-Clause, tarboh) and uses its assembler
 // (third_party/s-mu2000/src/compat/x64asm.h):
@@ -42,7 +43,7 @@ public:
     Sh3Jit(const Sh3Jit&) = delete;
     Sh3Jit& operator=(const Sh3Jit&) = delete;
 
-    static bool supported();                       // built for x86-64
+    static bool supported();                       // built for x86-64 or arm64
     // Run the translated block at the CPU's pc (translating it first if needed).  `end` is run()'s instruction
     // budget.  Returns false if nothing ran (the caller then interprets one instruction).
     bool run_block(uint64_t end);
@@ -90,6 +91,7 @@ private:
     // offsets of the CPU fields generated code touches
     int o_r_ = 0, o_sr_ = 0, o_pc_ = 0, o_pr_ = 0, o_gbr_ = 0, o_mach_ = 0, o_macl_ = 0, o_count_ = 0, o_last_pc_ = 0,
         o_cur_pc_ = 0, o_cur_op_ = 0, o_branch_pc_ = 0, o_vbr_ = 0, o_ssr_ = 0, o_spc_ = 0, o_rother_ = 0;
+    void* chain_stub_ = nullptr;                                   // arm64: the shared block-exit chaining routine
     friend struct JitEmitter;
     uint64_t chain_gen_ = 1;                                       // bumped when any translation is dropped
     std::vector<std::unique_ptr<Cell[]>> cells_;                   // chaining cells, 4096 per chunk
