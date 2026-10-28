@@ -33,9 +33,11 @@
     <button id="btn-limiter" type="button" aria-pressed="false" title="True-peak brickwall limiter on the emulator's main output (speakers and this page's sound): the waveform, between samples too, never goes above 0 dB">Limiter Off</button>
     <button id="btn-keys" type="button" aria-expanded="false">Keys</button>
     <button id="btn-drawer" type="button" aria-expanded="true">Hardware view</button>
+    <button id="btn-full" type="button" aria-pressed="false" title="Full screen: only the panel, filling the screen">Full screen</button>
   </div>
 </header>
 
+<button id="btn-full-exit" class="full-exit" type="button" title="Leave full screen" aria-label="Leave full screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
 <main class="stage" id="stage">
   <section class="panel-col">
     <div class="panel-wrap" id="wrap" style="aspect-ratio:{{ASPECT}}">

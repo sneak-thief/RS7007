@@ -196,3 +196,19 @@ select { font: inherit; color: inherit; background: #101113; border: 1px solid v
 
 /* touch screens: the hint below the panel describes the mouse */
 @media (pointer: coarse) { .hint { display: none; } }
+
+/* full screen: no header, no margins, the page in the panel's grey, the panel scaled to the screen with the strip
+   under the track row (the card slot) cropped off.  fitPanel() sizes the column (the visible part) and the panel. */
+body.full { background: var(--panel); overflow: hidden; }
+body.full header.bar, body.full .drawer, body.full .hint { display: none; }
+body.full .stage { display: block; padding: 0; }
+body.full .panel-col { overflow: hidden; margin: 0 auto; }
+body.full .panel-wrap { border-radius: 0; box-shadow: none; max-width: none; }
+.full-exit { position: fixed; top: 6px; right: 6px; z-index: 50; width: 34px; height: 34px; padding: 6px; border-radius: 8px;
+  border: 1px solid #0003; background: #0000001f; color: #222; display: grid; place-items: center; opacity: .55; }
+.full-exit:hover, .full-exit:active { opacity: 1; }
+.full-exit svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.full-exit[hidden] { display: none; }
+#panel .full-only { display: none; }
+body.full #panel .full-only { display: inline; }
+#panel .card-cover { fill: var(--panel); }

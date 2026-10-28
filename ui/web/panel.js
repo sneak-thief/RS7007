@@ -935,14 +935,42 @@ registerProcessor('rs7000-player', RS7000Player);`;
   // The whole panel stays on screen: its width is capped so that its height (set by its aspect ratio) fits below
   // the header.  Without this a wide window (an iPad in landscape with the hardware view hidden) pushes the bottom
   // rows of keys off the screen.
+  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): the strip under the track row, with the
+  // card slot, is cropped off, and a sliver of the top edge.
+  const FULL_TOP = 203, FULL_BOTTOM = 697;
   function fitPanel() {
     const wrap = $('#wrap'); if (!wrap) return;
+    const col = wrap.parentElement;
     const [vw, vh] = getComputedStyle(wrap).aspectRatio.split('/').map(Number);
     if (!vw || !vh) return;
+    if (document.body.classList.contains('full')) {
+      const vb = svg.viewBox.baseVal;
+      const top = FULL_TOP - vb.y, shown = FULL_BOTTOM - FULL_TOP;
+      const s = Math.min(window.innerWidth / vb.width, window.innerHeight / shown);   // pixels per panel unit
+      wrap.style.maxWidth = 'none';
+      wrap.style.width = `${vb.width * s}px`;
+      wrap.style.marginTop = `${-top * s}px`;
+      col.style.width = `${vb.width * s}px`;
+      col.style.height = `${shown * s}px`;
+      col.style.marginTop = `${Math.max(0, (window.innerHeight - shown * s) / 2)}px`;
+      return;
+    }
+    wrap.style.width = ''; wrap.style.marginTop = '';
+    col.style.width = ''; col.style.height = ''; col.style.marginTop = '';
     const top = wrap.getBoundingClientRect().top + window.scrollY;
     const avail = window.innerHeight - top - 12;
     wrap.style.maxWidth = avail > 200 ? `min(1500px, ${Math.floor(avail * vw / vh)}px)` : '';
   }
+  function setFull(on) {
+    document.body.classList.toggle('full', on);
+    $('#btn-full-exit').hidden = !on;
+    $('#btn-full').setAttribute('aria-pressed', on);
+    try { localStorage.setItem('rs7000.full', on ? '1' : '0'); } catch (e) { /* ignore */ }
+    fitPanel();
+  }
+  $('#btn-full').onclick = () => setFull(true);
+  $('#btn-full-exit').onclick = () => setFull(false);
+  try { if (localStorage.getItem('rs7000.full') === '1') setFull(true); } catch (e) { /* ignore */ }
   window.addEventListener('resize', fitPanel);
   if (window.ResizeObserver) new ResizeObserver(fitPanel).observe(document.querySelector('header') || document.body);
   fitPanel();
