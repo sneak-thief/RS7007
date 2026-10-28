@@ -139,7 +139,7 @@ static void save_state() {
 }
 
 // ---- UI ----------------------------------------------------------------------------------------------------------
-@interface RootVC : UIViewController <UIDocumentPickerDelegate, UIScrollViewDelegate>
+@interface RootVC : UIViewController <UIDocumentPickerDelegate, UIScrollViewDelegate, WKNavigationDelegate>
 @property(strong) UILabel* label;
 @property(strong) UIButton* importButton;
 @property(strong) WKWebView* web;
@@ -228,6 +228,7 @@ static void save_state() {
     self.web.backgroundColor = UIColor.blackColor;
     self.web.opaque = NO;
     if (@available(iOS 16.4, *)) self.web.inspectable = YES;
+    self.web.navigationDelegate = self;
     [self.view addSubview:self.web];
     const unsigned port = g_engine->panel_port();
     [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/", port]]]];
@@ -242,6 +243,88 @@ static void save_state() {
 }
 
 - (UIView*)viewForZoomingInScrollView:(UIScrollView*)sv { return nil; }   // nothing to zoom
+
+// ---- hardware keyboard ----------------------------------------------------------------------------------------------
+// A WKWebView only receives key events while it is the first responder, which nothing made it: the page's keyboard
+// shortcuts then worked or not depending on what had been touched since launch.  It takes first responder when the
+// page has loaded and whenever the app becomes active; any key that still reaches this controller (the web view did
+// not take it) is handed to the page as a KeyboardEvent with the same code.
+- (void)webView:(WKWebView*)wv didFinishNavigation:(WKNavigation*)nav { [wv becomeFirstResponder]; }
+- (void)focusWeb { [self.web becomeFirstResponder]; }
+
+static NSString* key_code_name(UIKeyboardHIDUsage u) {
+    if (u >= UIKeyboardHIDUsageKeyboardA && u <= UIKeyboardHIDUsageKeyboardZ)
+        return [NSString stringWithFormat:@"Key%c", char('A' + (u - UIKeyboardHIDUsageKeyboardA))];
+    if (u >= UIKeyboardHIDUsageKeyboard1 && u <= UIKeyboardHIDUsageKeyboard9)
+        return [NSString stringWithFormat:@"Digit%d", int(1 + (u - UIKeyboardHIDUsageKeyboard1))];
+    if (u >= UIKeyboardHIDUsageKeyboardF1 && u <= UIKeyboardHIDUsageKeyboardF12)
+        return [NSString stringWithFormat:@"F%d", int(1 + (u - UIKeyboardHIDUsageKeyboardF1))];
+    switch (u) {
+    case UIKeyboardHIDUsageKeyboard0: return @"Digit0";
+    case UIKeyboardHIDUsageKeyboardReturnOrEnter: return @"Enter";
+    case UIKeyboardHIDUsageKeyboardEscape: return @"Escape";
+    case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: return @"Backspace";
+    case UIKeyboardHIDUsageKeyboardTab: return @"Tab";
+    case UIKeyboardHIDUsageKeyboardSpacebar: return @"Space";
+    case UIKeyboardHIDUsageKeyboardHyphen: return @"Minus";
+    case UIKeyboardHIDUsageKeyboardEqualSign: return @"Equal";
+    case UIKeyboardHIDUsageKeyboardOpenBracket: return @"BracketLeft";
+    case UIKeyboardHIDUsageKeyboardCloseBracket: return @"BracketRight";
+    case UIKeyboardHIDUsageKeyboardBackslash: return @"Backslash";
+    case UIKeyboardHIDUsageKeyboardSemicolon: return @"Semicolon";
+    case UIKeyboardHIDUsageKeyboardQuote: return @"Quote";
+    case UIKeyboardHIDUsageKeyboardGraveAccentAndTilde: return @"Backquote";
+    case UIKeyboardHIDUsageKeyboardComma: return @"Comma";
+    case UIKeyboardHIDUsageKeyboardPeriod: return @"Period";
+    case UIKeyboardHIDUsageKeyboardDeleteForward: return @"Delete";
+    case UIKeyboardHIDUsageKeyboardRightArrow: return @"ArrowRight";
+    case UIKeyboardHIDUsageKeyboardLeftArrow: return @"ArrowLeft";
+    case UIKeyboardHIDUsageKeyboardDownArrow: return @"ArrowDown";
+    case UIKeyboardHIDUsageKeyboardUpArrow: return @"ArrowUp";
+    case UIKeyboardHIDUsageKeyboardPageUp: return @"PageUp";
+    case UIKeyboardHIDUsageKeyboardPageDown: return @"PageDown";
+    case UIKeyboardHIDUsageKeyboardHome: return @"Home";
+    case UIKeyboardHIDUsageKeyboardEnd: return @"End";
+    case UIKeyboardHIDUsageKeyboardLeftControl: return @"ControlLeft";
+    case UIKeyboardHIDUsageKeyboardRightControl: return @"ControlRight";
+    case UIKeyboardHIDUsageKeyboardLeftShift: return @"ShiftLeft";
+    case UIKeyboardHIDUsageKeyboardRightShift: return @"ShiftRight";
+    default: return nil;
+    }
+}
+
+- (BOOL)forwardPresses:(NSSet<UIPress*>*)presses type:(NSString*)type {
+    if (!self.web) return NO;
+    BOOL any = NO;
+    for (UIPress* p in presses) {
+        if (!p.key) continue;
+        NSString* code = key_code_name(p.key.keyCode);
+        if (!code) continue;
+        static bool logged = false;
+        if (!logged) { logged = true; diag([NSString stringWithFormat:@"keyboard: %@ reached the app, not the web view; forwarding", code]); }
+        NSString* key = p.key.charactersIgnoringModifiers ?: @"";
+        NSString* js = [NSString stringWithFormat:@"window.dispatchEvent(new KeyboardEvent('%@', {code: '%@', key: %@, ctrlKey: %@, shiftKey: %@}))",
+                        type, code, [self jsString:key], (p.key.modifierFlags & UIKeyModifierControl) ? @"true" : @"false",
+                        (p.key.modifierFlags & UIKeyModifierShift) ? @"true" : @"false"];
+        [self.web evaluateJavaScript:js completionHandler:nil];
+        any = YES;
+    }
+    return any;
+}
+- (NSString*)jsString:(NSString*)s {
+    NSData* d = [NSJSONSerialization dataWithJSONObject:@[s] options:0 error:nil];
+    NSString* a = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];   // ["..."]
+    return [a substringWithRange:NSMakeRange(1, a.length - 2)];
+}
+- (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
+    if (![self forwardPresses:presses type:@"keydown"]) [super pressesBegan:presses withEvent:event];
+}
+- (void)pressesEnded:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
+    if (![self forwardPresses:presses type:@"keyup"]) [super pressesEnded:presses withEvent:event];
+}
+- (void)pressesCancelled:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
+    if (![self forwardPresses:presses type:@"keyup"]) [super pressesCancelled:presses withEvent:event];
+}
 
 - (void)importRoms {
     UIDocumentPickerViewController* p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
@@ -281,6 +364,9 @@ static void save_state() {
     app.idleTimerDisabled = YES;
     diag(@"launched");
     return YES;
+}
+- (void)applicationDidBecomeActive:(UIApplication*)app {           // the keyboard goes to the panel again
+    if ([self.window.rootViewController respondsToSelector:@selector(focusWeb)]) [(RootVC*)self.window.rootViewController focusWeb];
 }
 - (void)applicationDidEnterBackground:(UIApplication*)app { save_state(); }
 - (void)applicationWillTerminate:(UIApplication*)app { save_state(); }
