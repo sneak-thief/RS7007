@@ -970,9 +970,14 @@ registerProcessor('rs7000-player', RS7000Player);`;
     const avail = window.innerHeight - top - 12;
     wrap.style.maxWidth = avail > 200 ? `min(1500px, ${Math.floor(avail * vw / vh)}px)` : '';
   }
+  // In full screen the header's Piano Roll button is hidden: a corner button stands in for it and shows its state.
+  const prFull = $('#btn-proll-full');
+  const prSync = () => prFull.setAttribute('aria-pressed', $('#btn-proll').getAttribute('aria-pressed') === 'true');
+  prFull.onclick = () => { $('#btn-proll').click(); prSync(); };
   function setFull(on) {
     document.body.classList.toggle('full', on);
     $('#btn-full-exit').hidden = !on;
+    prFull.hidden = !on; prSync();
     $('#btn-full').setAttribute('aria-pressed', on);
     try { localStorage.setItem('rs7000.full', on ? '1' : '0'); } catch (e) { /* ignore */ }
     fitPanel();

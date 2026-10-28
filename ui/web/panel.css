@@ -212,3 +212,5 @@ body.full .panel-wrap { border-radius: 0; box-shadow: none; max-width: none; }
 #panel .full-only { display: none; }
 body.full #panel .full-only { display: inline; }
 #panel .card-cover { fill: var(--panel); }
+.full-proll { right: 46px; }
+.full-proll[aria-pressed="true"] { opacity: 1; background: #0000004d; color: #1a3d00; border-color: #1a3d0080; }
