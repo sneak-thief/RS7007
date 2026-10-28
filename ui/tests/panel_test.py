@@ -303,11 +303,18 @@ with sync_playwright() as p:
     check(lb[4] - lb[0] >= 1.5 and lb[2] - lb[6] >= 1.5 and lb[5] - lb[1] >= 1.5 and lb[3] - lb[7] >= 1.5, f"pixel grid sits at least 1.5 px inside the LCD outline {[round(v, 1) for v in lb]}")
     check(cs("() => getComputedStyle(document.querySelector('#panel .lcd-back')).stroke") == rgb("#000000"), "LCD outline black")
     check(abs(pg2.evaluate("() => window.PANEL.lcd.w") / 190.1 - 1.33) < 0.01, "LCD is 33 % larger than the original window (190.1 -> 252.8 units)")
+    # lit: the LED's colour; unlit: a near-black fill of its own (a fill, not a CSS filter: WebKit ignores filters on SVG
+    # shapes, so a filter-dimmed LED looked lit in Safari and on the iPad)
+    lamp_fill = "(a) => { const g = document.getElementById('led-' + a[0]), was = g.classList.contains('on'); g.classList.toggle('on', a[1]); const f = getComputedStyle(g.querySelector('.lamp')).fill; g.classList.toggle('on', was); return f; }"
+    def luma(css):
+        r, g, b = (int(v) for v in re.findall(r"\d+", css)[:3]); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
     for ids, col in (((0xA0, 0x68, 0x69, 0x88, 0x89, 0x83, 0x84, 0x95, 0x22, 0x23, 0x24, 0x25), "#83F600"),
                      ((0x7B, 0x7C, 0x6A, 0x6F, 0x8D, 0x8F, 0x7D, 0x7F, 0x9A, 0x9F), "#FFDA00"),
                      ((0x90, 0x94, 0x00, 0x17, 0x70, 0x78, 0x79, 0x85, 0x86, 0x80), "#FF462A")):
-        got = {pg2.evaluate("(i) => getComputedStyle(document.querySelector('#led-' + i + ' .lamp')).fill", i) for i in ids}
-        check(got == {rgb(col)}, f"LEDs {[hex(i) for i in ids][:3]}... are {col} ({got})")
+        lit = {pg2.evaluate(lamp_fill, [i, True]) for i in ids}
+        dark = {pg2.evaluate(lamp_fill, [i, False]) for i in ids}
+        check(lit == {rgb(col)}, f"lit LEDs {[hex(i) for i in ids][:3]}... are {col} ({lit})")
+        check(len(dark) == 1 and luma(next(iter(dark))) < 0.15, f"unlit LEDs {[hex(i) for i in ids][:3]}... are near black ({dark})")
     check(cs("() => getComputedStyle(document.querySelector('#panel .seg')).fill") != "", "segments styled")
     pg2.evaluate("() => document.getElementById('led-144').classList.add('on')"); pg2.wait_for_timeout(200)     # after the short fade-in
     check(cs("() => getComputedStyle(document.querySelector('#led-144 .glow')).opacity") == "0.5", "a lit LED's glow at half strength")
