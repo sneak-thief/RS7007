@@ -25,7 +25,11 @@
 #include <unistd.h>
 #endif
 
-#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__)
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+// iOS kills a process that jumps into generated code, so there the SH-3 is interpreted (RS7000_NO_JIT does the same).
+#if (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__)) && !TARGET_OS_IPHONE && !defined(RS7000_NO_JIT)
 #define RS7000_SH3_JIT 1
 // The two S-MU2000 headers only need MAME's integer type names; their mamecompat.h is C++20, this library is C++17.
 #include <cstdint>
