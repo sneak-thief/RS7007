@@ -72,6 +72,7 @@ Machine::Machine() : m_(new Impl) {}
 Machine::~Machine() { if (m_) m_->swp.set_threaded(false); }
 
 Panel& Machine::panel() { return m_->panel; }
+Sh3Bus& Machine::bus() { return m_->bus; }
 Rs7000Lcd& Machine::lcd() { return m_->lcd; }
 Sh3Cpu& Machine::cpu() { return *m_->cpu; }
 uint64_t Machine::instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }

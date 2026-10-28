@@ -20,6 +20,7 @@ namespace rs7000lcd {
 
 class Panel;
 class Rs7000Lcd;
+class Sh3Bus;
 class Sh3Cpu;
 
 struct MachineConfig {
@@ -67,6 +68,7 @@ public:
     Panel& panel();                      // switches, pots, encoders, pads, LED words
     Rs7000Lcd& lcd();                    // the 240 x 64 display (refresh() for the current picture)
     Sh3Cpu& cpu();
+    Sh3Bus& bus();                       // the CPU's view of memory (OS state for the piano roll, knob sync, ...)
 
     uint64_t instructions() const;
     uint64_t frames_rendered() const { return frames_; }
