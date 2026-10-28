@@ -91,6 +91,13 @@ add_test(NAME audio_tests COMMAND audio_tests)
 
 target_link_libraries(rs7000_boot rs7000sm rs7000swp)
 
+# ---- the RS7000 as a library a host drives block by block (include/rs7000lcd/machine.hpp)
+add_library(rs7000machine src/machine.cpp)
+target_include_directories(rs7000machine PUBLIC include)
+target_link_libraries(rs7000machine PUBLIC rs7000lcd rs7000sm rs7000swp)
+add_executable(machine_render tools/machine_render.cpp)
+target_link_libraries(machine_render rs7000machine)
+
 # ---- native front panel (SDL2): rs7000_boot --panel-native.  Built when SDL2 is found (Linux: libsdl2-dev; Windows
 # cross build: -DSDL2_DIR=<SDL2-devel-mingw>/x86_64-w64-mingw32/lib/cmake/SDL2, linked statically).
 option(RS7000_NATIVE_PANEL "Build the SDL2 front panel window (--panel-native)" ON)
