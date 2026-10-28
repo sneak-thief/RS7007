@@ -27,6 +27,7 @@ uint32_t& Sh3Cpu::bank(int n) { return s_.rother[n & 7]; }
 
 StopReason Sh3Cpu::run(uint64_t max) {
     const uint64_t end = count_ + max;
+    run_end_ = end;
     if (!hooks_.empty() || !breaks_.empty()) {          // hooks / breakpoints: the general per-step path
         while (count_ < end) {
             StopReason r = step();
@@ -73,6 +74,7 @@ StopReason Sh3Cpu::run(uint64_t max) {
 
 StopReason Sh3Cpu::step() {
     reason_ = StopReason::None;
+    run_end_ = count_;
     if (intc_.any()) accept_interrupt();
     if (sleeping_) { stop(StopReason::Sleep, "sleeping until an interrupt"); return reason_; }
     const uint32_t pc = s_.pc;

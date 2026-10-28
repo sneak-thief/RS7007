@@ -111,6 +111,9 @@ public:
     // Bus wait states: the harness's clock is instructions() x 25 ns, so a stall of n adds n instruction slots of time
     // without executing anything (used for SWP30 write waits; run() returns once its budget is used up as usual).
     void stall(uint64_t n) { count_ += n; }
+    // The instruction count the current run() stops at (step(): the current count, so nothing may be skipped).  The
+    // harness cuts every run() at the next peripheral event, so time skipped up to here moves no interrupt.
+    uint64_t run_end() const { return run_end_; }
 
     // Run until a stop condition.  A hook registered for the current PC runs
     // first and may return true to skip the instruction (it is expected to
@@ -205,6 +208,7 @@ private:
     uint32_t fc_md_ = 0;
     uint64_t fc_epoch_ = 0;
     uint64_t count_ = 0;
+    uint64_t run_end_ = 0;
     uint32_t last_pc_ = 0;
     uint32_t branch_pc_ = 0;   // address of the branch whose delay slot is executing
     StopReason reason_ = StopReason::None;
