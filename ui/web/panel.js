@@ -937,7 +937,21 @@ registerProcessor('rs7000-player', RS7000Player);`;
   })();
   function potRefreshNames() { P.knobs.forEach((k) => { if (k.slot !== null && k.param && k.param.fixed === undefined) potDirty.add(k.slot); }); }
   $('#pad-vel').oninput = (e) => { padVel = +e.target.value; $('#pad-vel-o').textContent = padVel; };
-  $('#btn-drawer').onclick = (e) => { const s = $('#stage'); s.classList.toggle('no-drawer'); e.currentTarget.setAttribute('aria-expanded', !s.classList.contains('no-drawer')); };
+  $('#btn-drawer').onclick = (e) => { const s = $('#stage'); s.classList.toggle('no-drawer'); e.currentTarget.setAttribute('aria-expanded', !s.classList.contains('no-drawer')); fitPanel(); };
+  // The whole panel stays on screen: its width is capped so that its height (set by its aspect ratio) fits below
+  // the header.  Without this a wide window (an iPad in landscape with the hardware view hidden) pushes the bottom
+  // rows of keys off the screen.
+  function fitPanel() {
+    const wrap = $('#wrap'); if (!wrap) return;
+    const [vw, vh] = getComputedStyle(wrap).aspectRatio.split('/').map(Number);
+    if (!vw || !vh) return;
+    const top = wrap.getBoundingClientRect().top + window.scrollY;
+    const avail = window.innerHeight - top - 12;
+    wrap.style.maxWidth = avail > 200 ? `min(1500px, ${Math.floor(avail * vw / vh)}px)` : '';
+  }
+  window.addEventListener('resize', fitPanel);
+  if (window.ResizeObserver) new ResizeObserver(fitPanel).observe(document.querySelector('header') || document.body);
+  fitPanel();
   $('#btn-keys').onclick = () => { $('#help').hidden = !$('#help').hidden; };
   $('#help-close').onclick = () => { $('#help').hidden = true; };
   $('#help').onclick = (e) => { if (e.target.id === 'help') $('#help').hidden = true; };
