@@ -25,6 +25,8 @@ rs7000_boot.exe real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave
 Toolbar: the same as the browser page's bar.
 
 * On the left: **RS7007 front panel**, a green dot and "Emulator running", then the MIDI ports in use.
+* **Piano Roll** turns on the piano roll editor. Press **EDIT** on the RS7000 to edit the current track's events and it
+  opens in a window of its own, beside the panel (see "Piano Roll" below).
 * **MIDI CC Pickup** turns on soft takeover for the knob CCs coming in on MIDI IN (README_MIDI.md).
 * **LCD Contrast** opens the page's popup:
   * **Contrast** (0–100, 50 = normal; double-click = 50).
@@ -36,7 +38,7 @@ Toolbar: the same as the browser page's bar.
 * **Limiter On / Off** switches the main output's limiter.
 * **Keys** shows the keyboard help.
 
-The browser's Sound, Piano Roll and Hardware view buttons are not in the window: it plays through the emulator's own `--audio`, and its MIDI ports are set with `--midi-in-port` and so on. LED test and Reset knobs left the page's bar too (double-click a knob to reset it).
+The browser's Sound and Hardware view buttons are not in the window: it plays through the emulator's own `--audio`, and its MIDI ports are set with `--midi-in-port` and so on. LED test and Reset knobs left the page's bar too (double-click a knob to reset it).
 
 The LCD looks as on the page: the same colours, and a line between the dots of 1/8 of the dot pitch. It is drawn at the size it is shown, in screen pixels, each pixel getting the exact share of dot and line it covers, so the lines stay fine and even at any window size.
 
@@ -48,7 +50,35 @@ The window can be resized and maximised, and the panel scales to fit. Some setti
 * the MASTER and REC VOLUME knobs;
 * MIDI CC Pickup and Limiter on or off;
 * the effect type position;
-* the LCD contrast, hue and INV (`lcd_contrast`, `lcd_hue`, `lcd_inv`).
+* the LCD contrast, hue and INV (`lcd_contrast`, `lcd_hue`, `lcd_inv`);
+* the Piano Roll: on or off, its window's place and size, the note / controller split, the snap and the lanes shown
+  (`proll`, `proll_x` ... `proll_lanes`).
+
+## Piano Roll
+
+The browser panel's Piano Roll (`docs/PIANO_ROLL.md`) as a window of its own, so it can sit beside the panel or on
+another screen. It talks to the emulator with the page's messages, so everything about the RS7000's side is the same:
+edits are written into the pattern memory, heard on the next pass while the pattern plays, kept when you save, and a
+preset phrase opens read only.
+
+* **Opening:** turn **Piano Roll** on in the toolbar, then press **EDIT** (Enter) on the RS7000 in pattern mode. The
+  window follows the current track, section and pattern.
+* **Closing:** the window's close box turns the toolbar button off; turning it on again brings the window straight
+  back on the same phrase. Closing the panel window ends the run as before, the Piano Roll open or not.
+* **The window:** the title names the pattern, section, track, phrase and length. Move and size it like any window;
+  drag the bar between the notes and the controller lanes to share the height. Scroll bars, or the wheel (Shift =
+  across, Ctrl = zoom).
+* **Toolbar:** Snap (1/4 ... 1/64, triplets, off), zoom - and +, Undo and Redo, and the status (what the emulator did
+  with the last change).
+* **Mouse and keys:** as on the page (`docs/PIANO_ROLL.md`, "Mouse and keys"): double-click = new note, drag = move,
+  drag the right end = length, Alt+drag = copy, right-click = delete, drag on empty space = select; Delete / Backspace,
+  Ctrl+A, Esc, Ctrl+Z / Ctrl+Y. Click the keyboard on the left to hear a key (it goes to the RS7000's MIDI IN on the
+  track's channel).
+* **Lanes:** the chips under the split show or hide a lane (Velocity, each CC in the phrase, Pitch Bend, Channel and
+  Poly AT); **+ CC lane** adds one for any controller. Click or drag to draw, right-click or Alt+drag to erase.
+* **The panel's keys** still work while the Piano Roll has the focus, except the ones it uses itself (as on the page):
+  Space plays PAD 1, `\` is PLAY and so on.
+* **Play head:** a blue line follows the sequencer while the pattern plays, where the sound being heard is.
 
 ## MIDI
 

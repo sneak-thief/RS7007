@@ -5,6 +5,7 @@
 #define _USE_MATH_DEFINES
 #endif
 #include <algorithm>
+#include <climits>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -43,6 +44,8 @@
 #endif
 
 #include <lunasvg.h>
+
+#include "native_piano_roll.hpp"
 
 #include "rs7000lcd/panel_bridge.hpp"     // Json
 
@@ -191,7 +194,11 @@ struct NativePanel::Gui {
     struct PadDef { double x, y, w, h; };
     PadDef pads[2] = {};
     double lcd_x = 0, lcd_y = 0, lcd_w = 0, lcd_h = 0, pot_min = 240, pot_max = -60;
+    double lcdw_y = 0, lcdw_h = 0;                 // the LCD window (the artwork's lcd-back): taller than the 240x64 dots
     std::map<int, std::string> btn_label;
+
+    // ---- the Piano Roll window (native_piano_roll.inl) ----
+    NativePianoRoll pr;
 
     // ---- state ----
     std::map<int, std::set<int>> sources;             // code -> reasons it is closed
@@ -462,6 +469,7 @@ struct NativePanel::Gui {
         }
         const Json* l = j.get("lcd_canvas");
         lcd_x = num(l->get("x")); lcd_y = num(l->get("y")); lcd_w = num(l->get("w")); lcd_h = num(l->get("h"));
+        if (const Json* lw = j.get("lcd")) { lcdw_y = num(lw->get("y")); lcdw_h = num(lw->get("h")); } else { lcdw_y = lcd_y; lcdw_h = lcd_h; }
         pot_min = num(j.get("pot_min_deg"), 240); pot_max = num(j.get("pot_max_deg"), -60);
         for (const Json& b : j.get("buttons")->arr) btn_label[int(num(b.get("code")))] = str(b.get("label"));
         disc = make_sprite(32, [](float x, float y) { return 16.f - std::hypot(x - 16, y - 16) + 0.5f; });
@@ -493,6 +501,18 @@ struct NativePanel::Gui {
             else if (k == "lcd_contrast") lcd_contrast = std::clamp(int(d), 0, 100);
             else if (k == "lcd_hue") lcd_hue = std::clamp(int(d), 0, 100);
             else if (k == "lcd_inv") lcd_inv = d != 0;
+            else if (k == "proll") pr.enabled = d != 0;
+            else if (k == "proll_x") pr.win_x = int(d);
+            else if (k == "proll_y") pr.win_y = int(d);
+            else if (k == "proll_w") pr.win_w = std::max(420, int(d));
+            else if (k == "proll_h") pr.win_h = std::max(300, int(d));
+            else if (k == "proll_split") pr.split = std::clamp(d, 0.2, 0.9);
+            else if (k == "proll_snap") { for (int s : {480, 240, 160, 120, 80, 60, 30, 0}) if (int(d) == s && !v.empty()) pr.snap = s; }
+            else if (k == "proll_lanes") {
+                pr.lanes.clear();
+                std::stringstream ss(v);
+                for (std::string id; std::getline(ss, id, ',');) if (!id.empty()) pr.lanes.push_back(id);
+            }
         }
     }
     void save_settings() {
@@ -503,6 +523,11 @@ struct NativePanel::Gui {
           << "\nfx=" << fx_pos << "\nmfx1=" << int(pot_raw[6]) << "\nmfx2=" << int(pot_raw[14]) << "\nmfx3=" << int(pot_raw[22])
           << "\nmfx4=" << int(pot_raw[7]) << "\nwin_w=" << win_w << "\nwin_h=" << win_h << "\nwin_max=" << (win_max ? 1 : 0)
           << "\nlcd_contrast=" << lcd_contrast << "\nlcd_hue=" << lcd_hue << "\nlcd_inv=" << (lcd_inv ? 1 : 0) << "\n";
+        std::string lanes;
+        for (const std::string& l : pr.lanes) lanes += (lanes.empty() ? "" : ",") + l;
+        f << "proll=" << (pr.enabled ? 1 : 0) << "\nproll_split=" << pr.split << "\nproll_snap=" << pr.snap << "\nproll_lanes=" << lanes << "\n";
+        if (pr.win_x != INT_MIN) f << "proll_x=" << pr.win_x << "\nproll_y=" << pr.win_y << "\n";
+        f << "proll_w=" << pr.win_w << "\nproll_h=" << pr.win_h << "\n";
     }
 
     // ================================================================================== input -> emulator
@@ -689,9 +714,9 @@ struct NativePanel::Gui {
     }
 
     // ---- toolbar: as the page's bar (RS7007 front panel, the status, the buttons on the right) ----
-    // The page's Sound, Piano Roll and Hardware view buttons are for the browser (its sound, its piano roll window, its
-    // MIDI ports and connection); this window plays through the emulator and has none of them.
-    enum BarId { kPickup, kContrast, kAbc, kLimiter, kKeys };
+    // The page's Sound and Hardware view buttons are for the browser (its sound, its MIDI ports and connection); this
+    // window plays through the emulator and has neither.  Piano Roll opens its own window (native_piano_roll.inl).
+    enum BarId { kProll, kPickup, kContrast, kAbc, kLimiter, kKeys };
     struct BarBtn { int id; std::string label; float x, w; };
     std::vector<BarBtn> bar_btns;
     std::string bar_logged;
@@ -700,7 +725,7 @@ struct NativePanel::Gui {
     void layout_bar(float ow) {
         bar_btns.clear();
         const float size = 14 * ui, pad = 11 * ui;
-        std::vector<std::pair<int, std::string>> items{{kPickup, "MIDI CC Pickup"}, {kContrast, "LCD Contrast"}};
+        std::vector<std::pair<int, std::string>> items{{kProll, "Piano Roll"}, {kPickup, "MIDI CC Pickup"}, {kContrast, "LCD Contrast"}};
         if (np.naming_.load()) items.push_back({kAbc, "ABC keys"});
         items.push_back({kLimiter, np.limiter_.load() ? "Limiter On" : "Limiter Off"});
         items.push_back({kKeys, "Keys"});
@@ -725,11 +750,12 @@ struct NativePanel::Gui {
     }
     bool bar_pressed(int i) const {
         const int id = bar_btns[size_t(i)].id;
-        return (id == kPickup && np.pickup_.load()) || (id == kContrast && pop) || (id == kKeys && help) || (id == kLimiter && np.limiter_.load());
+        return (id == kProll && pr.enabled) || (id == kPickup && np.pickup_.load()) || (id == kContrast && pop) || (id == kKeys && help) || (id == kLimiter && np.limiter_.load());
     }
     void bar_click(int i) {
         const int id = bar_btns[size_t(i)].id;
-        if (id == kPickup) { const bool on = !np.pickup_.load(); np.pickup_ = on; np.push({Event::Pickup, on ? 1 : 0}); }
+        if (id == kProll) pr.set_enabled(!pr.enabled);
+        else if (id == kPickup) { const bool on = !np.pickup_.load(); np.pickup_ = on; np.push({Event::Pickup, on ? 1 : 0}); }
         else if (id == kContrast) { pop = !pop; pop_drag = -1; }
         else if (id == kKeys) help = !help;
         else if (id == kLimiter) { const bool on = !np.limiter_.load(); np.limiter_ = on; np.push({Event::Limiter, on ? 1 : 0}); }
@@ -864,11 +890,18 @@ struct NativePanel::Gui {
         const int y0 = int(std::lround(sy(lcd_y))), y1 = int(std::lround(sy(lcd_y + lcd_h)));
         const int w = std::max(1, x1 - x0), h = std::max(1, y1 - y0);
         const LcdCols col = lcd_colors(lcd_contrast, lcd_hue, lcd_inv);
-        // the backing round the dots (the SVG's lcd-back, inside its outline)
-        const float edge = std::max(1.f, su(1.0 / 6));
-        const SDL_Color bgc{Uint8(col.bg[0]), Uint8(col.bg[1]), Uint8(col.bg[2]), 255};
-        fill(sx(lcd_x - 1.2) + edge, float(y0), float(x0) - sx(lcd_x - 1.2) - edge, float(h), bgc);
-        fill(float(x1), float(y0), sx(lcd_x + lcd_w + 1.2) - edge - float(x1), float(h), bgc);
+        // The window round the dots (the SVG's lcd-back: wider and taller than 240 x 64) in the panel colour, and its
+        // 1 px outline on top, so none of the artwork's green backing (or its anti-aliased edge) shows.
+        {
+            const SDL_Color bgc{Uint8(col.bg[0]), Uint8(col.bg[1]), Uint8(col.bg[2]), 255};
+            const int wx0 = int(std::lround(sx(lcd_x - 1.2))), wx1 = int(std::lround(sx(lcd_x + lcd_w + 1.2)));
+            const int wy0 = int(std::lround(sy(lcdw_y))), wy1 = int(std::lround(sy(lcdw_y + lcdw_h)));
+            fill(float(wx0), float(wy0), float(wx1 - wx0), float(y0 - wy0), bgc);                 // above
+            fill(float(wx0), float(y0 + h), float(wx1 - wx0), float(wy1 - y0 - h), bgc);          // below
+            fill(float(wx0), float(y0), float(x0 - wx0), float(h), bgc);                         // left
+            fill(float(x0 + w), float(y0), float(wx1 - x0 - w), float(h), bgc);                  // right
+            frame(float(wx0), float(wy0), float(wx1 - wx0), float(wy1 - wy0), 1.f, SDL_Color{0, 0, 0, 255});
+        }
         if (!lcd || w != lcd_tw || h != lcd_th) {
             if (lcd) SDL_DestroyTexture(lcd);
             lcd = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
@@ -1243,6 +1276,7 @@ struct NativePanel::Gui {
     // ================================================================================== state from the emulator
     void pull() {
         std::vector<std::pair<unsigned, uint8_t>> moves;
+        std::vector<std::string> proll;
         bool lcd_new = false, first = false;
         uint8_t pots[Panel::kSlots];
         {
@@ -1253,7 +1287,9 @@ struct NativePanel::Gui {
             moves.swap(np.pot_moves_);
             if (np.pots_valid_) { std::memcpy(pots, np.pots_, sizeof pots); first = true; np.pots_valid_ = false; }
             if (status != np.status_) { status = np.status_; dirty = true; }
+            proll.swap(np.proll_in_);
         }
+        for (const std::string& m : proll) { Json j; if (Json::parse(m, &j)) pr.receive(j); }
         if (lcd_new) { update_lcd(); dirty = true; }
         if (first)                                    // the emulator's knob positions when the window opened
             for (size_t i = 0; i < knobs.size(); ++i) {
@@ -1304,6 +1340,13 @@ struct NativePanel::Gui {
             np.push({Event::Restore, mfx_slot[i], mfx_saved[i]});
         }
         np.push({Event::Pot, int(Panel::kPadVelocitySlot), 200});
+        // the Piano Roll window: the page's messages, through the emulator thread (service())
+        pr.font = &font_info; pr.font_em = font_em; pr.ui = ui;
+        pr.send_on = [this](bool on) { np.proll_on_ = on; np.push({Event::Proll, on ? 1 : 0}); dirty = true; };
+        pr.send_edit = [this](const std::string& j) { np.push({Event::ProllEdit, 0, 0, 0, j}); };
+        pr.send_midi = [this](const std::vector<uint8_t>& b) { np.push({Event::Midi, 0, 0, 0, std::string(b.begin(), b.end())}); };
+        if (np.log) pr.log = [this](const std::string& l) { np.push({Event::Info, 0, 0, 0, l}); };
+        if (pr.enabled) { np.proll_on_ = true; np.push({Event::Proll, 1}); }
         if (np.pickup_.load()) np.push({Event::Pickup, 1});
         if (np.limiter_.load()) np.push({Event::Limiter, 1});
         return true;
@@ -1314,6 +1357,7 @@ struct NativePanel::Gui {
             wcv.notify_all();
             worker.join();
         }
+        pr.shutdown();                                  // (its geometry first, for the settings)
         if (win) {
             const Uint32 f = SDL_GetWindowFlags(win);
             win_max = f & SDL_WINDOW_MAXIMIZED;
@@ -1333,6 +1377,21 @@ struct NativePanel::Gui {
             SDL_Event e;
             if (SDL_WaitEventTimeout(&e, 4)) {
                 do {
+                    // the Piano Roll's window: its own events (keys it does not use reach the panel, as on the page)
+                    Uint32 wid = 0;
+                    switch (e.type) {
+                    case SDL_WINDOWEVENT: wid = e.window.windowID; break;
+                    case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: wid = e.button.windowID; break;
+                    case SDL_MOUSEMOTION: wid = e.motion.windowID; break;
+                    case SDL_MOUSEWHEEL: wid = e.wheel.windowID; break;
+                    case SDL_KEYDOWN: case SDL_KEYUP: wid = e.key.windowID; break;
+                    default: break;
+                    }
+                    if (wid && pr.owns(wid)) {
+                        if (!pr.event(e) && (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP)) key(e.key, e.type == SDL_KEYDOWN);
+                        if (e.type == SDL_WINDOWEVENT) dirty = true;      // (the toolbar's Piano Roll button)
+                        continue;
+                    }
                     switch (e.type) {
                     case SDL_QUIT: np.quit_ = true; break;
                     case SDL_MOUSEBUTTONDOWN: mouse_down(e.button); break;
@@ -1342,6 +1401,7 @@ struct NativePanel::Gui {
                     case SDL_KEYDOWN: key(e.key, true); break;
                     case SDL_KEYUP: key(e.key, false); break;
                     case SDL_WINDOWEVENT:
+                        if (e.window.event == SDL_WINDOWEVENT_CLOSE) np.quit_ = true;   // (with the Piano Roll open there is no SDL_QUIT)
                         if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) release_all_input();
                         if (e.window.event == SDL_WINDOWEVENT_LEAVE && drag.hit < 0) { hover = -1; bar_hover = -1; }
                         dirty = true;
@@ -1366,6 +1426,7 @@ struct NativePanel::Gui {
             const bool resize_due = want_w && (want_w != rw || want_h != rh) && t - want_since >= 120;
             if (collect_states()) dirty = true;               // states the worker has finished
             if (dirty || resize_due || t - last_render > 250) { render(); last_render = t; }
+            pr.frame(t);
         }
     }
 };
@@ -1382,6 +1443,12 @@ void NativePanel::push(const Event& e) {
 void NativePanel::set_status(const std::string& s) {
     std::lock_guard<std::mutex> g(mutex_);
     status_ = s;
+}
+
+void NativePanel::proll_message(const std::string& json) {
+    std::lock_guard<std::mutex> g(mutex_);
+    if (proll_in_.size() > 256) proll_in_.erase(proll_in_.begin());     // (nobody reads them: the window is closed)
+    proll_in_.push_back(json);
 }
 
 void NativePanel::send_pot(unsigned slot, uint8_t raw) {
@@ -1430,7 +1497,7 @@ void NativePanel::service() {
         char b[96] = {0};
         switch (e.kind) {
         case Event::Sw:
-            if (e.a != 0x59) panel_.set_switch(unsigned(e.a), e.b != 0);
+            if (e.a != 0x59) { panel_.set_switch(unsigned(e.a), e.b != 0); if (on_switch) on_switch(unsigned(e.a), e.b != 0); }
             std::snprintf(b, sizeof b, "sw 0x%02X %s", unsigned(e.a), e.b ? "down" : "up");
             break;
         case Event::Pot: panel_.set_pot(unsigned(e.a), uint8_t(e.b)); if (unsigned(e.a) < Panel::kSlots) seen_pots_[e.a] = uint8_t(e.b); std::snprintf(b, sizeof b, "pot %d = %d", e.a, e.b); break;
@@ -1447,6 +1514,9 @@ void NativePanel::service() {
         case Event::Pickup: if (on_pickup) on_pickup(e.a != 0); std::snprintf(b, sizeof b, "midi cc pickup %s", e.a ? "on" : "off"); break;
         case Event::Limiter: if (on_limiter) on_limiter(e.a != 0); std::snprintf(b, sizeof b, "limiter %s", e.a ? "on" : "off"); break;
         case Event::Info: if (log) log(e.s); break;
+        case Event::Proll: if (on_proll) on_proll(e.a != 0); std::snprintf(b, sizeof b, "piano roll %s", e.a ? "on" : "off"); break;
+        case Event::ProllEdit: if (on_proll_edit) on_proll_edit(e.s); std::snprintf(b, sizeof b, "piano roll edit (%zu bytes)", e.s.size()); break;
+        case Event::Midi: if (on_midi_in) on_midi_in(std::vector<uint8_t>(e.s.begin(), e.s.end())); std::snprintf(b, sizeof b, "midi in %zu bytes", e.s.size()); break;
         case Event::Restore: if (on_mfx_restore) on_mfx_restore(unsigned(e.a), uint8_t(e.b)); std::snprintf(b, sizeof b, "restore pot %d = %d", e.a, e.b); break;
         }
         if (log && b[0]) log(b);
@@ -1482,3 +1552,5 @@ void NativePanel::service() {
 }
 
 }  // namespace rs7000lcd
+
+#include "native_piano_roll.inl"

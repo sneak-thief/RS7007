@@ -271,7 +271,7 @@ html, body {{ margin: 0; padding: 0; background: #000; }}
         "states": states,
         **geo,
         "knobs": ctrl["knobs"], "selector": ctrl["selector"], "encoders": ctrl["encoders"], "pads": ctrl["pads"],
-        "lcd_canvas": ctrl["lcd_canvas"], "pot_min_deg": ctrl["pot_min_deg"], "pot_max_deg": ctrl["pot_max_deg"],
+        "lcd": ctrl["lcd"], "lcd_canvas": ctrl["lcd_canvas"], "pot_min_deg": ctrl["pot_min_deg"], "pot_max_deg": ctrl["pot_max_deg"],
         "buttons": [{"id": b_["id"], "label": b_["label"], "code": b_["code"]} for b_ in ctrl["buttons"]],
         "font": {"family": FONT_FAMILY},
     }

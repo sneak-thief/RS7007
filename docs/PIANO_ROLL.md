@@ -1,7 +1,8 @@
 # Piano Roll
 
 The browser panel's **Piano Roll** button (between Sound and MIDI CC Pickup) turns on a piano roll editor for the
-phrases of the current pattern. With it on, pressing **EDIT** on the RS7000 to edit the current track's events opens
+phrases of the current pattern. The native panel window (`--panel-native`) has the same button and the same editor, in
+a window of its own (README_NATIVE_PANEL.md, "Piano Roll"; below, "In the native window"). With it on, pressing **EDIT** on the RS7000 to edit the current track's events opens
 a floating window. The window shows that track's phrase and lets you edit it with the mouse. Each change is written
 into the RS7000's own pattern memory, so it plays, saves to card or SCSI and loads back like any other edit made on
 the unit.
@@ -219,6 +220,24 @@ any can edit.
 `--piano-roll` turns it on without a page and prints every message. `--proll-edit FILE@INSN` applies a
 `proll_edit` message from a file (for tests).
 
+## In the native window
+
+`src/native_piano_roll.hpp` / `.inl`: the page's `ui/web/pianoroll.js` ported to an SDL window of its own, opened by
+the native panel's toolbar button (2026-10-30). It is one more client of the same messages: the harness sends it every
+`{"t":"proll"}` and `{"t":"proll_pos"}` it sends the pages, applies its `{"t":"proll_edit"}`, sends the keys it plays to
+MIDI IN, and passes the window's panel keys to `PianoRoll::key()` (so EDIT opens it). The piano roll is on while a page
+or the window wants it. Its state, place, split, snap and lanes are kept in `rs7000_panel.ini`.
+
+What differs from the page: the window's own title bar carries the title (moving and sizing are the system's), scroll
+bars are drawn by the window, the snap and "+ CC lane" choices are small menus. On X11 the saved place is the frame's
+(window managers place the frame but report the inside), so it does not creep from session to session.
+
+`ui/tests/native_piano_roll_test.py` drives it with the owner's AUTOLD (21 checks; also with the Windows build under
+Wine): opening on EDIT with track 16's 134 notes and its controllers, the title, adding, deleting (and undoing),
+dragging a note, two lanes shown and one drawn in, each edit written and sent back by the emulator, the panel's keys
+still working from the Piano Roll window, the close box and the button, ending the run by closing the panel window,
+and the settings.
+
 ## Checked
 
 * **Unit tests:** `piano_roll_tests` decode and encode phrases, and write them into a model of the OS's memory.
@@ -243,6 +262,5 @@ any can edit.
     while playing.
 
 Not done or not tested:
-* **Not done:** songs (only patterns are handled). The native panel window (`--panel-native`) has no piano roll yet;
-  it is in the browser panel.
+* **Not done:** songs (only patterns are handled).
 * **Not tested:** a real RS7000, meters other than 4/4, and running out of pattern memory.

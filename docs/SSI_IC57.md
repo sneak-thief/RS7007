@@ -188,14 +188,27 @@ The OS records the tone generator's output (STEREO OUT RESAMPLING) through IC57 
 |---|---|
 | `0x33C/E`, `0x35C/E` | stream A: start sample address, count in 32-bit words (2 samples each). Reading `0x33C/E` gives the current address |
 | `0x37C/E`, `0x39C/E` | stream B, the same |
-| `0x204` bits 1-0 | `10` stereo (A left, B right), `01` B only, `00` A only |
+| `0x204` bits 1-0 | `10` stereo (A = MELO 0 left, B = MELO 1 right), `01` B only, `00` A only |
 | `0x206` bit 0 | run; the addresses are taken when it is set |
 | `0x206` bit 1 | loop: wrap at the end (the pre-trigger ring); without it the recording stops at start + 2 x count |
-| `0x3E0` / `0x3E2` / `0x3E4` | left / right / mono sample of the largest size since the last read (signed); the OS uses their size for the meters and the level trigger |
+| `0x3E0` / `0x3E2` / `0x3E4` | sample of the largest size since the last read (signed) of A (or of B when B records alone) / of B's input / of the mix; the OS uses their size for the meters and the level trigger (the trigger compares the top 7 bits with TRIGGER LEVEL) |
 
 At power-on the OS records 221 words (442 frames) at sample address 0x01FFFE00 and waits for the end address
 (0x8C16F0F8). While it waits for a trigger it keeps a 2205-word stereo ring at A = 0, B = 0x00FFFF00 (`0x0003`);
 when the trigger comes it starts the real recording one-shot.
+
+### Channels and mono types (2026-10-31)
+
+IC57 records the SWP30B's **MELO 0 / 1** with either source: with A/D INPUT the OS routes the A/D converter (MELI 0/1)
+there through the chip's mixer, with STEREO OUT RESAMPLING the whole tone generator. The TYPE is set by that routing,
+not in IC57. Stream A = MELO 0, B = MELO 1; `0x3E0` = the peak of A, or of B when B records alone; `0x3E2` = B's
+input. Mono L and Mono L+R record A alone (`0x2290`), Mono R B alone (`0x2291`), and the OS reads `0x3E0` for the meter
+and LEVEL trigger of every mono type.
+
+The OS decides which stream is left with a test at power-on (A alone records the test signal on MELO 0, or not; RAM
+`0x8C5B6870`) and adapts everything to the result. See `docs/AUDIO_INPUT.md` ("Channels"). Until 2026-10-30 the
+emulator made that test fail, which led the OS to the swapped wiring and Mono L to the silent side; the 2026-10-30 fix
+followed the swapped wiring, the 2026-10-31 model makes the test pass.
 
 ### Resampling source (0x004)
 

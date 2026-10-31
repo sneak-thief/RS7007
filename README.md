@@ -72,10 +72,10 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
   * A SmartMedia card backed by a folder or an image file; the OS mounts it, and LOAD and SAVE work on it.
   * SCSI hard disks, removable disks and CD-ROMs from image files.
   * Battery SRAM and flash are kept between sessions.
-* **Sampling** works, including resampling the stereo output.
+* **Sampling** works: from the SAMPLING INPUT, fed from a sound card, another program, a WAV file or a test tone (`--audio-in`, `docs/AUDIO_INPUT.md`), and by resampling the stereo output.
 * **The AIEB2 I/O board:** its assignable and digital outputs.
 * **Extras:**
-  * a Piano Roll editor for the current track (`docs/PIANO_ROLL.md`);
+  * a Piano Roll editor for the current track, in the browser panel and in the native window (`docs/PIANO_ROLL.md`);
   * a true-peak limiter on the live output (`docs/LIMITER.md`);
   * fast LOAD and SAVE (`docs/FAST_IO.md`).
 * **Speed:** the SH-3 runs as compiled x86-64 code, interrupt handling and the C library's division included, and the
@@ -142,6 +142,11 @@ The same with the browser panel: replace `--panel-native` with
   * MASTER VOLUME scales the live outputs.
   * `--limiter` starts with the true-peak limiter on.
 * **Recording:** `--swp-wav out.wav` records the chip's output (before MASTER VOLUME).
+* **Sampling input:** `--audio-in SOURCE` feeds the SAMPLING INPUT (sample with SOURCE = A/D INPUT):
+  `pulse[:SOURCE]` or `cmd:COMMAND` on Linux / WSL2, `wasapi[:NAME]` or `wasapi-loopback[:NAME]` (what an output
+  plays) on Windows, `wav:FILE[,loop]` or `sine:HZ[,DB[,L|R]]` anywhere. `--audio-in-gain DB` is the INPUT knob,
+  `--audio-in-monitor 0` stops it being heard on the record page, `--audio-in-through` feeds it in normal play too.
+  TRIGGER LEVEL 64 means half of full scale. See `docs/AUDIO_INPUT.md`.
 * **The run's speed:** it prints `speed: ... x real time` at the end. On a 2-core machine a playing song runs at about
   8.5× real time (SH-3 JIT, SWP30B on its own thread; about 6.5× with `--swp-thread 0`). A live run needs only 1×, so
   this is headroom. If the host can't keep up, the run says "falling behind real time".
@@ -261,7 +266,7 @@ The same with the browser panel: replace `--panel-native` with
 * **Sample RAM:** 64 MB of SIMMs by default (`--swp-simm MB`). The OS's own RAM-size probe sees the size you set
   (`docs/SWP30_MEMORY.md`).
 * **IC57 (the "SSI"):** modelled as far as its wave-memory port (loading samples) and its recording path (sampling and
-  resampling). Its digital-audio router is not modelled (`docs/SSI_IC57.md`).
+  resampling, from MELO 0/1). Its digital-audio router is not modelled (`docs/SSI_IC57.md`).
 * **Reset:** the chip is held in reset while CPU pin PE6 (SWP-RES) is high, as the boot loader drives it.
 * **Render thread:** by default the chip renders on its own thread, in parallel with the CPU. Every input becomes a
   command carried out in order, and whatever needs the chip's state (a register read, the IC57 port) first brings it
@@ -339,7 +344,7 @@ The register details, and what has been checked, are in `docs/SMARTMEDIA.md` and
   * knob sync, piano roll, MIDI, timing.
 * **`ui/tests/`:**
   * `panel_test.py`: the page in headless Chromium;
-  * `e2e_emulator.py`, `piano_roll_test.py` and `native_panel_test.py`: the real emulator with the page or the window.
+  * `e2e_emulator.py`, `piano_roll_test.py`, `native_panel_test.py` and `native_piano_roll_test.py`: the real emulator with the page or the window.
     These need your dumps.
 * **`scripts/cold_boot_check.sh` and `scripts/card_check.sh`:** boot and card regression checks.
 

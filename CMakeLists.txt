@@ -70,7 +70,7 @@ target_compile_features(swp30core PUBLIC cxx_std_20)
 target_include_directories(swp30core PUBLIC third_party/s-mu2000/src PRIVATE third_party/s-mu2000/src/compat third_party/s-mu2000/src/mame/sound)
 
 find_package(Threads REQUIRED)
-add_library(rs7000swp src/swp30_port.cpp src/audio_out.cpp src/aieb2.cpp src/ssi.cpp)
+add_library(rs7000swp src/swp30_port.cpp src/audio_out.cpp src/audio_in.cpp src/aieb2.cpp src/ssi.cpp)
 target_include_directories(rs7000swp PUBLIC include)
 target_link_libraries(rs7000swp PUBLIC rs7000lcd Threads::Threads ${CMAKE_DL_LIBS} PRIVATE swp30core)
 if(WIN32)

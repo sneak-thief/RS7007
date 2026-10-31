@@ -338,6 +338,11 @@ void Swp30Port::run_one() {
     ++frames_begun_;
     s32 l = 0, r = 0;
     if (chip_in_reset_) { ++xs_.samples; push_frame(0, 0); return; }
+    if (on_input) {
+        int32_t meli[16] = {};
+        on_input(meli);
+        for (int i = 0; i < 16; ++i) impl_->chip.set_meli(i, meli[i]);
+    }
     impl_->chip.run_sample(l, r);                         // DAC scale: +-0x20000 (18 bit)
     // RS7000 patch: 16-bit output = DAC value >> 1 (it was >> 2).  The owner's resamplings of the same pattern on the
     // unit and the emulator (TriSineA C2 / C3 / C5, filter, effects and EQ off) differ by exactly 6.0 dB at every note;

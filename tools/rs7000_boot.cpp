@@ -10,6 +10,7 @@
 //                         [--swp-rom WAVE_L.bin WAVE_H.bin] [--swp-sintab F.bin] [--swp-wav out.wav]
 //                         [--swp-wave-image wave_words_lo_hi.bin [--swp-wave-le]] [--swp-trace N] [--swp-simm MB]
 //                         [--audio pulse|pulse:SINK|cmd:COMMAND|wasapi|wasapi:NAME|null] [--audio-latency MS] [--audio-outs 1-2,3-4] [--audio-also DEV] [--audio-volume V] [--realtime]
+//                         [--audio-in pulse[:SOURCE]|cmd:COMMAND|wasapi[:NAME]|wasapi-loopback[:NAME]|wav:FILE[,loop]|sine:HZ[,DB[,L|R]]|null] [--audio-in-gain DB] [--audio-in-monitor 0|1] [--audio-in-through]
 //                         [--swp-batch] [--swp-thread 0|1] [--swp-write-wait NS | --swp-write-wait-mu2000] [--no-jit] [--battery VOLTS]
 //                         [--aieb2] [--aieb2-wav F] [--aieb2-monitor]
 //                         [--midi-in F] [--midi HEX@INSN]... [--midi-out-a F] [--midi-out-b F]
@@ -21,7 +22,7 @@
 //                         [--no-spc] [--spc-open VAL] [--spc-ints V] [--spc-st2 V] [--spc-cmd V] [--spc-log N]
 //                         [--key CODE@START[+HOLD]]... [--no-slave-open] [--swp-res-low] [--pc-log HEX]... [--pc-log-max N]
 //                         [--enc K+@START | K-@START]... [--poke HEXADDR=HEXBYTE@INSN]... [--pot SLOT=V@START]... [--console-in TEXT@INSN]... [--ssi-trace N] [--ssi-drop]
-//                         [--swp-tail N] [--swp-dump-meg F] [--dump-wave-ram F]
+//                         [--swp-tail N] [--swp-dump-meg F] [--dump-wave-ram F [--dump-wave-ram-mb N]]
 //                         [--knob-sync | --no-knob-sync] [--knob-log] [--dump-ram-at F@INSN]... [--peek LABEL:ADDR:LEN[,ADDR:LEN]@INSN]...
 //                         [--midi-pickup] [--limiter] [--led-log] [--no-led-beat-sync] [--timing-log FILE] [--no-scif-sync] [--midi-immediate] [--midi-latency MS] [--panel-native] [--midi-list] [--midi-in-port P] [--midi-out-a-port P] [--midi-out-b-port P]
 //                         [--no-fast-io] [--io-spans] [--no-io-turbo] [--piano-roll] [--proll-edit FILE@INSN]
@@ -42,7 +43,8 @@
 // plain CS5 latch there instead.  --ssi-trace N prints the first N transfers, --ssi-drop discards the data (debugging).
 // --enc K+@START / K-@START turns encoder K (0..3, left to right) one step at an instruction count, like --key.
 // --swp-tail N prints the last N SWP30 register accesses at exit; --swp-dump-meg F writes the MEG program, constants
-// and mixer routing at exit; --dump-wave-ram F writes the first 8 MB of the sample DRAM (16-bit little-endian samples).
+// and mixer routing at exit; --dump-wave-ram F writes the first 8 MB of the sample DRAM (16-bit little-endian samples; --dump-wave-ram-mb N:
+// the first N MB, up to 64).
 //
 // Real dumps: `--cold flash.bin` (IC37 + IC79 concatenated, 4 MB) starts at the reset vector 0xA0000000 and lets the
 // boot loader and the HI7700 kernel in flash do everything (BSC/DMAC/TMU/interrupts are the on-chip models in
@@ -77,6 +79,16 @@
 // interface's 1-2 = line out, 3-4 = headphones; default 1-2); --audio-also DEV (repeatable) plays the same sound on another
 // device too (some Windows drivers show line out and headphones as two stereo devices); the panel's MASTER VOLUME knob scales the live outputs (--audio-volume sets it until a page
 // reports the knob).  --swp-wav still records the unscaled output.
+//
+// Sampling input: --audio-in feeds the RS7000's SAMPLING INPUT (the A/D converter, SWP30B MELI 0/1) from a recording
+// device (pulse[:SOURCE], wasapi[:NAME], wasapi-loopback[:NAME] = what an output plays), a program's stdout
+// (cmd:COMMAND, raw S16LE 44.1 kHz stereo), a WAV file (wav:FILE, from the start each time the A/D input opens;
+// ",loop" repeats it) or a test tone (sine:HZ[,DB[,L|R]]).  It is listened to on the record page with SOURCE = A/D
+// INPUT, where the OS routes it to the recorder by TYPE (stereo / mono L / R / L+R) and the meters and the LEVEL
+// trigger see it.  --audio-in-gain DB (default 0, -60..+40) is the input knob; --audio-in-monitor 1 (the default)
+// also plays it on the outputs while the A/D input is open.  The input is fed only while the A/D input is open;
+// --audio-in-through feeds it all the time (the OS also mixes it into the normal output, at about -24 dB).  Without
+// --audio-in the input is silent.  Live inputs need a real-time run (--audio or --realtime); docs/AUDIO_INPUT.md.
 //
 // SWP30 timing: by default every SWP30 register access first runs the chip up to the CPU's current time (sample-accurate,
 // like S-MU2000's lock-step); --swp-batch restores the old per-slice rendering.  --swp-thread 0 renders the tone
@@ -159,6 +171,7 @@
 #include "rs7000lcd/fast_io.hpp"
 #include "rs7000lcd/piano_roll.hpp"
 #include "rs7000swp/audio_out.hpp"
+#include "rs7000swp/audio_in.hpp"
 #include "rs7000lcd/persist.hpp"
 #include "rs7000lcd/ws_server.hpp"
 #include "rs7000lcd/rs7000_lcd_port.hpp"
@@ -272,6 +285,7 @@ int main(int argc, char** argv) {
     int scsi_trace = 0, scsi_log = 0, ssi_trace = 0;
     bool ssi_drop = false;
     std::string swp_dump_meg, dump_wave_ram;
+    int dump_wave_ram_mb = 8;
     bool spc_legacy = false;
     int latch_log = 0;
     bool svc_tail_show = false;
@@ -294,6 +308,9 @@ int main(int argc, char** argv) {
     unsigned audio_pairs = 1;                    // --audio-outs: output channel pairs that get the mix (bit p = 2p+1 / 2p+2)
     double audio_volume = 1.0;
     bool realtime = false;
+    std::string audio_in_spec;                                 // --audio-in: the SAMPLING INPUT (A/D converter)
+    double audio_in_gain_db = 0;
+    bool audio_in_monitor = true, audio_in_through = false;
     bool swp_batch = false;
     int swp_thread = -1;                           // --swp-thread: -1 = by the number of cores
     bool no_jit = false;
@@ -363,6 +380,10 @@ int main(int argc, char** argv) {
         }
         else if (a == "--audio-volume" && i + 1 < argc) audio_volume = std::max(0.0, std::min(1.0, std::atof(argv[++i])));
         else if (a == "--realtime") realtime = true;
+        else if (a == "--audio-in" && i + 1 < argc) audio_in_spec = argv[++i];
+        else if (a == "--audio-in-gain" && i + 1 < argc) audio_in_gain_db = std::max(-60.0, std::min(40.0, std::atof(argv[++i])));
+        else if (a == "--audio-in-monitor" && i + 1 < argc) audio_in_monitor = std::atoi(argv[++i]) != 0;
+        else if (a == "--audio-in-through") audio_in_through = true;
         else if (a == "--swp-batch") swp_batch = true;
         else if (a == "--swp-thread" && i + 1 < argc) swp_thread = std::atoi(argv[++i]) != 0;
         else if (a == "--no-jit") no_jit = true;
@@ -448,6 +469,7 @@ int main(int argc, char** argv) {
         else if (a == "--scsi-log" && i + 1 < argc) scsi_log = std::atoi(argv[++i]);
         else if (a == "--ssi-trace" && i + 1 < argc) ssi_trace = std::atoi(argv[++i]);   // first N wave-memory transfers through IC57
         else if (a == "--ssi-drop") ssi_drop = true;                                     // debugging: IC57 discards sample data
+        else if (a == "--dump-wave-ram-mb" && i + 1 < argc) dump_wave_ram_mb = std::max(1, std::min(64, std::atoi(argv[++i])));
         else if (a == "--dump-wave-ram" && i + 1 < argc) dump_wave_ram = argv[++i];     // first 8 MB of the sample DRAM at exit (16-bit samples, little-endian)
         else if (a == "--swp-dump-meg" && i + 1 < argc) swp_dump_meg = argv[++i];        // MEG program + mixer routing at exit
         else if (a == "--pc-log" && i + 1 < argc) pc_logs.push_back(uint32_t(std::stoul(argv[++i], nullptr, 16)));
@@ -792,15 +814,50 @@ int main(int argc, char** argv) {
                     aieb2_monitor ? "; AS outputs mixed into the main output" : "", aieb2_wav.empty() ? "" : "; recording to ",
                     aieb2_wav.c_str());
     }
-    {                                                          // IC57 records the tone generator's output (resampling)
+    // ---- SAMPLING INPUT (--audio-in): the A/D converter on MELI 0/1 --------------------------------------------
+    std::unique_ptr<rs7000swp::AudioInput> audio_in;
+    if (!audio_in_spec.empty()) {
+        std::string err;
+        audio_in = rs7000swp::AudioInput::open(audio_in_spec, audio_latency_ms, &err);
+        if (!audio_in) { std::fprintf(stderr, "audio-in: %s\n", err.c_str()); return 1; }
+        std::printf("audio-in: %s, gain %+.1f dB; used on the record page with SOURCE = A/D INPUT (%s)%s\n", audio_in->description().c_str(),
+                    audio_in_gain_db, audio_in_monitor ? "monitored on the outputs there" : "not monitored",
+                    audio_in_through ? "; also fed in normal play (--audio-in-through)" : "");
+    }
+    struct AdState { bool open = false; int16_t l = 0, r = 0; } ad;   // (l / r: the last input frame after the gain)
+    const int32_t in_gain = int32_t(std::lround(std::pow(10.0, audio_in_gain_db / 20) * 4096));   // 4.12 fixed point
+    if (audio_in) {
+        // The A/D converter's 16 bits sit on the serial line as MELO's do: x << 5 comes back as x after an unattenuated
+        // route (the scale the recorder takes MELO at; the unit's analog INPUT knob sets the real level) [I].
+        // By default the input is only there while the A/D input is open (the record page with SOURCE = A/D INPUT).  In
+        // normal play V1.22 also routes MELI 0/1 into the mix (about -24 dB) and the effects; --audio-in-through feeds
+        // the input all the time, so that is heard too, as it would be on the unit (docs/AUDIO_INPUT.md).
+        swp.on_input = [&ssi, &ad, &audio_in, in_gain, through = audio_in_through](int32_t* meli) {
+            const bool open = ssi.ad_input();
+            if (open && !ad.open) audio_in->restart();     // a file / tone starts again; a device drops what it queued
+            ad.open = open;
+            if (!open && !through) { ad.l = ad.r = 0; return; }
+            int16_t l, r;
+            audio_in->next(&l, &r);
+            const auto g = [in_gain](int16_t v) { return int16_t(std::clamp<int32_t>((int32_t(v) * in_gain) >> 12, -32768, 32767)); };
+            ad.l = g(l); ad.r = g(r);
+            meli[0] = int32_t(ad.l) << 5;
+            meli[1] = int32_t(ad.r) << 5;
+        };
+    }
+    {                                                          // IC57 records MELO 0/1 (A/D input or resampling)
         auto prev = swp.on_frame;
-        swp.on_frame = [&ssi, &swp, prev](int16_t& l, int16_t& r) {
+        const bool monitor = audio_in_monitor;
+        swp.on_frame = [&ssi, &swp, prev, monitor](int16_t& l, int16_t& r) {
             if (prev) prev(l, r);
-            if (ssi.resampling()) {                        // the mix comes out on MELO 0/1 (16-bit << 5) through IC57
-                const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v >> 5, -32768, 32767)); };
-                l = sat(swp.melo(0)); r = sat(swp.melo(1));
+            const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v >> 5, -32768, 32767)); };
+            const int16_t m0 = sat(swp.melo(0)), m1 = sat(swp.melo(1));
+            if (ssi.resampling()) { l = m0; r = m1; }      // the mix comes out on MELO 0/1 (16-bit << 5) through IC57
+            else if (monitor && ssi.ad_input()) {          // the A/D input as the OS routed it, added to the outputs [?]
+                l = int16_t(std::clamp<int32_t>(int32_t(l) + m0, -32768, 32767));
+                r = int16_t(std::clamp<int32_t>(int32_t(r) + m1, -32768, 32767));
             }
-            ssi.record_frame(l, r);
+            ssi.record_frame(m0, m1);
         };
     }
     if (swp_thread < 0) {
@@ -977,12 +1034,25 @@ int main(int argc, char** argv) {
         key_events.push_back({cpu.instructions(), 0x23, true});
         key_events.push_back({cpu.instructions() + 3000000, 0x23, false});
     };
+    // Clients: the browser pages (any page that wants it) and the native window's Piano Roll (--panel-native).
+    bool proll_page = false, proll_native = false;
     auto proll_send = [&](const std::string& m) {
         if (m.empty()) return;
         if (panel_on) panel_bridge.send_text(m);
+        if (native) native->proll_message(m);
         if (proll_cli) std::printf("proll: %s (insn %llu)\n", m.c_str(), (unsigned long long)cpu.instructions());
     };
-    panel_bridge.on_proll = [&](bool on) { proll.enabled = on || proll_cli; if (on) proll_send(proll.poll(true)); };
+    auto proll_want = [&] { proll.enabled = proll_page || proll_native || proll_cli; };
+    panel_bridge.on_proll = [&](bool on) { proll_page = on; proll_want(); if (on) proll_send(proll.poll(true)); };
+    if (native) {
+        native->on_proll = [&](bool on) { proll_native = on; proll_want(); if (on) proll_send(proll.poll(true)); };
+        native->on_proll_edit = [&](const std::string& text) {
+            rs7000lcd::Json j;
+            if (rs7000lcd::Json::parse(text, &j)) proll_send(proll.apply(j));
+        };
+        native->on_midi_in = [&](const std::vector<uint8_t>& b) { midi_to_os(b); };   // the Piano Roll's keyboard
+        native->on_switch = [&](unsigned code, bool down) { proll.key(code, down); };  // EDIT opens the Piano Roll
+    }
     panel_bridge.on_proll_edit = [&](const rs7000lcd::Json& j) { proll_send(proll.apply(j)); };
     panel_bridge.on_proll_close = [&] { proll.close(); };
     panel_bridge.on_switch = [&](unsigned code, bool down) { proll.key(code, down); tlog.key(double(cpu.instructions()) * 25, code, down); };
@@ -1123,6 +1193,9 @@ int main(int argc, char** argv) {
     double t_cpu = 0, t_swp = 0;                                // seconds spent in the CPU / the SWP30 (speed report)
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+    if (audio_in && audio_in->live() && !audio_dev && !realtime)
+        std::printf("audio-in: note: a live input needs a real-time run (--audio or --realtime, or a panel page playing the sound); "
+                    "faster, it runs dry (silence) and slower, it skips\n");
     // --max 0 = no budget; a live run (sound, panel page or --realtime) without --max also runs until Ctrl-C.
     if (max_insn == 0 || (!max_given && (!audio_dev_spec.empty() || panel_on || realtime))) {
         max_insn = UINT64_MAX;
@@ -1206,11 +1279,11 @@ int main(int argc, char** argv) {
             const auto b = midi_ports.take_input();
             if (!b.empty()) midi_to_os(b);
         }
-        if (proll.enabled && panel_on && cpu.instructions() >= proll_pos_next) {   // the play head, every 1 M instructions (25 ms)
+        if (proll.enabled && (panel_on || proll_native) && cpu.instructions() >= proll_pos_next) {   // the play head, every 1 M instructions (25 ms)
             proll_pos_next = cpu.instructions() + 1000000;
             const double delay = audio_dev && audio_dev->alive() ? double(audio_dev->queued_frames()) / 44100.0 : 0.0;
             const std::string m = proll.position(delay);
-            if (!m.empty()) panel_bridge.send_text(m);
+            if (!m.empty()) { if (panel_on) panel_bridge.send_text(m); if (native && proll_native) native->proll_message(m); }
         }
         if (proll.enabled && cpu.instructions() >= proll_next) {      // the piano roll looks at the OS every 2 M instructions (50 ms)
             proll_next = cpu.instructions() + 2000000;
@@ -1521,7 +1594,7 @@ int main(int argc, char** argv) {
     }
     if (!swp_dump_meg.empty()) swp.dump_meg(swp_dump_meg);
     if (!dump_wave_ram.empty()) {
-        std::vector<uint8_t> out(8u << 20);
+        std::vector<uint8_t> out(size_t(dump_wave_ram_mb) << 20);
         for (uint32_t i = 0; i < out.size() / 2; ++i) { const uint16_t v = swp.wave_read16(rs7000swp::Ssi::kDramHalf + i); out[2 * i] = uint8_t(v); out[2 * i + 1] = uint8_t(v >> 8); }
         if (std::FILE* f = std::fopen(dump_wave_ram.c_str(), "wb")) { std::fwrite(out.data(), 1, out.size(), f); std::fclose(f); }
     }
@@ -1570,6 +1643,15 @@ int main(int argc, char** argv) {
             std::printf("AIEB2: %llu control writes, %llu serial words; output peaks", (unsigned long long)as.control_writes, (unsigned long long)as.serial_words);
             for (int c = 0; c < rs7000swp::Aieb2::kChannels; ++c) std::printf(" %s %d", rs7000swp::Aieb2::kChannelNames[c], as.peak[c]);
             std::printf("%s%s\n", aieb2_wav.empty() ? "" : "; written to ", aieb2_wav.c_str());
+        }
+        if (audio_in) {
+            const auto is = audio_in->stats();
+            std::printf("audio-in: %llu frames read", (unsigned long long)is.frames_read);
+            if (audio_in->live()) std::printf(", %llu captured, %llu missing (silence), %llu skipped", (unsigned long long)is.frames_captured,
+                                              (unsigned long long)is.frames_missing, (unsigned long long)is.frames_skipped);
+            const std::string e = audio_in->last_error();
+            std::printf("%s%s\n", e.empty() ? "" : "; stopped: ", e.c_str());
+            audio_in->close();
         }
         { const auto& sp = swp.stats(); std::printf("SWP30: MELO peaks:"); for (int m = 0; m < 16; ++m) std::printf(" %d", sp.melo_peak[m] >> 11); std::printf("  (16-bit scale)\n"); }
         std::printf("SWP30: timing %s, %llu catch-ups, write waits %.3f ms charged to the CPU%s\n",

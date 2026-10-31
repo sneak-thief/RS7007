@@ -13,5 +13,6 @@ void NativePanel::stop() {}
 void NativePanel::service() {}
 void NativePanel::send_pot(unsigned, uint8_t) {}
 void NativePanel::set_status(const std::string&) {}
+void NativePanel::proll_message(const std::string&) {}
 
 }  // namespace rs7000lcd

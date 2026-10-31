@@ -168,6 +168,10 @@ public:
     int32_t melo(int i) const;
     // Called after every rendered sample period (tests, scopes); keep it cheap.
     std::function<void()> on_sample;
+    // Called before every rendered frame: the serial inputs MELI 0..15 for it (27-bit wire scale; zeroed before the
+    // call).  The RS7000's A/D converter (SAMPLING INPUT) is MELI 0 / 1 (left / right), which the OS routes through the
+    // mixer to MELO 0 / 1 for IC57 to record (docs/AUDIO_INPUT.md).
+    std::function<void(int32_t* meli)> on_input;
     // Called for every rendered frame before it is queued, with the DAC sample (16-bit); may change it (AIEB2 monitor).
     std::function<void(int16_t& l, int16_t& r)> on_frame;
     // (is_write, halfword index, value) for every register access.

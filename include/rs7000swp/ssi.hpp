@@ -17,10 +17,11 @@
 //   * resampling source: see resampling() below (0x004 bit 11 -> MELO 0/1 to the outputs and the recorder).
 //   * recording (resampling; OS routines RAM 0x8C185D34 start, 0x8C185F48 stop, 0x8C185EA4 poll; [I]): stream
 //     A = (address 0x33C/E, count 0x35C/E), B = (0x37C/E, 0x39C/E), same units as above.  0x204 bit 1 = stereo (A
-//     left, B right), bit 0 = B only, neither = A only (mono).  0x206 bit 0 runs the recording (the addresses are
+//     left, B right), bit 0 = B only, neither = A only (mono; see record_frame for the channels).  0x206 bit 0 runs the recording (the addresses are
 //     taken when it is set), bit 1 makes it loop (the OS keeps a ring while it waits for the trigger and notices the
 //     wrap); without bit 1 it stops at the end, which the OS polls for (address >= start + 2 x count; boot-time check
-//     0x8C16F0F8).  Each output frame of the tone generator (STEREO OUT) goes to sample memory.  Reading 0x33C/E /
+//     0x8C16F0F8).  Each sample period of MELO 0 / 1 (the A/D input or the tone generator, as the
+//     OS routed them) goes to sample memory.  Reading 0x33C/E /
 //     0x37C/E gives the current A / B address.  0x3E0 / 0x3E2 / 0x3E4 give the left / right / mono sample of the
 //     largest size since the last read (signed); the OS takes their size for the level meters and the trigger.
 // The FIFOs never fill or run dry here: every word moves at once.  Everything else in the window reads as all ones,
@@ -47,13 +48,17 @@ public:
     struct Stats { uint64_t write_sessions = 0, read_sessions = 0, words_written = 0, words_read = 0; };
     const Stats& stats() const { return stats_; }
     uint16_t status() const;
-    // One output frame of the tone generator (the RS7000's STEREO OUT, the resampling source).
-    void record_frame(int16_t l, int16_t r);
+    // One sample period of the recorder's input, the SWP30B's MELO 0 / 1 (16-bit): the A/D input or the tone
+    // generator, as the OS routed them (see record_frame in ssi.cpp).
+    void record_frame(int16_t melo0, int16_t melo1);
     bool recording() const { return rec_on_; }
     // 0x004 bit 11: resampling.  The OS sets 0x0A6E on the record page with SOURCE = STEREO OUT RESAMPLING (0x006E with
     // A/D INPUT, 0x002E otherwise) and then mixes the whole tone generator to serial outputs MELO 0/1 instead of the
     // DAC pair; IC57 records that pair and passes it to the outputs, so the pattern stays audible while it records.
     bool resampling() const { return (reg_[0x004 >> 1] & 0x0800) != 0; }
+    // 0x004 = 0x006E: the record page with SOURCE = A/D INPUT (bit 6 without bit 11).  The A/D input is listened to
+    // (and, with --audio-in-monitor, heard on the outputs) while this is set.
+    bool ad_input() const { return (reg_[0x004 >> 1] & 0x0840) == 0x0040; }
     struct RecStats { uint64_t frames = 0, sessions = 0; };
     const RecStats& rec_stats() const { return rec_stats_; }
 

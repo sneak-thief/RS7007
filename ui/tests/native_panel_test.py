@@ -116,8 +116,8 @@ def main():
         mark(); click_at(*w.centre("card")); check("card inserted" in new(), "and inserts it again")
         bars = re.findall(r"toolbar: (.*)", log())
         bar = {m.group(1).strip(): int(m.group(2)) for m in re.finditer(r"([A-Za-z ]+?) @(\d+)", bars[-1].strip())} if bars else {}
-        check(list(bar)[:2] == ["MIDI CC Pickup", "LCD Contrast"] and list(bar)[-1] == "Keys" and "LED test" not in bar and "Reset knobs" not in bar,
-              f"the toolbar has the page's buttons: MIDI CC Pickup, LCD Contrast, Limiter, Keys ({list(bar)})")
+        check(list(bar)[:3] == ["Piano Roll", "MIDI CC Pickup", "LCD Contrast"] and list(bar)[-1] == "Keys" and "LED test" not in bar and "Reset knobs" not in bar,
+              f"the toolbar has the page's buttons: Piano Roll, MIDI CC Pickup, LCD Contrast, Limiter, Keys ({list(bar)})")
         mark(); click_at(bar.get("MIDI CC Pickup", 0), 24); check("midi cc pickup on" in new(), "toolbar: MIDI CC Pickup on")
         mark(); click_at(bar.get("MIDI CC Pickup", 0), 24); check("midi cc pickup off" in new(), "and off")
         check("panel input: limiter on" in log(), "the Limiter comes on from the settings file")

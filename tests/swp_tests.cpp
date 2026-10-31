@@ -687,7 +687,7 @@ static void t_filter_lfo() {
     CHECK(dips >= 7 && dips <= 10);
 }
 
-// IC57 recording (resampling) with the OS's register sequence (RAM 0x8C185D34): 0x204 bit 1 = stereo, streams
+// IC57 recording (A/D input and resampling) with the OS's register sequence (RAM 0x8C185D34): 0x204 bit 1 = stereo, streams
 // A = 0x33C / 0x35C, B = 0x37C / 0x39C, 0x206 bit 0 = run, bit 1 = loop.  Without these the record addresses read
 // 0xFFFF and the peaks 0xFFFF (a level of 1): the OS waited for its level / measure trigger forever.
 static void t_ssi_record() {
@@ -721,18 +721,43 @@ static void t_ssi_record() {
     for (int i = 0; i < 6; ++i) s.record_frame(int16_t(1000 + i), 0);
     CHECK_EQ(rd32(0x33C), 0x202u);
     CHECK_EQ(int16_t(p.wave_read16(rs7000swp::Ssi::kDramHalf + 0x200)), 1004);
-    // mono (0x204 bits 1-0 = 0): A gets (L + R) / 2, B untouched
+    // A alone (0x204 bits 1-0 = 0: the OS's Mono L and Mono L+R): A records MELO 0, B untouched
     w(0x206, 0x0000); w(0x204, 0x2290);
     pair(0x33C, 0x800); pair(0x35C, 1);
     w(0x206, 0x0001);
+    (void)s.read(0x3E0, 2); (void)s.read(0x3E2, 2);
     s.record_frame(300, 100);
-    CHECK_EQ(int16_t(p.wave_read16(rs7000swp::Ssi::kDramHalf + 0x800)), 200);
+    CHECK_EQ(int16_t(p.wave_read16(rs7000swp::Ssi::kDramHalf + 0x800)), 300);
     CHECK_EQ(rd32(0x37C), 0x400u);                       // B address stays where it was latched
     CHECK(s.rec_stats().sessions == 3);
+    CHECK_EQ(int16_t(s.read(0x3E0, 2)), 300);            // the OS's meter / LEVEL trigger for every mono type: 0x3E0
+    // B alone (bits 1-0 = 1: Mono R): B records MELO 1, and 0x3E0 is its peak
+    w(0x206, 0x0000); w(0x204, 0x2291);
+    pair(0x37C, 0xA00); pair(0x39C, 1);
+    w(0x206, 0x0001);
+    (void)s.read(0x3E0, 2); (void)s.read(0x3E2, 2);
+    s.record_frame(0, -777);
+    CHECK_EQ(int16_t(p.wave_read16(rs7000swp::Ssi::kDramHalf + 0xA00)), -777);
+    CHECK_EQ(int16_t(s.read(0x3E0, 2)), -777);
+    CHECK_EQ(int16_t(s.read(0x3E2, 2)), -777);
+    // stereo: A = MELO 0 (left, 0x3E0), B = MELO 1 (right, 0x3E2)
+    w(0x206, 0x0000); w(0x204, 0x2292);
+    pair(0x33C, 0xD00); pair(0x35C, 1); pair(0x37C, 0xE00); pair(0x39C, 1);
+    w(0x206, 0x0001);
+    (void)s.read(0x3E0, 2); (void)s.read(0x3E2, 2);
+    s.record_frame(11, 22);
+    CHECK_EQ(int16_t(p.wave_read16(rs7000swp::Ssi::kDramHalf + 0xD00)), 11);
+    CHECK_EQ(int16_t(p.wave_read16(rs7000swp::Ssi::kDramHalf + 0xE00)), 22);
+    CHECK_EQ(int16_t(s.read(0x3E0, 2)), 11);
+    CHECK_EQ(int16_t(s.read(0x3E2, 2)), 22);
+    w(0x206, 0x0000); w(0x004, 0x002E);
     // resampling source select (0x004): the OS's three values
-    w(0x004, 0x002E); CHECK(!s.resampling());          // normal play
+    CHECK(!s.resampling());          // normal play
     w(0x004, 0x006E); CHECK(!s.resampling());          // record page, A/D INPUT
     w(0x004, 0x0A6E); CHECK(s.resampling());           // record page, STEREO OUT RESAMPLING
+    CHECK(!s.ad_input());
+    w(0x004, 0x006E); CHECK(s.ad_input());             // record page, A/D INPUT
+    w(0x004, 0x002E); CHECK(!s.ad_input());
 }
 
 static void t_aieb2() {

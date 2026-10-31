@@ -55,10 +55,19 @@ public:
     // A naming page is shown (PanelBridge::is_naming_page): the letter keys are alphabetical (docs/PANEL_KEYS.md).
     void set_naming(bool on) { naming_ = on; }
     void set_status(const std::string& s);                    // shown in the toolbar (MIDI ports etc.)
+    // The Piano Roll (docs/PIANO_ROLL.md): the toolbar's Piano Roll button opens the page's Piano Roll as a window of
+    // its own.  It speaks the page's messages: the harness hands it {"t":"proll"} / {"t":"proll_pos"} (proll_message)
+    // and gets {"t":"proll_edit"} back (on_proll_edit), the button's state (on_proll) and the keys it plays (on_midi_in).
+    std::function<void(bool)> on_proll;
+    std::function<void(const std::string&)> on_proll_edit;
+    std::function<void(const std::vector<uint8_t>&)> on_midi_in;
+    std::function<void(unsigned code, bool down)> on_switch;  // every panel key the window presses or releases
+    void proll_message(const std::string& json);
+    bool proll_on() const { return proll_on_.load(); }
 
     std::string settings_file = "rs7000_panel.ini";          // window size, volume knobs, pickup, effect type, LCD look
 
-    struct Event { enum Kind { Sw, Pot, Enc, Pad, Card, Pickup, Restore, Limiter, Info } kind; int a = 0, b = 0, c = 0; std::string s = {}; };   // Info: s is logged
+    struct Event { enum Kind { Sw, Pot, Enc, Pad, Card, Pickup, Restore, Limiter, Info, Proll, ProllEdit, Midi } kind; int a = 0, b = 0, c = 0; std::string s = {}; };   // Info: s is logged; ProllEdit: s = JSON; Midi: s = bytes
 
 private:
     struct Gui;
@@ -71,11 +80,12 @@ private:
     std::atomic<bool> quit_{false}, stop_{false}, started_{false}, failed_{false};
     std::string start_error_;
     std::atomic<double> master_vol_{0.8}, rec_vol_{0.5};
-    std::atomic<bool> pickup_{false}, naming_{false}, limiter_{false};
+    std::atomic<bool> pickup_{false}, naming_{false}, limiter_{false}, proll_on_{false};
 
     // shared between the threads (mutex_)
     std::mutex mutex_;
     std::vector<Event> events_;                               // window -> emulator
+    std::vector<std::string> proll_in_;                       // emulator -> window: piano roll messages
     uint16_t leds_[Panel::kLedGroups] = {};                   // emulator -> window
     bool card_ = false;
     std::vector<uint8_t> lcd_bits_;                           // 240 x 64, 1 = dark

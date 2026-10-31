@@ -51,9 +51,22 @@ void Ssi::write(uint32_t off, unsigned size, uint32_t val) {
     }
 }
 
-void Ssi::record_frame(int16_t l, int16_t r) {
-    const int16_t m = int16_t((int32_t(l) + r) / 2);
-    const int16_t in[3] = {l, r, m};
+void Ssi::record_frame(int16_t m0, int16_t m1) {
+    // The recorder's input is the SWP30B's serial output pair MELO 0 / 1 (here m0 / m1, 16-bit), whatever the source:
+    // with SOURCE = A/D INPUT the OS routes the A/D converter (MELI 0 / 1) through the chip's mixer to MELO 0 / 1, with
+    // STEREO OUT RESAMPLING the whole tone generator.  Stream A records MELO 0, stream B MELO 1; 0x3E0 is the peak of
+    // the stream that records alone (A or B) or of A in stereo, 0x3E2 the peak of B's input, 0x3E4 of the mix.
+    //
+    // Why (V1.22; docs/AUDIO_INPUT.md "Channels"): at power-on the OS sends a test signal out on MELO 0 and records 442
+    // frames with A alone (RAM 0x8C182EE4).  If A got something, RAM 0x8C5B6870 = 0 and the OS takes A = left,
+    // B = right: Mono L and L+R record A alone, Mono R B alone, and its level meter and LEVEL trigger read 0x3E0 for
+    // every mono type, 0x3E0 / 0x3E2 = L / R in stereo.  If A recorded silence it sets the flag and assumes the other
+    // way round everywhere (B = left, 0x3E2 for mono).  Either is consistent; this is the first, the one the test is
+    // written for.  The emulator used to record (L + R) / 2 of the DAC output with A alone: the test came back silent,
+    // the OS took the swapped wiring, and Mono L read the wrong channel (WAIT TRIG forever, nothing recorded).
+    const uint16_t mode = reg_[0x204 >> 1] & 3;
+    const int16_t m = int16_t((int32_t(m0) + m1) / 2);
+    const int16_t in[3] = {mode == 1 ? m1 : m0, m1, m};
     for (int i = 0; i < 3; ++i) if (std::abs(int(in[i])) > std::abs(int(peak_[i]))) peak_[i] = in[i];
     if (!rec_on_) return;
     ++rec_stats_.frames;
@@ -62,8 +75,8 @@ void Ssi::record_frame(int16_t l, int16_t r) {
         if (!drop_writes) swp_.wave_write16(kDramHalf + ((base + pos) & 0x1FFFFFF), uint16_t(v));
         if (++pos >= len && rec_loop_) pos = 0;
     };
-    if (rec_streams_ & 1) put(rec_a0_, rec_len_a_, rec_pos_a_, rec_streams_ == 1 ? m : l);
-    if (rec_streams_ & 2) put(rec_b0_, rec_len_b_, rec_pos_b_, r);
+    if (rec_streams_ & 1) put(rec_a0_, rec_len_a_, rec_pos_a_, m0);
+    if (rec_streams_ & 2) put(rec_b0_, rec_len_b_, rec_pos_b_, m1);
 }
 
 void Ssi::command(uint16_t v) {

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -14,6 +15,7 @@
 
 #include "rs7000lcd/panel_bridge.hpp"
 #include "rs7000swp/audio_out.hpp"
+#include "rs7000swp/audio_in.hpp"
 #include "rs7000swp/limiter.hpp"
 
 using namespace rs7000swp;
@@ -323,11 +325,146 @@ static void t_output_pairs() {
 #endif
 }
 
+// ---- the sampling input (--audio-in) ------------------------------------------------------------------------------
+static void put16(std::ofstream& f, unsigned v) { f.put(char(v & 0xFF)); f.put(char(v >> 8 & 0xFF)); }
+static void put32(std::ofstream& f, uint32_t v) { put16(f, v & 0xFFFF); put16(f, v >> 16); }
+// A WAV file with `ch` channels of `bits`-bit PCM (or 32-bit float with fmt 3) from 16-bit values.
+static void write_test_wav(const fs::path& p, unsigned rate, unsigned ch, unsigned bits, const std::vector<int16_t>& v, unsigned fmt = 1) {
+    std::ofstream f(p, std::ios::binary);
+    const uint32_t bytes = uint32_t(v.size() * (bits / 8));
+    f.write("RIFF", 4); put32(f, 36 + bytes); f.write("WAVE", 4);
+    f.write("fmt ", 4); put32(f, 16); put16(f, fmt); put16(f, ch); put32(f, rate); put32(f, rate * ch * bits / 8); put16(f, ch * bits / 8); put16(f, bits);
+    f.write("data", 4); put32(f, bytes);
+    for (int16_t s : v) {
+        if (fmt == 3) { const float x = s / 32768.f; uint32_t u; std::memcpy(&u, &x, 4); put32(f, u); }
+        else if (bits == 16) put16(f, uint16_t(s));
+        else if (bits == 24) { f.put(0); put16(f, uint16_t(s)); }
+        else if (bits == 8) f.put(char((s >> 8) + 128));
+    }
+}
+
+static void t_input_wav() {
+    const fs::path d = fs::current_path() / "audio_in_tmp";
+    fs::remove_all(d); fs::create_directories(d);
+    std::string err;
+    std::vector<int16_t> st = {100, -100, 200, -200, 300, -300};       // 3 stereo frames
+    write_test_wav(d / "s16.wav", 44100, 2, 16, st);
+    std::vector<int16_t> lr;
+    CHECK(read_wav_stereo((d / "s16.wav").string(), &lr, &err));
+    CHECK(lr == st);
+    write_test_wav(d / "m24.wav", 44100, 1, 24, {1000, -2000});        // mono 24-bit: both channels
+    CHECK(read_wav_stereo((d / "m24.wav").string(), &lr, &err) && lr == std::vector<int16_t>({1000, 1000, -2000, -2000}));
+    write_test_wav(d / "f32.wav", 44100, 2, 32, {16384, -8192}, 3);    // float
+    CHECK(read_wav_stereo((d / "f32.wav").string(), &lr, &err) && lr == std::vector<int16_t>({16384, -8192}));
+    std::vector<int16_t> ramp48;                                       // 48 kHz -> 44.1 kHz, linear: the ramp keeps its slope
+    for (int i = 0; i < 4800; ++i) { ramp48.push_back(int16_t(i)); ramp48.push_back(int16_t(-i)); }
+    write_test_wav(d / "r48.wav", 48000, 2, 16, ramp48);
+    unsigned rate = 0;
+    CHECK(read_wav_stereo((d / "r48.wav").string(), &lr, &err, &rate) && rate == 48000);
+    CHECK(lr.size() / 2 == 4410 && std::abs(lr[2 * 441] - 480) <= 1 && std::abs(lr[2 * 4409 + 1] + 4799) <= 1);
+    CHECK(!read_wav_stereo((d / "missing.wav").string(), &lr, &err) && !err.empty());
+
+    // played once from the start, then silence; restart() rewinds
+    auto in = AudioInput::open("wav:" + (d / "s16.wav").string(), 100, &err);
+    CHECK(in != nullptr && !in->live());
+    if (in) {
+        int16_t l, r;
+        std::vector<int16_t> got;
+        for (int i = 0; i < 5; ++i) { in->next(&l, &r); got.push_back(l); got.push_back(r); }
+        CHECK(got == std::vector<int16_t>({100, -100, 200, -200, 300, -300, 0, 0, 0, 0}));
+        in->restart(); in->next(&l, &r);
+        CHECK(l == 100 && r == -100);
+    }
+    auto lp = AudioInput::open("wav:" + (d / "s16.wav").string() + ",loop", 100, &err);
+    CHECK(lp != nullptr);
+    if (lp) {
+        int16_t l = 0, r = 0;
+        for (int i = 0; i < 4; ++i) lp->next(&l, &r);
+        CHECK(l == 100 && r == -100);                                  // the 4th frame is the first again
+    }
+    CHECK(AudioInput::open("wav:" + (d / "missing.wav").string(), 100, &err) == nullptr);
+    fs::remove_all(d);
+}
+
+static void t_input_sine() {
+    std::string err;
+    auto in = AudioInput::open("sine:441,-6,L", 100, &err);
+    CHECK(in != nullptr);
+    if (!in) return;
+    int16_t l, r, peak = 0;
+    bool right_silent = true;
+    for (int i = 0; i < 100; ++i) { in->next(&l, &r); peak = std::max<int16_t>(peak, int16_t(std::abs(l))); right_silent = right_silent && r == 0; }
+    CHECK(right_silent);
+    CHECK(std::abs(peak - 16423) < 40);                                 // -6 dBFS: 32767 * 0.501
+    CHECK(AudioInput::open("sine:30000", 100, &err) == nullptr);       // above Nyquist
+    CHECK(AudioInput::open("bogus", 100, &err) == nullptr && !err.empty());
+    auto n = AudioInput::open("null", 100, &err);
+    CHECK(n != nullptr);
+    if (n) { n->next(&l, &r); CHECK(l == 0 && r == 0); }
+}
+
+static void t_input_command() {
+#if defined(_WIN32)
+    std::printf("  command input: not on Windows\n");
+    return;
+#else
+    const fs::path d = fs::current_path() / "audio_in_tmp2";
+    fs::remove_all(d); fs::create_directories(d);
+    const size_t frames = 44100;                                       // 1 s of a ramp, raw S16LE stereo
+    {
+        std::ofstream f(d / "in.raw", std::ios::binary);
+        for (size_t i = 0; i < frames; ++i) { put16(f, uint16_t(int16_t(i & 0x3FFF))); put16(f, uint16_t(int16_t(-(int(i) & 0x3FFF)))); }
+    }
+    std::string err;
+    auto in = AudioInput::open("cmd:cat '" + (d / "in.raw").string() + "'", 100, &err);
+    CHECK(in != nullptr && in->live());
+    if (!in) { std::printf("  %s\n", err.c_str()); return; }
+    // wait until the whole file is in (it all fits in the ring), then read: after the priming silence, the ramp in order
+    for (int i = 0; i < 200 && in->stats().frames_captured < frames; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK_EQ(in->stats().frames_captured, uint64_t(frames));
+    in->restart();                                                     // drops everything queued
+    int16_t l = 1, r = 1;
+    in->next(&l, &r);
+    CHECK(l == 0 && r == 0);
+    CHECK(in->stats().frames_skipped >= frames);
+    in.reset();
+    // read while it arrives: the frames that come out are consecutive ramp values
+    in = AudioInput::open("cmd:cat '" + (d / "in.raw").string() + "'", 50, &err);
+    CHECK(in != nullptr);
+    if (in) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        int16_t prev = -1;
+        size_t good = 0, n = 0;
+        for (int i = 0; i < 2000; ++i) {
+            in->next(&l, &r);
+            if (l == 0 && r == 0 && prev < 0) continue;                // priming
+            ++n;
+            if (prev >= 0 && l == int16_t((prev + 1) & 0x3FFF) && r == int16_t(-l)) ++good;
+            prev = l;
+        }
+        if (!(n > 1000 && good + 1 >= n)) std::printf("  n %zu good %zu captured %llu missing %llu\n", n, good, (unsigned long long)in->stats().frames_captured, (unsigned long long)in->stats().frames_missing);
+        CHECK(n > 1000 && good + 1 >= n);
+        std::printf("  command input: %zu frames in order after priming; %llu skipped to keep the latency\n", good, (unsigned long long)in->stats().frames_skipped);
+    }
+    in.reset();
+    auto e = AudioInput::open("cmd:true", 50, &err);                   // a program that ends: the input goes silent
+    CHECK(e != nullptr);
+    if (e) {
+        for (int i = 0; i < 100 && e->last_error().empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(!e->last_error().empty());
+        e->next(&l, &r);
+        CHECK(l == 0 && r == 0);
+    }
+    fs::remove_all(d);
+#endif
+}
+
 int main() {
     struct T { const char* n; std::function<void()> f; } tests[] = {
         {"ring buffer", t_ring}, {"gain / volume", t_gain}, {"null device clock", t_null_clock},
         {"command pipe", t_command_pipe}, {"real-time pacer", t_pacer}, {"browser block format", t_browser_block},
         {"true-peak limiter", t_limiter}, {"output channel pairs", t_output_pairs},
+        {"input: WAV files", t_input_wav}, {"input: test tone / null", t_input_sine}, {"input: command", t_input_command},
     };
     for (auto& t : tests) {
         const int before = g_fail;

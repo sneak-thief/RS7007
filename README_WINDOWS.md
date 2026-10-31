@@ -18,8 +18,13 @@ Status: first version.
 
 ```bash
 sudo apt install mingw-w64 curl     # once
-bash build_rs7000_windows.sh        # unpacks the zip from your Downloads folder, builds, copies the programs to C:\RS7000
+bash build_rs7000_windows.sh        # unpacks the newest rs7007*.zip in your Downloads folder, builds, copies the programs to C:\RS7000
+bash build_rs7000_windows.sh /mnt/c/Users/Admin/Downloads/rs7007-fork-2026-10-31.zip   # or a given zip
 ```
+
+The script prints which zip it builds from. (Until 2026-10-31 it only looked for `rs7007.zip`, so with the fork's
+dated zips it kept rebuilding an older `rs7007.zip` if one was there.) Use the script from the new package: copy it out of
+the zip first, or run `unzip -p rs7007-fork-2026-10-31.zip rs7007/scripts/build_rs7000_windows.sh > build_rs7000_windows.sh`.
 
 The script also downloads SDL2 (the library the panel window uses) the first time and links it into the `.exe`.
 
@@ -73,6 +78,7 @@ With the browser panel instead: replace `--panel-native` with `--panel-port 8765
 | `--audio-outs 1-2,3-4` | For a device that shows several output pairs as one multi-channel device: sends the mix to these pairs. (Drivers that show each pair as its own device do not; use `--audio-also`.) The default is 1-2 (plain stereo). |
 | `--audio-latency MS` | The total queue, 100 ms by default. Half of it sits in the Windows device buffer, half in the emulator. 20-40 ran without dropouts in testing (after start-up). If you hear crackles, raise it. |
 | `--audio null` | No sound, but the emulator still runs in real time. |
+| `--audio-in wasapi` | Feeds the SAMPLING INPUT from the default recording device (`wasapi:NAME`: the first matching one). `--audio-in wasapi-loopback[:NAME]` records what an output device plays, e.g. another program; `wav:FILE` and `sine:HZ` work too. Sample with SOURCE = A/D INPUT. See `docs/AUDIO_INPUT.md`. |
 
 * **Pacing:** with `--audio wasapi`, the emulator runs on the sound card's clock, so there is no drift.
 * **Start-up dropouts are normal:** a few underruns while the OS boots are reported once as "while starting up". Only later ones mean your PC is not keeping up.
