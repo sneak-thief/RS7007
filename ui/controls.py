@@ -123,6 +123,7 @@ for r in range(4):
 # --------------------------------------------------------------------------------------------------------------
 # Knobs.  slot = analog input slot 0..23 (bank*8 + channel) of the firmware's scan; None = not in the CPU path.
 # ptr = index of the knob's pointer path in the top drawing's path list (found by shape); ang = the angle it is drawn at.
+# (2026-11-02: 12 lower than before; the new top drawing has no Yamaha logo, paths 121-132, ahead of them.)
 SEL_NAMES = {0: ("BeatStrtch", "GateTime"), 8: ("ClockShift", "MidiDelay"), 16: ("Swing", "VeloOffset")}
 EG_NAMES = {3: "Attack", 4: "Release", 11: "Decay", 19: "Sustain"}
 FIXED_NAMES = {1: "Vari.Send", 2: "Tr Volume", 5: "Cutoff", 9: "DelaySend", 10: "LFO Speed", 12: "PitchBend", 13: "Resonance",
@@ -130,30 +131,30 @@ FIXED_NAMES = {1: "Vari.Send", 2: "Tr Volume", 5: "Cutoff", 9: "DelaySend", 10: 
                22: "Master Effect 3", 7: "Master Effect 4"}
 KNOBS = [
     # id, label, cx, cy, slot, pointer path index, drawn angle (deg, math convention), kind
-    ("me1", "MASTER EFFECT knob 1", 126.8, 257.5, 6, 813, -135, "pot"),
-    ("me2", "MASTER EFFECT knob 2", 181.1, 257.5, 14, 789, -135, "pot"),
-    ("me3", "MASTER EFFECT knob 3", 235.4, 257.5, 22, 765, -135, "pot"),
-    ("me4", "MASTER EFFECT knob 4", 289.6, 257.5, 7, 741, -134, "pot"),
-    ("rec_vol", "REC VOLUME", 553.1, 257.5, None, 297, -135, "vol"),
-    ("master_vol", "MASTER VOLUME", 651.3, 257.5, None, 344, -135, "vol"),
-    ("beat", "BEAT STRETCH / GATE TIME", 371.5, 313.8, 0, 236, 90, "pot"),
-    ("clock", "CLOCK SHIFT / MIDI DELAY", 411.1, 313.8, 8, 284, 90, "pot"),
-    ("swing", "SWING / VELOCITY", 450.8, 313.8, 16, 260, 90, "pot"),
-    ("dryvari", "DRY <-> VARI", 532.4, 313.8, 1, 584, -134, "pot"),
-    ("delay", "DELAY / CHO", 572.0, 313.8, 9, 608, -134, "pot"),
-    ("reverb", "REVERB", 611.7, 313.8, 17, 632, -135, "pot"),
-    ("trvol", "TRACK VOLUME", 651.3, 313.8, 2, 656, -135, "pot"),
-    ("lfo_speed", "LFO SPEED", 371.5, 368.2, 10, 440, -135, "pot"),
-    ("lfo_depth", "LFO DEPTH", 450.7, 368.2, 18, 416, -135, "pot"),
-    ("attack", "EG ATTACK", 532.4, 368.2, 3, 488, -135, "pot"),
-    ("decay", "EG DECAY", 572.0, 368.2, 11, 536, -135, "pot"),
-    ("sustain", "EG SUSTAIN", 611.7, 368.2, 19, 680, -135, "pot"),
-    ("release", "EG RELEASE", 651.3, 368.2, 4, 704, -135, "pot"),
-    ("pitch_bend", "PITCH BEND", 371.5, 419.5, 12, 392, 90, "pot"),
-    ("porta_time", "PORTAMENTO TIME", 411.2, 419.5, 20, 464, -134, "pot"),
-    ("cutoff", "FILTER CUTOFF", 532.4, 419.5, 5, 512, -134, "pot"),
-    ("resonance", "FILTER RESONANCE", 572.1, 419.5, 13, 560, -135, "pot"),
-    ("env_depth", "FILTER ENV.DEPTH", 611.7, 419.5, 21, 368, 90, "pot"),
+    ("me1", "MASTER EFFECT knob 1", 126.8, 257.5, 6, 801, -135, "pot"),
+    ("me2", "MASTER EFFECT knob 2", 181.1, 257.5, 14, 777, -135, "pot"),
+    ("me3", "MASTER EFFECT knob 3", 235.4, 257.5, 22, 753, -135, "pot"),
+    ("me4", "MASTER EFFECT knob 4", 289.6, 257.5, 7, 729, -134, "pot"),
+    ("rec_vol", "REC VOLUME", 553.1, 257.5, None, 285, -135, "vol"),
+    ("master_vol", "MASTER VOLUME", 651.3, 257.5, None, 332, -135, "vol"),
+    ("beat", "BEAT STRETCH / GATE TIME", 371.5, 313.8, 0, 224, 90, "pot"),
+    ("clock", "CLOCK SHIFT / MIDI DELAY", 411.1, 313.8, 8, 272, 90, "pot"),
+    ("swing", "SWING / VELOCITY", 450.8, 313.8, 16, 248, 90, "pot"),
+    ("dryvari", "DRY <-> VARI", 532.4, 313.8, 1, 572, -134, "pot"),
+    ("delay", "DELAY / CHO", 572.0, 313.8, 9, 596, -134, "pot"),
+    ("reverb", "REVERB", 611.7, 313.8, 17, 620, -135, "pot"),
+    ("trvol", "TRACK VOLUME", 651.3, 313.8, 2, 644, -135, "pot"),
+    ("lfo_speed", "LFO SPEED", 371.5, 368.2, 10, 428, -135, "pot"),
+    ("lfo_depth", "LFO DEPTH", 450.7, 368.2, 18, 404, -135, "pot"),
+    ("attack", "EG ATTACK", 532.4, 368.2, 3, 476, -135, "pot"),
+    ("decay", "EG DECAY", 572.0, 368.2, 11, 524, -135, "pot"),
+    ("sustain", "EG SUSTAIN", 611.7, 368.2, 19, 668, -135, "pot"),
+    ("release", "EG RELEASE", 651.3, 368.2, 4, 692, -135, "pot"),
+    ("pitch_bend", "PITCH BEND", 371.5, 419.5, 12, 380, 90, "pot"),
+    ("porta_time", "PORTAMENTO TIME", 411.2, 419.5, 20, 452, -134, "pot"),
+    ("cutoff", "FILTER CUTOFF", 532.4, 419.5, 5, 500, -134, "pot"),
+    ("resonance", "FILTER RESONANCE", 572.1, 419.5, 13, 548, -135, "pot"),
+    ("env_depth", "FILTER ENV.DEPTH", 611.7, 419.5, 21, 356, 90, "pot"),
 ]
 # Travel of a pot: 300 degrees from 7 o'clock (240 deg) clockwise to 5 o'clock (-60 deg), measured on the printed scale ticks.
 POT_MIN_DEG, POT_MAX_DEG = 240.0, -60.0
@@ -170,7 +171,7 @@ def default_value(kind, ang):
 
 
 # Rotary type selector (MASTER EFFECT): 8 contacts of matrix column 9 [I], pointer drawn on the first one.
-SELECTOR = dict(id="fx_type", label="MASTER EFFECT TYPE", x=371.5, y=257.5, ptr=316, ang0=197.0, step=30.57,
+SELECTOR = dict(id="fx_type", label="MASTER EFFECT TYPE", x=371.5, y=257.5, ptr=304, ang0=197.0, step=30.57,
                 names=["ISOLATION", "D-FILTER", "CTRL DELAY", "MULTI COMP", "RING MOD", "V-DIST", "LO-FI", "SLICE"], code0=0x48)
 # Rotary encoders under the display (PTF, A = PTF(7-k), B = PTF(3-k)) [F]; order k0..k3 left to right [I]
 ENCODERS = [dict(id=f"enc{k + 1}", k=k, label=f"ENCODER {k + 1}", x=x, y=430.1, r=16.3) for k, x in enumerate((126.8, 181.1, 235.3, 289.6))]
@@ -220,8 +221,8 @@ _w1 = B(478.1, 297.5)
 SEG_WINDOW = dict(x=round(_w0[0], 2), y=round(_w0[1], 2), w=round(_w1[0] - _w0[0], 2), h=round(_w1[1] - _w0[1], 2))
 
 LCD = dict(x=113.2, y=325.6, w=190.1, h=55.2)                # the white window in the top drawing (path #310)
-_c0 = B(200.0, 474.6)
-_c1 = B(254.1, 480.7)
+_c0 = B(200.0, 437.9)                                         # the SmartMedia slot (bottom path55), under the CARD label
+_c1 = B(254.1, 444.0)
 CARD = dict(x=round(_c0[0], 2), y=round(_c0[1], 2), w=round(_c1[0] - _c0[0], 2), h=round(_c1[1] - _c0[1], 2))
 
 # Knob / pot helpers for the page ------------------------------------------------------------------------------

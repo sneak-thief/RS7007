@@ -956,6 +956,7 @@ int main(int argc, char** argv) {
             for (unsigned p = 0; p < 2; ++p)
                 if (!midi_ports.output_name(p).empty()) st += std::string(st.empty() ? "" : "   ") + "out " + char('A' + p) + ": " + midi_ports.output_name(p);
             native->set_status(st);
+            std::printf("panel: %s\n", st.c_str());   // (the window no longer shows it)
         }
         std::fflush(stdout);
     }

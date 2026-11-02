@@ -44,7 +44,7 @@ A – J = SECTION A – J, K – Z = TRACK 1 – 16. These pages are:
 
 The emulator reads that byte every 1 M instructions (25 ms of CPU time) and tells the page `{"t":"naming","on":B}`
 when it changes, and on connect (`PanelBridge::set_naming`); the window is told directly (`NativePanel::set_naming`).
-The page shows an **ABC keys** badge in its top bar while the letters are alphabetical, and so does the window.
+The page shows an **ABC keys** badge in its toolbar (in the panel, above MASTER EFFECT) while the letters are alphabetical, and so does the window.
 A key held while the map changes is released as the key it pressed.
 
 Found by stepping the OS to each page and reading the byte: Job List `0x30`, SAVE page `0x1B`, Setup `0xBA`. Checked

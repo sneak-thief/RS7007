@@ -59,6 +59,10 @@ LCD_BAR_PATHS = {f"path{n}" for n in range(133, 221)}         # 8 bars x 11 line
 LCD_BOX_D = "M 58.256,573.152 H 254.11 V 485.081 H 58.256 Z"  # the box's outer edge (the last part of top path39), drawing units
 CAP_R = 11.0          # pot / selector cap radius in the drawing (stroked rings of 22.0 and 18.9)
 LCD_SCALE = 1.33      # the whole LCD (backing + 240 x 64 canvas) is enlarged about its centre
+# The toolbar (web/template.html #bar): the empty strip above the MASTER EFFECT / SAMPLING bars (they start at y 227.2),
+# panel units x0, y0, x1, y1.  The buttons start at x0, the left edge of the MASTER EFFECT bar (top path45, x 78.46);
+# the connection status ends at x1, left of the RS7007 badge's small print (x 619).
+BAR = (78.46, 206.5, 614.0, 224.5)
 LCD_PAD = 1.2         # the green backing and its 1 px outline extend this far (drawing units) beyond the pixel grid on the left and right
 
 
@@ -180,9 +184,6 @@ def build_svg():
     # four digits, slanted like the drawing; DP at the bottom right of each cell
     cw = (S["w"] - 5.0) / 4
     dw, dh, t = cw * 0.70, S["h"] - 7.0, 2.0
-    # full screen only: panel grey over the CARD label and the slot's line, which sit beside TRACK SELECT's label,
-    # below the crop line's reach (the card slot itself is cropped off)
-    o.append('<rect class="full-only card-cover" x="134" y="681.2" width="64" height="22"/>')
     o.append('<g id="seg">')
     for d in range(4):
         x0 = S["x"] + 3.0 + d * cw
@@ -258,7 +259,7 @@ def panel_json():
     return dict(
         view=[vx, vy, vw, vh],
         buttons=K.BUTTONS, knobs=K.knob_json(), selector=K.SELECTOR, encoders=K.ENCODERS, pads=K.PADS, leds=K.LEDS,
-        lcd=L, lcd_canvas=cv, card=K.CARD, seg=K.SEG_WINDOW,
+        lcd=L, lcd_canvas=cv, card=K.CARD, seg=K.SEG_WINDOW, bar=list(BAR),
         sw_names=K.SW_NAMES, led_names={str(k): v for k, v in K.LED_NAMES.items()},
         pot_min_deg=K.POT_MIN_DEG, pot_max_deg=K.POT_MAX_DEG,
         track_chars=K.TRACK_CHARS)
@@ -280,6 +281,8 @@ def main():
     cv = data["lcd_canvas"]
     pct = lambda v, o, t: f"{(v - o) / t * 100:.4f}%"
     lcd_style = f'left:{pct(cv["x"], vx, vw)};top:{pct(cv["y"], vy, vh)};width:{cv["w"] / vw * 100:.4f}%;height:{cv["h"] / vh * 100:.4f}%'
+    bx0, by0, bx1, by1 = BAR
+    bar_style = f'left:{pct(bx0, vx, vw)};top:{pct(by0, vy, vh)};width:{(bx1 - bx0) / vw * 100:.4f}%;height:{(by1 - by0) / vh * 100:.4f}%'
     html = (web / "template.html").read_text()
     html = (html.replace("/*CSS*/", (web / "panel.css").read_text())
                 .replace("<!--SVG-->", svg)
@@ -288,7 +291,8 @@ def main():
                 .replace("/*PANEL*/", "window.PANEL = " + json.dumps(data, separators=(",", ":")) + ";")
                 .replace("/*COLORS*/", css_colors())
                 .replace("{{ASPECT}}", f"{vw} / {vh}")
-                .replace("{{LCDSTYLE}}", lcd_style))
+                .replace("{{LCDSTYLE}}", lcd_style)
+                .replace("{{BARSTYLE}}", bar_style))
     (out / "rs7000_panel.html").write_text(html)
     print(f"wrote {out / 'rs7000_panel.html'} ({len(html) / 1024:.0f} KB), controls.json; {len(K.BUTTONS)} buttons, {len(K.KNOBS)} knobs, "
           f"{len(K.LEDS)} LEDs, {len(K.ENCODERS)} encoders, {len(K.PADS)} pads")

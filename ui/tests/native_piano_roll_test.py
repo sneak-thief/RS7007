@@ -51,10 +51,10 @@ try:
     pw = win("^RS7007$")
     sleep(3)
     bars = re.findall(r"toolbar: (.*)", log())
-    bar = {m.group(1).strip(): int(m.group(2)) for m in re.finditer(r"([A-Za-z ]+?) @(\d+)", bars[-1])} if bars else {}
+    bar = {m.group(1).strip(): (int(m.group(2)), int(m.group(3))) for m in re.finditer(r"([A-Za-z ]+?) @(\d+),(\d+)", bars[-1])} if bars else {}
     check(list(bar)[:3] == ["Piano Roll", "MIDI CC Pickup", "LCD Contrast"], f"toolbar: Piano Roll first ({list(bar)})")
     setmark()
-    sh("xdotool", "mousemove", "--window", pw, str(bar["Piano Roll"]), "24"); sh("xdotool", "click", "1"); sleep(0.5)
+    sh("xdotool", "mousemove", "--window", pw, str(bar["Piano Roll"][0]), str(bar["Piano Roll"][1])); sh("xdotool", "click", "1"); sleep(0.5)
     check("piano roll on" in new(), "the button turns the Piano Roll on")
     sleep(40)                                                    # boot + autoload
     setmark()
@@ -119,7 +119,7 @@ try:
     setmark(); sh("wmctrl", "-c", "Piano Roll"); sleep(1)
     check("piano roll off" in new() and "proll hidden" in new(), "closing the window turns the Piano Roll off")
     sh("xdotool", "key", "--window", pw, "Escape"); sleep(1)
-    setmark(); sh("xdotool", "mousemove", "--window", pw, str(bar["Piano Roll"]), "24"); sh("xdotool", "click", "1"); sleep(1.5)
+    setmark(); sh("xdotool", "mousemove", "--window", pw, str(bar["Piano Roll"][0]), str(bar["Piano Roll"][1])); sh("xdotool", "click", "1"); sleep(1.5)
     check("piano roll on" in new() and "proll shown" in new(), "the button brings it straight back")
     sh("import", "-window", "root", str(tmp / "end.png"))
     # closing the panel window ends the run (and saves the settings), the Piano Roll open or not

@@ -22,9 +22,10 @@ rs7000_boot.exe real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave
 | SmartMedia slot | Click to insert or eject (insert needs `--card`). |
 | Keyboard | The same map as the browser panel (`docs/PANEL_KEYS.md`): Q-P = SECTION A-J, A-L and Z-M = TRACK 1-16, Shift = SHIFT, Ctrl = TRACK SELECT, `[` `]` `\` = RETURN TO ZERO / STOP / PLAY, arrows, PgUp / PgDn / Home / End for the encoders. **Keys** in the toolbar lists them all. |
 
-Toolbar: the same as the browser page's bar.
+Toolbar: the same as the browser page's, inside the panel in the empty strip above MASTER EFFECT and SAMPLING (since 2026-11-02; it used to be a bar above the panel), so the panel uses the whole window.
 
-* On the left: **RS7007 front panel**, a green dot and "Emulator running", then the MIDI ports in use.
+* The buttons start at the left edge of the MASTER EFFECT bar. There is no connection status (the emulator runs in this
+  program); the MIDI ports in use are printed in the console at start.
 * **Piano Roll** turns on the piano roll editor. Press **EDIT** on the RS7000 to edit the current track's events and it
   opens in a window of its own, beside the panel (see "Piano Roll" below).
 * **MIDI CC Pickup** turns on soft takeover for the knob CCs coming in on MIDI IN (README_MIDI.md).

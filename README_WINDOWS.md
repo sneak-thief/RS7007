@@ -17,14 +17,23 @@ Status: first version.
 ### From WSL (simplest, using the same zip as the Linux build)
 
 ```bash
-sudo apt install mingw-w64 curl     # once
-bash build_rs7000_windows.sh        # unpacks the newest rs7007*.zip in your Downloads folder, builds, copies the programs to C:\RS7000
-bash build_rs7000_windows.sh /mnt/c/Users/Admin/Downloads/rs7007-fork-2026-10-31.zip   # or a given zip
+sudo apt install mingw-w64 g++ cmake ninja-build curl unzip libsdl2-dev libpulse0     # once
+bash build_rs7000_windows.sh               # the newest rs7007*.zip in your Downloads folder: Windows programs to C:\RS7000, WSL programs to ~/rs7007
+bash build_rs7000_windows.sh /mnt/c/Users/Admin/Downloads/rs7007-main-2026-11-02.zip   # or a given zip (a GitHub zip works too)
+bash build_rs7000_windows.sh ZIP /mnt/c/RS7000 ~/rs7007   # or other folders: Windows, then WSL
+bash build_rs7000_windows.sh --windows-only   # only the .exe files (--wsl-only: only the WSL ones)
 ```
 
-The script prints which zip it builds from. (Until 2026-10-31 it only looked for `rs7007.zip`, so with the fork's
-dated zips it kept rebuilding an older `rs7007.zip` if one was there.) Use the script from the new package: copy it out of
-the zip first, or run `unzip -p rs7007-fork-2026-10-31.zip rs7007/scripts/build_rs7000_windows.sh > build_rs7000_windows.sh`.
+The script builds the same package twice: the Windows programs (`rs7000_boot.exe`, `smcard.exe`, `scsidisk.exe`,
+cross-compiled with MinGW-w64) and the Linux programs for WSL itself (`rs7000_boot`, `smcard`, `scsidisk`), each with
+`rs7000_panel.html` and the READMEs. The WSL ones go to your WSL home on purpose: programs started from `/mnt/c` are
+slow to start. Run them there, e.g. `~/rs7007/rs7000_boot real.bin --cold ... --panel-native --audio pulse` (WSLg shows
+the window and plays the sound). Without `libsdl2-dev` the WSL build has no `--panel-native` window (the browser panel
+still works); without `libpulse0` there is no `--audio pulse`.
+
+The script prints which zip it builds from. (Until 2026-10-31 it only looked for `rs7007.zip`, so with dated zips it
+kept rebuilding an older `rs7007.zip` if one was there.) Use the script from the new package: copy it out of the zip
+first, or run `unzip -p rs7007-main-2026-11-02.zip rs7007/scripts/build_rs7000_windows.sh > build_rs7000_windows.sh`.
 
 The script also downloads SDL2 (the library the panel window uses) the first time and links it into the `.exe`.
 

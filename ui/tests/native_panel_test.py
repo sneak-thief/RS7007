@@ -39,9 +39,17 @@ class Win:
 
     def scr(self, u, v):
         i = self.idx; vx, vy = i["view"][:2]; S = i["scale"]; W, H = i["size"]
-        B = 48                                                # the toolbar (bar_h at 96 dpi)
-        z = min(self.ww / W, (self.wh - B) / H); ox = round((self.ww - W * z) / 2); oy = round(B + (self.wh - B - H * z) / 2)
+        z = self.zoom(); ox = round((self.ww - W * z) / 2); oy = round((self.wh - H * z) / 2)   # the toolbar is in the panel
         return int(ox + (u - vx) * S * z), int(oy + (v - vy) * S * z)
+
+    def zoom(self):
+        W, H = self.idx["size"]
+        return min(self.ww / W, self.wh / H)
+
+    def su(self, u): return u * self.idx["scale"] * self.zoom()      # panel units -> pixels
+    def fy(self, v):                                                  # panel y -> window y, unrounded (as the window computes it)
+        i = self.idx; W, H = i["size"]; z = self.zoom()
+        return round((self.wh - H * z) / 2) + (v - i["view"][1]) * i["scale"] * z
 
     def centre(self, id):
         h = self.hits[id]
@@ -115,19 +123,24 @@ def main():
         mark(); click_at(*w.centre("card")); check("card ejected" in new(), "clicking the slot ejects the card")
         mark(); click_at(*w.centre("card")); check("card inserted" in new(), "and inserts it again")
         bars = re.findall(r"toolbar: (.*)", log())
-        bar = {m.group(1).strip(): int(m.group(2)) for m in re.finditer(r"([A-Za-z ]+?) @(\d+)", bars[-1].strip())} if bars else {}
+        bar = {m.group(1).strip(): (int(m.group(2)), int(m.group(3))) for m in re.finditer(r"([A-Za-z ]+?) @(\d+),(\d+)", bars[-1].strip())} if bars else {}
+        bx0, by0, bx1, by1 = w.idx["bar"]
+        inside = all(w.scr(bx0, by0)[0] <= x <= w.scr(bx1, by1)[0] and w.scr(bx0, by0)[1] <= y <= w.scr(bx1, by1)[1] for x, y in bar.values())
+        check(bool(bar) and inside, f"the toolbar is inside the panel, in the strip above MASTER EFFECT ({bar})")
+        check(bar and list(bar)[0] == "Piano Roll", "the buttons are in the page's order, starting at the left")
         check(list(bar)[:3] == ["Piano Roll", "MIDI CC Pickup", "LCD Contrast"] and list(bar)[-1] == "Keys" and "LED test" not in bar and "Reset knobs" not in bar,
               f"the toolbar has the page's buttons: Piano Roll, MIDI CC Pickup, LCD Contrast, Limiter, Keys ({list(bar)})")
-        mark(); click_at(bar.get("MIDI CC Pickup", 0), 24); check("midi cc pickup on" in new(), "toolbar: MIDI CC Pickup on")
-        mark(); click_at(bar.get("MIDI CC Pickup", 0), 24); check("midi cc pickup off" in new(), "and off")
+        mark(); click_at(*bar.get("MIDI CC Pickup", (0, 0))); check("midi cc pickup on" in new(), "toolbar: MIDI CC Pickup on")
+        mark(); click_at(*bar.get("MIDI CC Pickup", (0, 0))); check("midi cc pickup off" in new(), "and off")
         check("panel input: limiter on" in log(), "the Limiter comes on from the settings file")
         lim = [k for k in bar if k.startswith("Limiter")]
-        mark(); click_at(bar.get(lim[0] if lim else "", 0), 24); check("limiter off" in new(), "toolbar: Limiter turns it off")
-        # LCD Contrast popup: under the button, 10 px padding, numbers 16 + 8, slider 160 px; INV 8 px below the labels
-        cx = bar.get("LCD Contrast", 0); top = 9 + 30 + 6; pw = 2 * 46 + 14 + 20; px = cx - pw // 2
+        mark(); click_at(*bar.get(lim[0] if lim else "", (0, 0))); check("limiter off" in new(), "toolbar: Limiter turns it off")
+        # LCD Contrast popup: 6 px under the button, 10 px padding, numbers 16 + 8, slider 160 px; INV 8 px below the labels
+        cx, cy = bar.get("LCD Contrast", (0, 0)); bh = round(w.su(13.5)); btop = round(w.fy((by0 + by1) / 2) - bh / 2)
+        top = btop + bh + 6; pw = 2 * 46 + 14 + 20; px = cx - pw // 2
         col0 = px + 10 + 23; sl = top + 10 + 16 + 8
-        mark(); click_at(cx, 24); w.move(col0, sl + 40); sh("xdotool", "click", "1"); time.sleep(0.4)
-        check("lcd contrast 75 hue 0 inv 0" in new(), "LCD Contrast: a click on the slider sets the contrast (75)")
+        mark(); click_at(cx, cy); w.move(col0, sl + 40); sh("xdotool", "click", "1"); time.sleep(0.4)
+        t = new(); check("lcd contrast 75 hue 0 inv 0" in t, f"LCD Contrast: a click on the slider sets the contrast (75) {re.findall(r'lcd contrast[^\\n]*', t)}")
         inv_y = sl + 160 + 8 + 14 + 8 + 9
         mark(); click_at(cx - 10, inv_y); check("lcd contrast 75 hue 0 inv 1" in new(), "and INV inverts the display")
         mark(); sh("xdotool", "key", "--window", w.wid, "Escape"); time.sleep(0.4)

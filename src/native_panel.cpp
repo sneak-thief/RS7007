@@ -146,6 +146,8 @@ struct NativePanel::Gui {
 
     // ---- geometry (panel units = the SVG viewBox) ----
     double vx = 0, vy = 0, vw = 0, vh = 0, S = 3; int W = 0, H = 0;   // W x H: the reference size (S px per unit)
+    // the toolbar's strip in the panel (index "bar": x0, y0, x1, y1), above MASTER EFFECT / SAMPLING, as on the page
+    double tb_x0 = 70, tb_y0 = 206.5, tb_x1 = 614, tb_y1 = 224.5;
     // ---- the artwork, drawn from the SVG at the window's pixel size (ui/native_assets.py) ----
     std::unique_ptr<lunasvg::Document> doc;
     struct Set { std::string id, attr, on, off; };
@@ -234,15 +236,14 @@ struct NativePanel::Gui {
     bool dirty = true;
 
     // ---- view transform ----
-    float bar_h() const { return std::round(48 * ui); }     // as the page's bar: 10 px padding round 28 px buttons
+    // The toolbar is drawn in the panel itself (draw_bar), so the whole window is the panel's.
     float ox = 0, oy = 0, z = 1;
     void layout() {
         int w = 0, h = 0;
         SDL_GetRendererOutputSize(ren, &w, &h);
-        const float avail_h = std::max(1.f, float(h) - bar_h());
-        z = std::min(float(w) / float(W), avail_h / float(H));
+        z = std::min(float(w) / float(W), std::max(1.f, float(h)) / float(H));
         ox = std::round((float(w) - float(W) * z) / 2);       // whole pixels: the artwork is drawn 1:1
-        oy = std::round(bar_h() + (avail_h - float(H) * z) / 2);
+        oy = std::round((float(h) - float(H) * z) / 2);
     }
     float sx(double u) const { return ox + float((u - vx) * S) * z; }
     float sy(double u) const { return oy + float((u - vy) * S) * z; }
@@ -466,6 +467,9 @@ struct NativePanel::Gui {
         for (const Json& p : j.get("pads")->arr) {
             const int n = int(num(p.get("n")));
             if (n == 0 || n == 1) pads[n] = PadDef{num(p.get("x")), num(p.get("y")), num(p.get("w")), num(p.get("h"))};
+        }
+        if (const Json* t = j.get("bar"); t && t->type == Json::Type::Array && t->arr.size() == 4) {
+            tb_x0 = num(&t->arr[0]); tb_y0 = num(&t->arr[1]); tb_x1 = num(&t->arr[2]); tb_y1 = num(&t->arr[3]);
         }
         const Json* l = j.get("lcd_canvas");
         lcd_x = num(l->get("x")); lcd_y = num(l->get("y")); lcd_w = num(l->get("w")); lcd_h = num(l->get("h"));
@@ -713,39 +717,44 @@ struct NativePanel::Gui {
         rrect(x + 1, y + 1, w - 2, h - 2, std::max(0.f, r - 1), fill_c);
     }
 
-    // ---- toolbar: as the page's bar (RS7007 front panel, the status, the buttons on the right) ----
+    // ---- toolbar: the page's buttons, in the panel's empty strip above MASTER EFFECT / SAMPLING (index "bar"), sized
+    // with the panel as on the page (web/panel.css .bar), from the left edge of the MASTER EFFECT bar.  No connection
+    // status: the emulator runs in this program.
     // The page's Sound and Hardware view buttons are for the browser (its sound, its MIDI ports and connection); this
     // window plays through the emulator and has neither.  Piano Roll opens its own window (native_piano_roll.inl).
     enum BarId { kProll, kPickup, kContrast, kAbc, kLimiter, kKeys };
-    struct BarBtn { int id; std::string label; float x, w; };
+    struct BarBtn { int id; std::string label; float x, w, y = 0, h = 0; };
     std::vector<BarBtn> bar_btns;
     std::string bar_logged;
-    float bar_btn_y() const { return std::round((bar_h() - 30 * ui) / 2); }
-    float bar_btn_h() const { return std::round(30 * ui); }
-    void layout_bar(float ow) {
+    float bar_btn_h() const { return std::round(su(13.5)); }
+    float bar_btn_y() const { return std::round(sy((tb_y0 + tb_y1) / 2) - bar_btn_h() / 2); }
+    float bar_font() const { return std::max(7.f, su(6.3)); }
+    void layout_bar() {
         bar_btns.clear();
-        const float size = 14 * ui, pad = 11 * ui;
+        const float size = bar_font(), pad = su(4.6);
         std::vector<std::pair<int, std::string>> items{{kProll, "Piano Roll"}, {kPickup, "MIDI CC Pickup"}, {kContrast, "LCD Contrast"}};
         if (np.naming_.load()) items.push_back({kAbc, "ABC keys"});
         items.push_back({kLimiter, np.limiter_.load() ? "Limiter On" : "Limiter Off"});
         items.push_back({kKeys, "Keys"});
-        float x = ow - 16 * ui;
-        for (auto it = items.rbegin(); it != items.rend(); ++it) {
-            const float w = std::round(text_width(it->second, it->first == kAbc ? 13 * ui : size) + 2 * pad);
-            x -= w;
-            bar_btns.insert(bar_btns.begin(), {it->first, it->second, std::round(x), w});
-            x -= 8 * ui;
+        float x = sx(tb_x0);
+        const float y = bar_btn_y(), h = bar_btn_h();
+        for (const auto& it : items) {
+            const float fs = it.first == kAbc ? std::max(6.f, su(5.6)) : size;
+            const float w = std::round(text_width(it.second, fs) + 2 * (it.first == kAbc ? su(3.6) : pad));
+            bar_btns.push_back({it.first, it.second, std::round(x), w, y, h});
+            x += w + su(3);
         }
         if (np.log) {                                     // where the buttons are, for tests (--panel-log)
             std::string l = "toolbar:";
-            for (const BarBtn& b : bar_btns) l += " " + b.label + " @" + std::to_string(int(b.x + b.w / 2));
+            for (const BarBtn& b : bar_btns) l += " " + b.label + " @" + std::to_string(int(b.x + b.w / 2)) + "," + std::to_string(int(b.y + b.h / 2));
             if (l != bar_logged) { bar_logged = l; np.push({Event::Info, 0, 0, 0, l}); }
         }
     }
     int bar_hit(float x, float y) const {
-        if (y >= bar_h()) return -1;
-        for (size_t i = 0; i < bar_btns.size(); ++i)
-            if (bar_btns[i].id != kAbc && x >= bar_btns[i].x && x < bar_btns[i].x + bar_btns[i].w) return int(i);
+        for (size_t i = 0; i < bar_btns.size(); ++i) {
+            const BarBtn& b = bar_btns[i];
+            if (b.id != kAbc && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return int(i);
+        }
         return -1;
     }
     bool bar_pressed(int i) const {
@@ -761,42 +770,24 @@ struct NativePanel::Gui {
         else if (id == kLimiter) { const bool on = !np.limiter_.load(); np.limiter_ = on; np.push({Event::Limiter, on ? 1 : 0}); }
         dirty = true;
     }
-    void draw_bar(float ow) {
-        fill(0, 0, ow, bar_h(), SDL_Color{0x17, 0x18, 0x1b, 255});
-        fill(0, bar_h() - 1, ow, 1, SDL_Color{0x34, 0x37, 0x3d, 255});
-        layout_bar(ow);
-        const SDL_Color ink{0xe8, 0xe9, 0xec, 255}, dim{0x9a, 0x9e, 0xa7, 255};
-        float x = 16 * ui;
-        const float mid = bar_h() / 2;
-        text(x, mid - 17 * ui * 0.62f, "RS7007", 17 * ui, ink);
-        text(x + 0.6f * ui, mid - 17 * ui * 0.62f, "RS7007", 17 * ui, ink);          // bold: drawn twice, a little apart
-        x += text_width("RS7007", 17 * ui) + 0.6f * ui + 8 * ui;
-        text(x, mid - 14 * ui * 0.62f, "front panel", 14 * ui, dim);
-        x += text_width("front panel", 14 * ui) + 18 * ui;
-        // status: the emulator runs in this program, so it is always live (green); MIDI ports after it
-        const float lim = bar_btns.empty() ? ow : bar_btns.front().x - 18 * ui;
-        if (x + 9 * ui < lim) {
-            const float d = 9 * ui;
-            rrect(x - 3 * ui, mid - d / 2 - 3 * ui, d + 6 * ui, d + 6 * ui, d / 2 + 3 * ui, SDL_Color{0x46, 0xc4, 0x6b, 0x22});
-            rrect(x, mid - d / 2, d, d, d / 2, SDL_Color{0x46, 0xc4, 0x6b, 255});
-            x += d + 8 * ui;
-            std::string st = "Emulator running" + (status.empty() ? std::string() : "    " + status);
-            const float size = 13 * ui;
-            while (!st.empty() && x + text_width(st, size) > lim) { st.pop_back(); if (x + text_width(st + "...", size) <= lim) { st += "..."; break; } }
-            text(x, mid - size * 0.62f, st, size, ink);
-        }
+    void draw_bar() {
+        layout_bar();
+        const SDL_Color ink{0xe8, 0xe9, 0xec, 255};
+        const float mid = sy((tb_y0 + tb_y1) / 2);
+        const float r = su(2.6), bw = std::max(1.f, std::round(su(0.45)));
         for (size_t i = 0; i < bar_btns.size(); ++i) {
             const BarBtn& b = bar_btns[i];
-            const float y = bar_btn_y(), h = bar_btn_h();
             if (b.id == kAbc) {                           // a naming page: the letter keys are alphabetical
-                rrect(b.x, y + 2 * ui, b.w, h - 4 * ui, 6 * ui, SDL_Color{0xff, 0x9d, 0x1a, 255});
-                text(b.x + 11 * ui, mid - 13 * ui * 0.62f, b.label, 13 * ui, SDL_Color{0x11, 0x11, 0x11, 255});
+                const float fs = std::max(6.f, su(5.6)), hh = fs + 2 * su(2.4);
+                rrect(b.x, mid - hh / 2, b.w, hh, su(2), SDL_Color{0xff, 0x9d, 0x1a, 255});
+                text(b.x + su(3.6), mid - fs * 0.62f, b.label, fs, SDL_Color{0x11, 0x11, 0x11, 255});
                 continue;
             }
             const bool on = bar_pressed(int(i)) || bar_down == int(i);
-            rbutton(b.x, y, b.w, h, on ? SDL_Color{0x2b, 0x2e, 0x34, 255} : SDL_Color{0x1f, 0x21, 0x25, 255},
-                    on ? SDL_Color{0xff, 0x9d, 0x1a, 255} : bar_hover == int(i) ? SDL_Color{0x5a, 0x5f, 0x69, 255} : SDL_Color{0x34, 0x37, 0x3d, 255});
-            text(b.x + 11 * ui, mid - 14 * ui * 0.62f, b.label, 14 * ui, ink);
+            const SDL_Color line = on ? SDL_Color{0xff, 0x9d, 0x1a, 255} : bar_hover == int(i) ? SDL_Color{0x5a, 0x5f, 0x69, 255} : SDL_Color{0x34, 0x37, 0x3d, 255};
+            rrect(b.x, b.y, b.w, b.h, r, line);
+            rrect(b.x + bw, b.y + bw, b.w - 2 * bw, b.h - 2 * bw, std::max(0.f, r - bw), on ? SDL_Color{0x2b, 0x2e, 0x34, 255} : SDL_Color{0x1f, 0x21, 0x25, 255});
+            text(b.x + su(4.6), mid - bar_font() * 0.62f, b.label, bar_font(), ink);
         }
     }
 
@@ -813,7 +804,7 @@ struct NativePanel::Gui {
         int ow = 0, oh = 0; SDL_GetRendererOutputSize(ren, &ow, &oh);
         const float bx = b ? b->x + b->w / 2 : float(ow) / 2;
         g.x = std::round(std::clamp(bx - g.w / 2, 4.f, float(ow) - g.w - 4));
-        g.y = std::round(bar_btn_y() + bar_btn_h() + 6 * ui);
+        g.y = std::round(b ? b->y + b->h + 6 * ui : bar_btn_y() + bar_btn_h() + 6 * ui);
         g.col[0] = g.x + pad + cw / 2; g.col[1] = g.x + pad + cw + gap + cw / 2;
         g.sl_top = g.y + pad + 16 * ui + 8 * ui;
         const float row = g.sl_top + g.sl_h + 8 * ui + 14 * ui + 8 * ui;
@@ -998,12 +989,12 @@ struct NativePanel::Gui {
             const float size = 14 * ui, tw = text_width(readout, size), pad = 7 * ui;
             float x = sx(ro_x) - tw / 2 - pad, y = sy(ro_y) - size - 2 * pad;
             x = std::clamp(x, 2.f, float(ow) - tw - 2 * pad - 2);
-            y = std::max(y, bar_h() + 2);
+            y = std::max(y, 2.f);
             fill(x, y, tw + 2 * pad, size + 2 * pad, SDL_Color{0x11, 0x12, 0x14, 0xe8});
             frame(x, y, tw + 2 * pad, size + 2 * pad, 1, SDL_Color{0xff, 0x9d, 0x1a, 0xaa});
             text(x + pad, y + pad - size * 0.12f, readout, size, SDL_Color{255, 255, 255, 255});
         }
-        draw_bar(float(ow));
+        draw_bar();
         if (pop) draw_pop();
         if (help) draw_help(float(ow), float(oh));
         SDL_RenderPresent(ren);
@@ -1027,8 +1018,8 @@ struct NativePanel::Gui {
             {"", ""}, {"", "Keys / Esc / click closes this"}};
         const float size = 15 * ui, lh = size * 1.55f;
         const float bw = std::min(ow - 40 * ui, 980 * ui), bh = lh * (sizeof rows / sizeof rows[0]) + 40 * ui;
-        const float x = (ow - bw) / 2, y = std::max(bar_h() + 10 * ui, (oh - bh) / 2);
-        fill(0, bar_h(), ow, oh - bar_h(), SDL_Color{0, 0, 0, 0x90});
+        const float x = (ow - bw) / 2, y = std::max(10 * ui, (oh - bh) / 2);
+        fill(0, 0, ow, oh, SDL_Color{0, 0, 0, 0x90});
         fill(x, y, bw, bh, SDL_Color{0x1c, 0x1e, 0x22, 0xf4});
         frame(x, y, bw, bh, 1, SDL_Color{0x3a, 0x3d, 0x44, 255});
         float yy = y + 20 * ui;
@@ -1043,7 +1034,6 @@ struct NativePanel::Gui {
 
     // ================================================================================== events
     int hit_at(float px, float py) const {
-        if (py < bar_h()) return -1;
         const double x = ux(px), y = uy(py);
         for (int i = int(hits.size()) - 1; i >= 0; --i) {
             const Hit& h = hits[size_t(i)];
@@ -1316,8 +1306,8 @@ struct NativePanel::Gui {
         SDL_GetDisplayUsableBounds(0, &usable);
         int w = win_w, h = win_h;
         if (w < 400 || h < 300 || w > usable.w || h > usable.h) {     // first run: 90 % of the screen, panel aspect
-            const float k = std::min(usable.w * 0.9f / 1956.f, (usable.h * 0.9f - bar_h()) / 1629.f);
-            w = int(1956 * k); h = int(1629 * k + bar_h());
+            const float k = std::min(usable.w * 0.9f / 1956.f, usable.h * 0.9f / 1512.f);   // the panel at 3 px per unit
+            w = int(1956 * k); h = int(1512 * k);
         }
         win = SDL_CreateWindow("RS7007", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
                                SDL_WINDOW_RESIZABLE | (win_max ? SDL_WINDOW_MAXIMIZED : 0));

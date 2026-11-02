@@ -69,7 +69,8 @@
   // ---------------------------------------------------------------------------------------------- link to an emulator
   const link = { ws: null, open: false };
   const statusEl = $('#status'), statusText = $('#status-text');
-  function setStatus(state, text) { statusEl.dataset.state = state; statusText.textContent = text; }
+  // The toolbar shows Connected / Disconnected (Connecting... while it tries); the details are in the tooltip.
+  function setStatus(state, text, detail) { statusEl.dataset.state = state; statusText.textContent = text; statusEl.title = detail || text; }
   // MIDI made only of clock / active-sensing bytes is not logged (it would fill the log several times a second)
   const quietMidi = (m) => (m.t === 'midi' && Array.isArray(m.b) && m.b.every((x) => x >= 0xF8)) || m.t === 'proll_pos';   // (not logged)
   function send(m) {
@@ -80,12 +81,12 @@
   }
   function connect(url) {
     disconnect();
-    try { link.ws = new WebSocket(url); } catch (e) { setStatus('error', 'Bad URL'); return; }
-    setStatus('demo', 'Connecting to ' + url + ' ...');
+    try { link.ws = new WebSocket(url); } catch (e) { setStatus('error', 'Disconnected', 'Bad URL'); return; }
+    setStatus('demo', 'Connecting...', 'Connecting to ' + url);
     link.ws.binaryType = 'arraybuffer';
     link.ws.onopen = () => {
       link.open = true;
-      setStatus('live', 'Connected: ' + url);
+      setStatus('live', 'Connected', 'Connected to the emulator at ' + url);
       $('#ws-go').textContent = 'Disconnect';
       leds.clear(); renderAllLeds(); lcdClear();
       log('sys', 'connected ' + url);
@@ -102,11 +103,11 @@
       if (!quietMidi(m)) log('rx', m);
       receive(m);
     };
-    link.ws.onerror = () => setStatus('error', 'Connection failed');
+    link.ws.onerror = () => setStatus('error', 'Disconnected', 'Connection failed');
     link.ws.onclose = () => {
       const was = link.open; link.open = false; link.ws = null;
       $('#ws-go').textContent = 'Connect';
-      if (was) { setStatus('demo', 'Disconnected: demo mode'); log('sys', 'disconnected'); demoReset(); if (pr) pr.disconnected(); }
+      if (was) { setStatus('demo', 'Disconnected', 'Disconnected: the panel runs its own demo'); log('sys', 'disconnected'); demoReset(); if (pr) pr.disconnected(); }
     };
   }
   function disconnect() { if (link.ws) { try { link.ws.close(); } catch (e) { /* ignore */ } } }
@@ -941,12 +942,11 @@ registerProcessor('rs7000-player', RS7000Player);`;
   function potRefreshNames() { P.knobs.forEach((k) => { if (k.slot !== null && k.param && k.param.fixed === undefined) potDirty.add(k.slot); }); }
   $('#pad-vel').oninput = (e) => { padVel = +e.target.value; $('#pad-vel-o').textContent = padVel; };
   $('#btn-drawer').onclick = (e) => { const s = $('#stage'); s.classList.toggle('no-drawer'); e.currentTarget.setAttribute('aria-expanded', !s.classList.contains('no-drawer')); fitPanel(); };
-  // The whole panel stays on screen: its width is capped so that its height (set by its aspect ratio) fits below
-  // the header.  Without this a wide window (an iPad in landscape with the hardware view hidden) pushes the bottom
-  // rows of keys off the screen.
-  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): the strip under the track row, with the
-  // card slot, is cropped off, and a sliver of the top edge.
-  const FULL_TOP = 203, FULL_BOTTOM = 697;
+  // The whole panel stays on screen: its width is capped so that its height (set by its aspect ratio) fits in the
+  // window.  Without this a wide window (an iPad in landscape with the hardware view hidden) pushes the bottom rows of
+  // keys off the screen.
+  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): all of it but a sliver of the case edge.
+  const FULL_TOP = 200, FULL_BOTTOM = 701.5;
   function fitPanel() {
     const wrap = $('#wrap'); if (!wrap) return;
     const col = wrap.parentElement;
@@ -970,23 +970,17 @@ registerProcessor('rs7000-player', RS7000Player);`;
     const avail = window.innerHeight - top - 12;
     wrap.style.maxWidth = avail > 200 ? `min(1500px, ${Math.floor(avail * vw / vh)}px)` : '';
   }
-  // In full screen the header's Piano Roll button is hidden: a corner button stands in for it and shows its state.
-  const prFull = $('#btn-proll-full');
-  const prSync = () => prFull.setAttribute('aria-pressed', $('#btn-proll').getAttribute('aria-pressed') === 'true');
-  prFull.onclick = () => { $('#btn-proll').click(); prSync(); };
+  // Full screen: the toolbar is part of the panel, so it stays; its Full screen button leaves full screen again.
   function setFull(on) {
     document.body.classList.toggle('full', on);
-    $('#btn-full-exit').hidden = !on;
-    prFull.hidden = !on; prSync();
     $('#btn-full').setAttribute('aria-pressed', on);
     try { localStorage.setItem('rs7000.full', on ? '1' : '0'); } catch (e) { /* ignore */ }
     fitPanel();
   }
-  $('#btn-full').onclick = () => setFull(true);
-  $('#btn-full-exit').onclick = () => setFull(false);
+  $('#btn-full').onclick = () => setFull(!document.body.classList.contains('full'));
   try { if (localStorage.getItem('rs7000.full') === '1') setFull(true); } catch (e) { /* ignore */ }
   window.addEventListener('resize', fitPanel);
-  if (window.ResizeObserver) new ResizeObserver(fitPanel).observe(document.querySelector('header') || document.body);
+  if (window.ResizeObserver) new ResizeObserver(fitPanel).observe(document.body);
   fitPanel();
   $('#btn-keys').onclick = () => { $('#help').hidden = !$('#help').hidden; };
   $('#help-close').onclick = () => { $('#help').hidden = true; };

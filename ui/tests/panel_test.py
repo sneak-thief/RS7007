@@ -298,7 +298,25 @@ with sync_playwright() as p:
     check(fillof("#t_path133") == rgb("#62686F") and fillof("#t_path220") == rgb("#62686F") and fillof("#t_path177") == rgb("#62686F"), "the bars inside the LCD box #62686F")
     card_h = cs("() => +document.querySelector('#card rect').getAttribute('height')")
     card_y = cs("() => +document.querySelector('#card rect').getAttribute('y')")
-    check(abs(card_h - 13.78 * 2 / 3) < 0.02 and abs(card_y + card_h - (728.83 + 13.78)) < 0.02, f"SmartMedia card a third shorter, bottom edge unchanged ({card_y}, {card_h})")
+    c = cs("() => window.PANEL.card")
+    check(abs(c["y"] - 689.52) < 0.05 and abs(card_h - (c["h"] + 7) * 2 / 3) < 0.02 and abs(card_y + card_h - (c["y"] - 1.5 + c["h"] + 7)) < 0.02,
+          f"SmartMedia card in the slot under the CARD label ({card_y}, {card_h})")
+    vb = cs("() => { const v = document.getElementById('panel').viewBox.baseVal; return [v.y, v.height]; }")
+    check(abs(vb[0] + vb[1] - 702.5) < 0.1, f"the panel ends just below the case edge (y {vb[0] + vb[1]})")
+    # the toolbar sits inside the panel, in the strip above MASTER EFFECT, left of the RS7007 badge
+    tb = pg2.evaluate("""() => { const s = document.getElementById('panel'), m = s.getScreenCTM().inverse(), pt = s.createSVGPoint();
+        const u = (x, y) => { pt.x = x; pt.y = y; const q = pt.matrixTransform(m); return [q.x, q.y]; };
+        const r = [...document.querySelectorAll('#bar button, #bar .status')].filter(e => e.offsetParent).map(e => e.getBoundingClientRect());
+        const a = u(Math.min(...r.map(q => q.left)), Math.min(...r.map(q => q.top))), b = u(Math.max(...r.map(q => q.right)), Math.max(...r.map(q => q.bottom)));
+        return [a[0], a[1], b[0], b[1], !!document.querySelector('header'), document.getElementById('bar').closest('#wrap') !== null]; }""")
+    check(tb[0] >= 66 and tb[1] >= 203 and tb[2] <= 616 and tb[3] <= 227 and not tb[4] and tb[5],
+          f"toolbar inside the panel above MASTER EFFECT, no page header ({[round(v, 1) for v in tb[:4]]})")
+    lr = pg2.evaluate("""() => { const s = document.getElementById('panel'), m = s.getScreenCTM().inverse(), pt = s.createSVGPoint();
+        const u = (x) => { pt.x = x; pt.y = 0; return pt.matrixTransform(m).x; };
+        const b = document.querySelector('#bar .bar-actions button').getBoundingClientRect(), st = document.getElementById('status').getBoundingClientRect();
+        return [u(b.left), u(st.left), u(st.right), document.getElementById('status-text').textContent]; }""")
+    check(abs(lr[0] - 78.46) < 0.6 and lr[1] > 500 and lr[2] <= 614.5 and lr[3] == "Disconnected",
+          f"buttons start at the MASTER EFFECT bar's left edge, the status (Disconnected) is at the right end ({[round(v, 1) if isinstance(v, float) else v for v in lr]})")
     lb = pg2.evaluate("() => { const f = document.querySelector('#panel .lcd-back').getBoundingClientRect(), c = document.getElementById('lcd').getBoundingClientRect(); return [f.left, f.top, f.right, f.bottom, c.left, c.top, c.right, c.bottom]; }")
     check(lb[4] - lb[0] >= 1.5 and lb[2] - lb[6] >= 1.5 and lb[5] - lb[1] >= 1.5 and lb[3] - lb[7] >= 1.5, f"pixel grid sits at least 1.5 px inside the LCD outline {[round(v, 1) for v in lb]}")
     check(cs("() => getComputedStyle(document.querySelector('#panel .lcd-back')).stroke") == rgb("#000000"), "LCD outline black")

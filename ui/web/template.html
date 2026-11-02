@@ -9,40 +9,38 @@
 </style>
 </head>
 <body>
-<header class="bar">
-  <div class="title"><b>RS7007</b><span>front panel</span></div>
-  <div class="status" id="status" data-state="demo"><i></i><span id="status-text">Demo: no emulator attached</span></div>
-  <div class="bar-actions">
-    <button id="btn-sound" type="button" aria-pressed="false" title="Play the emulator's sound in this browser (needs an emulator connection)">Sound off</button>
-    <button id="btn-proll" type="button" aria-pressed="false" title="Piano Roll: when you press EDIT to edit the current pattern's track, a piano roll window shows its notes and controllers for editing with the mouse">Piano Roll</button>
-    <button id="btn-pickup" type="button" aria-pressed="false" title="Soft takeover for incoming MIDI CCs that a knob answers: the parameter only follows the controller once the controller reaches its current value">MIDI CC Pickup</button>
-    <div class="pop-wrap">
-      <button id="btn-contrast" type="button" aria-expanded="false" aria-controls="contrast-pop" title="LCD contrast">LCD Contrast</button>
-      <div class="pop" id="contrast-pop" hidden>
-        <div class="pop-cols">
-          <label class="pop-col"><output id="contrast-o">50</output>
-            <input id="contrast" type="range" min="0" max="100" value="50" aria-label="LCD contrast"><span>Contrast</span></label>
-          <label class="pop-col" title="The display's colour: round the colour circle at the same lightness, then white at the top"><output id="lcd-hue-o" class="swatch"></output>
-            <input id="lcd-hue" type="range" min="0" max="100" value="0" aria-label="LCD colour"><span>Hue</span></label>
-        </div>
-        <label class="pop-inv" title="Inverted display: light dots on a dark background"><input id="lcd-inv" type="checkbox"> INV</label>
-        <button id="contrast-reset" type="button" class="mini" title="Back to the normal contrast, colour and polarity">reset</button>
-      </div>
-    </div>
-    <span id="keys-mode" class="keys-mode" hidden title="The RS7000 shows a page where a name is typed: the letter keys are alphabetical (A&ndash;J = SECTION A&ndash;J, K&ndash;Z = TRACK 1&ndash;16) until you leave it">ABC keys</span>
-    <button id="btn-limiter" type="button" aria-pressed="false" title="True-peak brickwall limiter on the emulator's main output (speakers and this page's sound): the waveform, between samples too, never goes above 0 dB">Limiter Off</button>
-    <button id="btn-keys" type="button" aria-expanded="false">Keys</button>
-    <button id="btn-drawer" type="button" aria-expanded="true">Hardware view</button>
-    <button id="btn-full" type="button" aria-pressed="false" title="Full screen: only the panel, filling the screen">Full screen</button>
-  </div>
-</header>
 
-<button id="btn-proll-full" class="full-exit full-proll" type="button" title="Piano Roll (opens with EDIT)" aria-label="Piano Roll" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM8 5v9M13 5v9M18 5v9M6 5v5h4V5M16 5v5h4V5"/></svg></button>
-<button id="btn-full-exit" class="full-exit" type="button" title="Leave full screen" aria-label="Leave full screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
 <main class="stage" id="stage">
   <section class="panel-col">
     <div class="panel-wrap" id="wrap" style="aspect-ratio:{{ASPECT}}">
 <!--SVG-->
+<!-- the toolbar sits in the panel's empty strip above MASTER EFFECT / SAMPLING -->
+    <div class="bar panel-bar" id="bar" style="{{BARSTYLE}}">
+      <div class="status" id="status" data-state="demo" title="No emulator attached: the panel runs its own demo"><i></i><span id="status-text">Disconnected</span></div>
+      <div class="bar-actions">
+        <button id="btn-sound" type="button" aria-pressed="false" title="Play the emulator's sound in this browser (needs an emulator connection)">Sound off</button>
+        <button id="btn-proll" type="button" aria-pressed="false" title="Piano Roll: when you press EDIT to edit the current pattern's track, a piano roll window shows its notes and controllers for editing with the mouse">Piano Roll</button>
+        <button id="btn-pickup" type="button" aria-pressed="false" title="Soft takeover for incoming MIDI CCs that a knob answers: the parameter only follows the controller once the controller reaches its current value">MIDI CC Pickup</button>
+        <div class="pop-wrap">
+          <button id="btn-contrast" type="button" aria-expanded="false" aria-controls="contrast-pop" title="LCD contrast">LCD Contrast</button>
+          <div class="pop" id="contrast-pop" hidden>
+            <div class="pop-cols">
+              <label class="pop-col"><output id="contrast-o">50</output>
+                <input id="contrast" type="range" min="0" max="100" value="50" aria-label="LCD contrast"><span>Contrast</span></label>
+              <label class="pop-col" title="The display's colour: round the colour circle at the same lightness, then white at the top"><output id="lcd-hue-o" class="swatch"></output>
+                <input id="lcd-hue" type="range" min="0" max="100" value="0" aria-label="LCD colour"><span>Hue</span></label>
+            </div>
+            <label class="pop-inv" title="Inverted display: light dots on a dark background"><input id="lcd-inv" type="checkbox"> INV</label>
+            <button id="contrast-reset" type="button" class="mini" title="Back to the normal contrast, colour and polarity">reset</button>
+          </div>
+        </div>
+        <span id="keys-mode" class="keys-mode" hidden title="The RS7000 shows a page where a name is typed: the letter keys are alphabetical (A&ndash;J = SECTION A&ndash;J, K&ndash;Z = TRACK 1&ndash;16) until you leave it">ABC keys</span>
+        <button id="btn-limiter" type="button" aria-pressed="false" title="True-peak brickwall limiter on the emulator's main output (speakers and this page's sound): the waveform, between samples too, never goes above 0 dB">Limiter Off</button>
+        <button id="btn-keys" type="button" aria-expanded="false">Keys</button>
+        <button id="btn-drawer" type="button" aria-expanded="true">Hardware view</button>
+        <button id="btn-full" type="button" aria-pressed="false" title="Full screen: only the panel, filling the screen (press again to leave)">Full screen</button>
+      </div>
+    </div>
       <canvas id="lcd" width="1920" height="512" style="{{LCDSTYLE}}" aria-label="LCD, 240 by 64 pixels"></canvas>
       <div id="readout" class="readout" hidden></div>
     </div>

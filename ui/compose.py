@@ -6,11 +6,14 @@ from pathlib import Path
 
 SRC = Path(__file__).parent / "src"
 
-# Frame of the whole unit in the top drawing (page units): x 60.49..705.99, y 200.65..739.67
-VIEW = (58.0, 198.5, 652.0, 543.0)          # x, y, w, h of the composite viewBox (a little margin round the frame)
+# Frame of the whole unit (unified panel units): x 60.49..705.99, y 200.65..700.62.  The bottom edge moved up from
+# 739.67 when the owner's drawings were redrawn (2026-11-02): the SmartMedia slot now sits right under the CARD label
+# and the strip below the track row is gone.
+VIEW = (58.0, 198.5, 652.0, 504.0)          # x, y, w, h of the composite viewBox (a little margin round the frame)
 
 # Bottom drawing -> top drawing coordinates.  x scale from the frame width, y scale and offset from the F-button row
-# (top 468.1, bottom 238.7) and the bottom frame edge (top 739.67, bottom 483.0).
+# (top 468.1, bottom 238.7) and the bottom frame edge as it was before 2026-11-02 (top 739.67, bottom 483.0; the
+# artwork above it did not move).
 BOTTOM_SX = (705.99 - 60.49) / (723.13 - 138.70)
 BOTTOM_SY = (739.67 - 468.1) / (483.0 - 238.7)
 BOTTOM_TX = 60.49 - BOTTOM_SX * 138.70

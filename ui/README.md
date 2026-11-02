@@ -26,6 +26,13 @@ The page models the panel's electronics the way the firmware sees them (`docs/RS
 | LCD | SED1335, 240 x 64 | canvas inside the drawing's window, same colours as `virtual_lcd` |
 | REC VOLUME, MASTER VOLUME | analog audio path, not seen by the CPU | knobs; sent as `vol` messages |
 
+**Toolbar:** the page's buttons (Sound, Piano Roll, MIDI CC Pickup, LCD Contrast, Limiter, Keys, Hardware view, Full
+screen) and the connection status sit inside the panel, in the empty strip above the MASTER EFFECT and SAMPLING bars
+(`BAR` in `build_ui.py`, panel units): the buttons from the left edge of the MASTER EFFECT bar, the status
+(Connected / Connecting... / Disconnected, details in its tooltip) at the right end, before the RS7007 badge.
+They scale with the panel (`web/panel.css` `.bar`, `--u` = one panel unit). There is no
+header above the panel, so it takes the window's full height; full screen keeps the toolbar and shows the whole panel.
+
 `dist/controls.json` is the control table (positions in the panel's coordinate system and the firmware ids).
 `controls.py` is where it is written down; `compose.py` stacks the two drawings (the lower one is the same unit at
 about 0.9 scale, measured and mapped onto the upper one).
