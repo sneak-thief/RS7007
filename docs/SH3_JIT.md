@@ -17,6 +17,8 @@ as the previous release (only the `speed:`/`jit:` lines differ).
 ## Switches
 
 * On by default on x86-64 hosts (Linux, WSL2, macOS Intel, Windows x64) and arm64 hosts (Linux arm64, Apple Silicon).
+  Not on iOS / iPadOS, which does not allow running generated code: there the build leaves the JIT out and the SH-3 is
+  interpreted (README_IOS.md); `-DRS7000_NO_JIT` does the same on any host.
   Other hosts use the interpreter.
 * `rs7000_boot --no-jit`, or `RS7000_JIT=0` in the environment, runs the interpreter only (for A/B checks).
 * `Sh3Cpu::set_jit(bool)`, `jit_on()`, `jit_stats()`. The harness prints a `jit:` line after `speed:`.

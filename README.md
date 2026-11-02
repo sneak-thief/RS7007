@@ -45,7 +45,7 @@ kernel and OS) on an emulated SH-3 CPU, together with models of the RS7000's chi
 * MIDI, the SmartMedia card and SCSI drives;
 * battery SRAM and flash.
 
-The current version compiles for Linux, Ubuntu + WSL2, and Windows. You play it from a front panel in your browser or in a window of its own, with live sound and MIDI. The panel is drawn
+The current version compiles for Linux, Ubuntu + WSL2, Windows, macOS (Apple Silicon) and iPad. You play it from a front panel in your browser, in a window of its own or in the iPad app, with live sound and MIDI. The panel is drawn
 from the RS7000's, with the project's RS7007 name in place of the model badge (`ui/src/logo_rs7007.svg`).
 
 **No Yamaha code or data is included. You supply your own dumps of the unit's ROMs.**																					 
@@ -78,9 +78,12 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
   * a Piano Roll editor for the current track, in the browser panel and in the native window (`docs/PIANO_ROLL.md`);
   * a true-peak limiter on the live output (`docs/LIMITER.md`);
   * fast LOAD and SAVE (`docs/FAST_IO.md`).
-* **Speed:** the SH-3 runs as compiled x86-64 code, interrupt handling and the C library's division included, and the
-  tone generator renders on a second core (`docs/SH3_JIT.md`, `docs/SWP30_THREAD.md`).
-* **Builds** on Linux and natively on Windows ([README_WINDOWS.md](README_WINDOWS.md)).
+* **Speed:** the SH-3 runs as compiled x86-64 or arm64 code, interrupt handling and the C library's division included,
+  and the tone generator renders on a second core (`docs/SH3_JIT.md`, `docs/SWP30_THREAD.md`). On iPad it is
+  interpreted (iPadOS allows no JIT).
+* **Builds** on Linux, natively on Windows ([README_WINDOWS.md](README_WINDOWS.md)), on macOS, and as an **iPad app**
+  ([README_IOS.md](README_IOS.md)), contributed by [charlesvestal](https://github.com/charlesvestal) and tested on an
+  iPad: the RS7000 rendered in the iPad's audio callback, the browser panel in a web view, CoreMIDI for MIDI IN.
 
 ## What you need
 
@@ -101,6 +104,7 @@ ctest --test-dir build              # 21 test programs
 ```
 
 Windows: see [README_WINDOWS.md](README_WINDOWS.md) (MinGW-w64 cross-build from WSL, or MSYS2).
+iPad: see [README_IOS.md](README_IOS.md) (Xcode, from `ios/app`).
 
 ## Run
 
@@ -347,6 +351,12 @@ The register details, and what has been checked, are in `docs/SMARTMEDIA.md` and
   * `e2e_emulator.py`, `piano_roll_test.py`, `native_panel_test.py` and `native_piano_roll_test.py`: the real emulator with the page or the window.
     These need your dumps.
 * **`scripts/cold_boot_check.sh` and `scripts/card_check.sh`:** boot and card regression checks.
+
+## Contributors
+
+* [charlesvestal](https://github.com/charlesvestal): the iPad app (`ios/`), the `rs7000machine` library that a host
+  drives block by block (`include/rs7000lcd/machine.hpp`), block-size-exact timing for the SWP30B, IC57 and SCI0, and
+  `tools/machine_render.cpp` ([README_IOS.md](README_IOS.md)).
 
 ## License
 
