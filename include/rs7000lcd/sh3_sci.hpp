@@ -50,6 +50,8 @@ public:
 
     // Emulated time.  A byte is delivered to on_tx when its last bit has been shifted out.
     void advance_ns(uint64_t ns);
+    // Time to the next moment a frame starts or finishes (an interrupt level can change), < 0 = nothing pending.
+    double next_event_ns() const;
     // Finish whatever is on the wire right now (end of a run: the last characters would otherwise be lost).
     void drain();
     std::function<void(uint8_t)> on_tx;

@@ -199,6 +199,17 @@ public:
     void set_threaded(bool on);
     bool threaded() const { return threaded_; }
     void sync();                                  // carry out every pending command (no-op when not threaded)
+
+    // Exact timing for the rare operations (off by default, which keeps rs7000_boot's output unchanged).  Register
+    // accesses always bring the chip up to the CPU's clock first; with this on, so do reset pulses, the reset line,
+    // wave-memory reads and writes, the DRAM configuration and every IC57 access (catch_up_for_op()).  Off, those act
+    // wherever the chip was last brought up to date -- the last register access or the host's last advance_to_ns()
+    // -- so where a host ends its slices of instructions moves them.  A host that renders in blocks of its own
+    // choosing (rs7000lcd::Machine) turns it on, or its output depends on the block size.  Never from the rendering
+    // side: the recorder's wave writes during a render are already at their sample.
+    void set_exact_ops(bool on) { exact_ops_ = on; }
+    bool exact_ops() const { return exact_ops_; }
+    void catch_up_for_op();
     // Exclusive use of the chip for the length of a bus access of a device that shares state with it (the SSI).
     class Hold {
     public:
@@ -252,6 +263,7 @@ private:
     mutable std::mutex frames_mu_;                // queue_ / queue_head_ (filled by the rendering side, drained by take())
     uint64_t offline_ = 0;                        // sample periods run by run_samples() (outside the grid)
     bool sync_on_access_ = true;
+    bool exact_ops_ = false;
     uint32_t write_wait_ns_ = 0;
     void catch_up();
     bool in_reset_ = false;

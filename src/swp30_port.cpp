@@ -118,6 +118,7 @@ int Swp30Port::dram_cfg_for_total_mb(unsigned total_mb) {
 }
 
 void Swp30Port::set_dram_cfg(int code) {
+    catch_up_for_op();
     if (rec_) rec('C', uint32_t(code), 0);
     dram_cfg_ = code;
     submit({kDramCfg, uint32_t(code), 0});
@@ -167,12 +168,14 @@ void Swp30Port::dump_meg(const std::string& path) const {
 }
 
 uint16_t Swp30Port::wave_read16(uint32_t h) const {
+    const_cast<Swp30Port*>(this)->catch_up_for_op();
     Hold hold(const_cast<Swp30Port&>(*this));
     const uint32_t w = impl_->chip.wave_dword_r(offs_t((h >> 1) & 0x1FFFFFF));
     return uint16_t((h & 1) ? w >> 16 : w);
 }
 
 void Swp30Port::wave_write16(uint32_t h, uint16_t v) {
+    catch_up_for_op();
     if (rec_) rec('D', h, v);
     submit({kWaveWrite, h, v});
 }
@@ -215,6 +218,10 @@ bool Swp30Port::write_waits(uint32_t idx) {
     const bool data = chan == 0x11 || chan == 0x12 || chan == 0x26;
     return !control || data;
 }
+
+namespace { thread_local int t_rendering = 0; }       // > 0 while this thread renders (exec of a render command)
+
+void Swp30Port::catch_up_for_op() { if (exact_ops_ && !t_rendering) catch_up(); }
 
 void Swp30Port::catch_up() {
     if (!sync_on_access_ || !clock_ns_) return;
@@ -283,6 +290,7 @@ void Swp30Port::write(uint32_t off, unsigned size, uint32_t val) {
 // ---- time and audio ----------------------------------------------------------------
 
 void Swp30Port::reset() {
+    catch_up_for_op();                                    // exact: applies at the clock, like a register access
     if (rec_) rec('X', 0, 0);
     reset_chip();
     submit({kReset, 0, 0});
@@ -294,6 +302,7 @@ void Swp30Port::reset_chip() {                           // the front end's part
 }
 
 void Swp30Port::set_reset_line(bool asserted) {
+    catch_up_for_op();
     if (rec_) rec('S', asserted, 0);
     if (asserted && !in_reset_) reset_chip();
     in_reset_ = asserted;
@@ -403,7 +412,9 @@ void Swp30Port::exec(const Cmd& c) {
     case kRender: {
         if (c.b <= rendered_) break;
         const auto t0 = std::chrono::steady_clock::now();
+        ++t_rendering;                                    // on_frame callbacks (the recorder) run inside this
         while (rendered_ < c.b) { run_one(); ++rendered_; }
+        --t_rendering;
         flush_frames();
         xs_.render_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         break;

@@ -1,0 +1,283 @@
+#include "rs7000lcd/machine.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+
+#include "rs7000lcd/fast_io.hpp"
+#include "rs7000lcd/flash.hpp"
+#include "rs7000lcd/onchip.hpp"
+#include "rs7000lcd/panel.hpp"
+#include "rs7000lcd/rs7000_lcd.hpp"
+#include "rs7000lcd/rs7000_lcd_port.hpp"
+#include "rs7000lcd/scsi.hpp"
+#include "rs7000lcd/sh3_bus.hpp"
+#include "rs7000lcd/sh3_cpu.hpp"
+#include "rs7000sm/host_card.hpp"
+#include "rs7000sm/nand_chip.hpp"
+#include "rs7000swp/ssi.hpp"
+#include "rs7000swp/swp30_port.hpp"
+
+namespace rs7000lcd {
+
+namespace {
+
+// The CS5 / CS6 catch-alls: devices with no model read back what was written (as rs7000_boot's Latches, without the
+// logging).
+class Latches : public BusDevice {
+public:
+    uint32_t read(uint32_t off, unsigned size) override {
+        auto it = mem_.find(off);
+        return it == mem_.end() ? 0 : (it->second & (size == 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1));
+    }
+    void write(uint32_t off, unsigned, uint32_t v) override { mem_[off] = v; }
+private:
+    std::map<uint32_t, uint32_t> mem_;
+};
+
+// The smallest instruction count at which the chip has rendered `frames` frames: the sample grid is
+// floor(ns * 44100 / 1e9) (Swp30Port::due_of), 25 ns per instruction.  1e9 / 44100 = 10^7 / 441.
+uint64_t insn_for_frames(uint64_t frames) {
+    const uint64_t ns = (frames * 10000000ull + 440) / 441;              // ceil(frames * 10^7 / 441)
+    return (ns + Machine::kNsPerInsn - 1) / Machine::kNsPerInsn;
+}
+
+}  // namespace
+
+struct Machine::Impl {
+    Flash ic37, ic79;
+    std::vector<uint8_t> style;
+    Sh3Bus bus;
+    Rs7000Lcd lcd;
+    Rs7000LcdPort lcd_port{lcd, 80e6};
+    OnChip onchip;
+    Panel panel;
+    rs7000swp::Swp30Port swp;
+    std::unique_ptr<rs7000swp::SmiPort> smi;
+    Latches cs5, cs6a, cs6b;
+    Spc spc;
+    std::unique_ptr<rs7000swp::Ssi> ssi;
+    rs7000sm::NandChip chip;
+    std::unique_ptr<rs7000sm::SmartMediaPorts> sm_ports;
+    std::unique_ptr<rs7000sm::NandImage> card;
+    std::unique_ptr<Sh3Cpu> cpu;
+    FastIo fast_io;
+    uint64_t chip_insn = 0, lcd_insn = 0;
+    std::vector<int16_t> pending;            // frames the chip rendered beyond the last block (normally none)
+};
+
+Machine::Machine() : m_(new Impl) {}
+Machine::~Machine() { if (m_) m_->swp.set_threaded(false); }
+
+Panel& Machine::panel() { return m_->panel; }
+Sh3Bus& Machine::bus() { return m_->bus; }
+Rs7000Lcd& Machine::lcd() { return m_->lcd; }
+Sh3Cpu& Machine::cpu() { return *m_->cpu; }
+uint64_t Machine::instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }
+const std::string& Machine::console() const { return m_->onchip.console; }
+bool Machine::has_card() const { return m_->card != nullptr; }
+bool Machine::card_dirty() const { return m_->card && m_->chip.dirty(); }
+std::unique_ptr<rs7000sm::NandImage> Machine::take_card() {
+    if (!m_->card) return nullptr;
+    m_->chip.clear_dirty();
+    return std::make_unique<rs7000sm::NandImage>(*m_->card);
+}
+std::vector<uint8_t> Machine::sram() const { return *m_->bus.memory_view("sram"); }
+std::vector<uint8_t> Machine::flash_image() const {
+    std::vector<uint8_t> v = m_->ic37.data();
+    v.insert(v.end(), m_->ic79.data().begin(), m_->ic79.data().end());
+    return v;
+}
+
+bool Machine::init(const MachineConfig& cfg, std::string* err) {
+    auto fail = [&](const std::string& m) { if (err) *err = m; return false; };
+    Impl& m = *m_;
+    if (cfg.flash.size() != 0x400000) return fail("the flash image must be 4 MB (IC37 + IC79)");
+    if (!cfg.style.empty() && cfg.style.size() != 0x200000) return fail("the style ROM (IC93) must be 2 MB");
+    if (cfg.wave.empty() || cfg.wave.size() % 4) return fail("the wave image must be a whole number of 32-bit words");
+    if (!cfg.sram.empty() && cfg.sram.size() != 0x20000) return fail("the SRAM image must be 128 KB");
+
+    // Program flash and the style ROM behind CS0, SDRAM, battery SRAM.
+    m.ic37.load(std::vector<uint8_t>(cfg.flash.begin(), cfg.flash.begin() + 0x200000));
+    m.ic79.load(std::vector<uint8_t>(cfg.flash.begin() + 0x200000, cfg.flash.end()));
+    m.style = cfg.style;
+    const uint32_t cs0_mirror = m.style.empty() ? 0x03C00000u : 0x03800000u;
+    m.bus.map_device("ic37", 0x00000000, 0x200000, 2, m.ic37, cs0_mirror);
+    m.bus.map_device("ic79", 0x00200000, 0x200000, 2, m.ic79, cs0_mirror);
+    if (!m.style.empty()) m.bus.map_rom("ic93", 0x00400000, 0x200000, m.style, cs0_mirror, 2);
+    m.bus.map_ram("sdram", 0x0C000000, 0x800000);
+    m.bus.map_ram("sram", 0x18000000, 0x20000);
+    if (!cfg.sram.empty()) *m.bus.memory("sram") = cfg.sram;
+
+    attach_lcd(m.bus, m.lcd_port);
+
+    // On-chip peripherals, then the front panel in front of the SWP30 window and the CS5 / CS6 catch-alls.
+    m.bus.map_device("onchip", 0x04000000, 0x01000000, 4, m.onchip);
+    m.bus.set_p4_handler(&m.onchip);
+    m.panel.battery_volts = cfg.battery_volts;
+    m.panel.attach(m.bus);
+    m.onchip.add_pins(0xA4000126, 0x01, [&m] { return m.panel.ptd_pins(); });        // PTD0: EFFECT switch
+    m.onchip.add_pins(0xA4000124, 0x01, [&m] { return m.panel.ptc_pins(); });        // PTC0: card detect
+    m.onchip.add_pins(0xA400012A, 0xFF, [&m] { return m.panel.ptf_pins(); });        // PTF: encoders
+    m.onchip.add_pins(0xA400012E, 0x18, [&m] { return m.panel.pth_pins(); });        // PTH3 / PTH4: pads
+    m.onchip.periph.adc.analog_in = [&m](unsigned ch) { return uint16_t(m.panel.adc(ch) << 2); };
+    m.onchip.reg_written = [&m](uint32_t k, uint8_t v) {
+        if (k == 0xA4000124) m.panel.on_pcdr_write(v);
+        else if (k == 0xA4000128) m.panel.on_pedr_write(v);
+    };
+    m.onchip.sci.on_tx = [&m](uint8_t b) { m.onchip.console += char(b); };
+    for (unsigned p = 0; p < 2; ++p)
+        m.onchip.scif[p].on_tx = [this, p](uint8_t b) { if (on_midi_out) on_midi_out(p, b, m_->onchip.scif[p].time_ns()); };
+
+    // SWP30B and IC63.
+    if (cfg.wave_little_endian) m.swp.set_wave_rom(cfg.wave);
+    else m.swp.set_wave_image_be(cfg.wave);
+    m.swp.use_standin_sintab();
+    m.swp.set_sample_memory(4, cfg.simm_mb);
+    m.swp.set_exact_ops(true);                              // rare ops at the clock: output independent of the block size
+    m.swp.set_clock_ns([this] { return m_->cpu ? m_->cpu->instructions() * kNsPerInsn : uint64_t(0); });
+    attach_swp30(m.bus, m.swp);
+    m.smi = std::make_unique<rs7000swp::SmiPort>(m.swp);
+    attach_smi(m.bus, *m.smi);
+    m.swp.set_reset_line(false);                            // power-up: PEDR = 0, PE6 low: running (default polarity)
+    m.onchip.swp_res_level = [&m](bool high) { m.swp.set_reset_line(high); };
+
+    // CS5: SCSI controller, IC57, catch-all; CS6: catch-alls around the SmartMedia window.
+    m.bus.map_device("spc", Spc::kRegBase, Spc::kRegSize, 2, m.spc);
+    m.bus.map_device("spc-dma", Spc::kDmaBase, Spc::kDmaSize, 2, m.spc.dma_port);
+    m.ssi = std::make_unique<rs7000swp::Ssi>(m.swp);
+    m.bus.map_device("ssi", rs7000swp::Ssi::kPhysBase, rs7000swp::Ssi::kSize, 2, *m.ssi);
+    m.bus.map_device("cs5", 0x14000000, 0x04000000, 2, m.cs5);
+    m.bus.map_device("cs6a", 0x18020000, 0x00060000, 1, m.cs6a);
+    {                                                       // IC57 records the tone generator's output (resampling)
+        rs7000swp::Ssi* ssi = m.ssi.get();
+        rs7000swp::Swp30Port* swp = &m.swp;
+        m.swp.on_frame = [ssi, swp](int16_t& l, int16_t& r) {
+            if (ssi->resampling()) {
+                const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v >> 5, -32768, 32767)); };
+                l = sat(swp->melo(0)); r = sat(swp->melo(1));
+            }
+            ssi->record_frame(l, r);
+        };
+    }
+    m.bus.map_device("cs6b", 0x18100000, 0x03F00000, 1, m.cs6b);
+
+    // SmartMedia ports (no card yet).
+    m.sm_ports = std::make_unique<rs7000sm::SmartMediaPorts>(m.chip);
+    rs7000sm::attach_smartmedia(m.bus, *m.sm_ports);
+    if (!cfg.card_folder.empty()) {
+        m.card = std::make_unique<rs7000sm::NandImage>(rs7000sm::Geometry{});
+        rs7000sm::ImportReport rep;
+        std::string e;
+        if (!rs7000sm::build_card(cfg.card_folder, cfg.card_mb, rs7000sm::Layout::Mbr, m.card.get(), &rep, &e)) {
+            if (err) *err = "card: " + e;
+            return false;
+        }
+        card_report_ = std::to_string(rep.files) + " files, " + std::to_string(rep.bytes) + " bytes on a " + std::to_string(cfg.card_mb) + " MB card";
+        for (const auto& k : rep.skipped) card_report_ += "; skipped " + k;
+        m.chip.insert(m.card.get());
+    }
+    m.panel.set_card(m.card != nullptr);
+    m.panel.on_card = [&m](bool inserted) {                 // the page's card slot
+        if (inserted && m.card) m.chip.insert(m.card.get());
+        else { m.chip.eject(); if (inserted) m.panel.set_card(false); }
+    };
+    m.onchip.pcdr_mask = 0x0E;
+    m.onchip.pcdr_pins = [&m] { m.chip.sync(); return m.chip.pcdr_bits(); };
+    m.chip.set_sync([this] {
+        const uint64_t n = instructions();
+        m_->chip.tick((n - m_->chip_insn) * kNsPerInsn);
+        m_->chip_insn = n;
+    });
+
+    // The CPU: a cold boot from the reset vector; the kernel in flash handles exceptions and interrupts.
+    m.cpu = std::make_unique<Sh3Cpu>(m.bus);
+    Sh3Cpu& cpu = *m.cpu;
+    if (!cfg.jit) cpu.set_jit(false);
+    cpu.reset(true);
+    m.onchip.insn = [this] { return instructions(); };
+    m.onchip.scif_sync = true;
+    m.onchip.sci_sync = true;
+    m.spc.insn = [this] { return instructions(); };
+    m.spc.pc = [this] { return m_->cpu->state().pc; };
+    m.spc.dreq = [&m] {
+        auto& dmac = m.onchip.periph.dmac;
+        const uint64_t u = dmac.units;
+        dmac.request(0);
+        return dmac.units != u;
+    };
+    m.onchip.dma_read = [&m](uint32_t a, unsigned n) { return n == 1 ? uint32_t(m.bus.read8(a)) : n == 2 ? uint32_t(m.bus.read16(a)) : m.bus.read32(a); };
+    m.onchip.dma_write = [&m](uint32_t a, unsigned n, uint32_t v) { if (n == 1) m.bus.write8(a, uint8_t(v)); else if (n == 2) m.bus.write16(a, uint16_t(v)); else m.bus.write32(a, v); };
+    m.onchip.irq = [&cpu](IntSrc src, bool level) { cpu.intc().set_line(src, level); };
+    m.spc.irq = [&cpu](IntSrc src, bool level) { cpu.intc().set_line(src, level); };
+    if (cfg.swp_thread) {
+        m.swp.set_threaded(true);
+    }
+    if (cfg.fast_io) {
+        m.fast_io.install(cpu, m.bus, [&m] { m.chip.sync(); m.chip.finish_busy(); }, [&m](uint64_t n) { m.spc.skip_ahead(n); });
+        m.fast_io.counter_free = [&m] { return m.swp.counter_free_running(); };
+    }
+    return true;
+}
+
+// Runs the CPU and the devices up to instruction `insn`, in the same steps as rs7000_boot's main loop: at most 10000
+// instructions, cut at the next peripheral event, then the devices catch up.
+void Machine::run_until(uint64_t insn) {
+    Impl& m = *m_;
+    Sh3Cpu& cpu = *m.cpu;
+    while (cpu.instructions() < insn) {
+        const uint64_t now = cpu.instructions();
+        uint64_t chunk = std::min<uint64_t>(10000, insn - now);
+        const uint64_t ev = std::min(m.onchip.next_event(), m.spc.next_event());
+        if (ev > now && ev - now < chunk) chunk = ev - now;
+        else if (ev <= now) chunk = 1;
+        if (stopped_) cpu.stall(chunk);                      // a stopped CPU still lets time (and the chip) run on
+        else {
+            const StopReason why = cpu.run(chunk);
+            if (why != StopReason::None && why != StopReason::MaxInstructions) {
+                stopped_ = true;
+                stop_msg_ = cpu.stop_message();
+            }
+        }
+        const uint64_t n = cpu.instructions();
+        m.lcd_port.advance_cycles((n - m.lcd_insn) * 2); m.lcd_insn = n;   // ~2 cycles per instruction, rough
+        m.chip.tick((n - m.chip_insn) * kNsPerInsn); m.chip_insn = n;
+        for (auto& sc : m.onchip.scif) sc.advance_to_ns(n * kNsPerInsn);
+        m.onchip.sci_advance_to_ns(n * kNsPerInsn);
+        m.onchip.advance();
+        m.spc.advance();
+        m.swp.advance_to_ns(n * kNsPerInsn);
+    }
+}
+
+void Machine::render(int16_t* out_lr, size_t frames, const MidiIn* midi, size_t n_midi) {
+    Impl& m = *m_;
+    const uint64_t first = frames_;
+    for (size_t i = 0; i < n_midi; ++i) {                   // each message at the start of its frame
+        run_until(insn_for_frames(first + std::min<uint64_t>(midi[i].frame, frames ? frames - 1 : 0)));
+        m.onchip.scif[0].feed_rx(std::vector<uint8_t>(midi[i].bytes, midi[i].bytes + midi[i].len));
+    }
+    run_until(insn_for_frames(first + frames));
+    m.swp.advance_to_ns(m.cpu->instructions() * kNsPerInsn);
+    m.swp.sync();                                           // threaded: the worker's last frames of this block
+    size_t got = 0;
+    if (!m.pending.empty()) {
+        const size_t n = std::min(frames, m.pending.size() / 2);
+        std::memcpy(out_lr, m.pending.data(), n * 4);
+        m.pending.erase(m.pending.begin(), m.pending.begin() + long(n * 2));
+        got = n;
+    }
+    while (got < frames) {
+        const size_t n = m.swp.take(out_lr + got * 2, frames - got);
+        if (!n) break;
+        got += n;
+    }
+    int16_t extra[1024];
+    while (size_t n = m.swp.take(extra, 512)) m.pending.insert(m.pending.end(), extra, extra + n * 2);
+    if (got < frames) std::memset(out_lr + got * 2, 0, (frames - got) * 4);   // (should not happen: the grid is exact)
+    frames_ += frames;
+}
+
+}  // namespace rs7000lcd

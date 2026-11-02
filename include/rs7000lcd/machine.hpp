@@ -1,0 +1,98 @@
+// The RS7000 as one object a host can drive block by block: the SH-3 with its on-chip peripherals, the front panel,
+// the SWP30B, IC57, the SCSI controller, the SmartMedia ports, flash and battery SRAM, wired as rs7000_boot wires them
+// for a cold boot.  It has no clock of its own: render() runs the machine for exactly the frames a host asks for, so a
+// plug-in's or a device's audio callback drives it and adds no buffering of its own (the S-MU2000 model).
+//
+// MIDI IN bytes are delivered at their sample within the block, which also makes the output independent of the
+// block size the host uses.  Everything else a host needs (front-panel input, the LCD, LEDs, MIDI OUT, the SRAM and
+// flash to save) is reached through the accessors below.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace rs7000sm { class NandImage; }
+
+namespace rs7000lcd {
+
+class Panel;
+class Rs7000Lcd;
+class Sh3Bus;
+class Sh3Cpu;
+
+struct MachineConfig {
+    std::vector<uint8_t> flash;          // 4 MB: IC37 + IC79, as dumped (or as saved by flash_image())
+    std::vector<uint8_t> style;          // 2 MB: IC93 style / data ROM (optional)
+    std::vector<uint8_t> wave;           // wave ROM image, as rs7kdump writes it (32-bit words, big-endian)
+    bool wave_little_endian = false;     // the image is already little-endian words (--swp-wave-le)
+    std::vector<uint8_t> sram;           // 128 KB battery SRAM from an earlier run (optional; empty = factory reset)
+    bool jit = true;                     // ignored where there is no JIT (iOS)
+    bool swp_thread = false;             // render the SWP30 on a worker thread (bit-identical; see Swp30Port)
+    bool fast_io = true;                 // native card / wave-memory loops and the delay fast-forward (src/fast_io.cpp)
+    std::string card_folder;             // a SmartMedia card built from this host folder, in the slot from reset (optional)
+    int card_mb = 64;
+    double battery_volts = 3.1;
+    unsigned simm_mb = 64;               // sample memory beyond the soldered 4 MB
+};
+
+// A MIDI IN message (or any run of bytes) for the RS7000's MIDI IN, at a frame of the block being rendered.
+struct MidiIn {
+    uint32_t frame = 0;                  // 0 .. frames - 1
+    uint8_t bytes[3] = {};
+    uint8_t len = 0;
+};
+
+class Machine {
+public:
+    static constexpr unsigned kSampleRate = 44100;
+    static constexpr uint32_t kNsPerInsn = 25;          // the emulator's clock: 25 ns per SH-3 instruction (40 MIPS)
+
+    Machine();
+    ~Machine();
+    Machine(const Machine&) = delete;
+    Machine& operator=(const Machine&) = delete;
+
+    // Builds and wires the machine and puts the CPU at the reset vector.  Returns false (and says why) on a bad image.
+    bool init(const MachineConfig& cfg, std::string* err);
+
+    // Runs the machine for exactly `frames` stereo frames and writes them to `out_lr` (interleaved int16).  `midi`
+    // must be ordered by frame; each message reaches MIDI IN at the start of its frame.
+    void render(int16_t* out_lr, size_t frames, const MidiIn* midi = nullptr, size_t n_midi = 0);
+
+    // MIDI OUT A (port 0) / B (port 1), one byte at a time as the OS sends it, with its emulated time.
+    std::function<void(unsigned port, uint8_t byte, double emu_ns)> on_midi_out;
+
+    Panel& panel();                      // switches, pots, encoders, pads, LED words
+    Rs7000Lcd& lcd();                    // the 240 x 64 display (refresh() for the current picture)
+    Sh3Cpu& cpu();
+    Sh3Bus& bus();                       // the CPU's view of memory (OS state for the piano roll, knob sync, ...)
+
+    uint64_t instructions() const;
+    uint64_t frames_rendered() const { return frames_; }
+    const std::string& console() const;  // the OS's debug console (SCI0) output so far
+    std::vector<uint8_t> sram() const;   // 128 KB, for the host to save
+    std::vector<uint8_t> flash_image() const;   // 4 MB, for the host to save after the OS programmed flash
+    // The card (when there is one).  The page's card slot inserts and ejects it.  card_dirty(): the OS has written to
+    // it since the last take_card(), which returns a copy for the host to export (rs7000sm::export_card) and clears
+    // the flag.  The copy is the size of the card: take it from the thread that calls render().
+    bool has_card() const;
+    bool card_dirty() const;
+    std::unique_ptr<rs7000sm::NandImage> take_card();
+    const std::string& card_report() const { return card_report_; }
+    bool stopped() const { return stopped_; }   // the CPU stopped (an unhandled exception); render() then plays silence
+    const std::string& stop_message() const { return stop_msg_; }
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_;
+    uint64_t frames_ = 0;
+    bool stopped_ = false;
+    std::string stop_msg_;
+    std::string card_report_;
+    void run_until(uint64_t insn);
+};
+
+}  // namespace rs7000lcd

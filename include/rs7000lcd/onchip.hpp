@@ -53,6 +53,7 @@ public:
     Scif scif[2];
     // Console: SCI0 at 0xFFFFFE80 (SCBRR = 15 -> about 39 kbaud with Pphi = 20 MHz); its output lands in `console`.
     Sci sci;
+    uint64_t sci_ns_ = 0;                                       // SCI0's clock (sci_advance_to_ns)
     static bool sci_key(uint32_t k) { return k >= Sci::kBase && k < Sci::kBase + 0x10; }
     static int scif_channel(uint32_t k) { return k >= 0xA4000140 && k < 0xA4000160 ? int((k - 0xA4000140) >> 4) : -1; }
 
@@ -81,12 +82,22 @@ public:
                 const uint64_t at = uint64_t(std::ceil((double(sc.clock_ns()) + e) / 25.0));
                 if (at < ev) ev = at;
             }
+        if (sci_sync)
+            if (const double e = sci.next_event_ns(); e >= 0) {
+                const uint64_t at = uint64_t(std::ceil((double(sci_ns_) + e) / 25.0));
+                if (at < ev) ev = at;
+            }
         return ev;
     }
     // Bring the SCIFs up to the CPU's clock (25 ns per instruction) before every access to them, and count their events
     // in next_event(): MIDI bytes then start and finish on the instruction (docs/TIMING.md).  Off = advanced only at the
     // end of the harness's chunk of instructions (the old behaviour; up to 250 us late).
     bool scif_sync = false;
+    // The same for SCI0 (the OS's debug console): caught up before every access and counted in next_event(), so its
+    // interrupts do not depend on where the host's chunks of instructions end.  Off = advanced only by the harness.
+    bool sci_sync = false;
+    void sci_advance_to_ns(uint64_t t) { if (t > sci_ns_) { sci.advance_ns(t - sci_ns_); sci_ns_ = t; } }
+    void sci_catch_up() { if (sci_sync) sci_advance_to_ns(insn() * 25); }
     void scif_catch_up() { if (scif_sync) { const uint64_t t = insn() * 25; for (auto& sc : scif) sc.advance_to_ns(t); } }
 
     // SCIF1 / SCIF2 request levels -> SCIFA / SCIFB lines (which SCIF has which vector group is [I]); polled after every access and every advance().
@@ -110,6 +121,7 @@ public:
             return v;
         }
         if (sci_key(k)) {
+            sci_catch_up();
             uint32_t v = 0;
             for (unsigned i = 0; i < size; ++i) v = (v << 8) | sci.read8(k + i - Sci::kBase);
             if (log_all) std::fprintf(stderr, "  onchip R%u %08X -> %0*X (SCI0)\n", size, k, size * 2, v);
@@ -129,6 +141,7 @@ public:
             return;
         }
         if (sci_key(k)) {
+            sci_catch_up();
             for (unsigned i = 0; i < size; ++i) sci.write8(k + i - Sci::kBase, uint8_t(v >> (8 * (size - 1 - i))));
             if (log_all) std::fprintf(stderr, "  onchip W%u %08X <- %0*X (SCI0)\n", size, k, size * 2, v);
             return;
