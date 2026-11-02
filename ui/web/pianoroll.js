@@ -119,7 +119,15 @@ window.RS7000PianoRoll = function (api) {
     e.preventDefault();
   });
   addEventListener('resize', () => { if (!win.hidden) placeWin(); });
-  win.addEventListener('pointerdown', () => { win.classList.add('pr-front'); });
+  win.addEventListener('pointerdown', (e) => {
+    win.classList.add('pr-front');
+    // A tap does not focus the window on iPad as a click does on a desktop: without focus its keys (Cmd+Z, Delete,
+    // Esc) would go to the panel.
+    if (!e.target.closest('input, select, button') && !win.contains(document.activeElement)) win.focus({ preventScroll: true });
+  });
+  addEventListener('pointerdown', (e) => {            // and a tap outside it gives the keys back to the panel
+    if (!win.contains(e.target) && win.contains(document.activeElement)) document.activeElement.blur();
+  }, true);
 
   // ---------------------------------------------------------------------------------------------- helpers
   const len = () => (S.info ? S.info.len : 1920);

@@ -11,6 +11,7 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
+#import <objc/runtime.h>
 
 #include <cstdio>
 #include <fstream>
@@ -139,6 +140,162 @@ static void save_state() {
 }
 
 // ---- UI ----------------------------------------------------------------------------------------------------------
+// ---- hardware keyboard ----------------------------------------------------------------------------------------------
+// WebKit hands a page that has no text field focused only the modifier keys as real key events: every other key
+// reached the page as a copy the view controller made, without the Alt and Cmd flags, with UIKit's key names
+// ("UIKeyInputUpArrow"), sent at the window (so the Piano Roll never had its keys) and with no key repeat.  So the
+// app takes the keys itself: RS7App passes each key press to KeyRouter before anything else sees it, and the router
+// gives the page a KeyboardEvent (web code and key, all four modifiers) at the focused element, with key repeat of
+// its own.  A text field with the focus (the page tells the router through "rs7kfocus") gets its keys the normal way.
+static NSString* key_code_name(UIKeyboardHIDUsage u) {
+    if (u >= UIKeyboardHIDUsageKeyboardA && u <= UIKeyboardHIDUsageKeyboardZ)
+        return [NSString stringWithFormat:@"Key%c", char('A' + (u - UIKeyboardHIDUsageKeyboardA))];
+    if (u >= UIKeyboardHIDUsageKeyboard1 && u <= UIKeyboardHIDUsageKeyboard9)
+        return [NSString stringWithFormat:@"Digit%d", int(1 + (u - UIKeyboardHIDUsageKeyboard1))];
+    if (u >= UIKeyboardHIDUsageKeyboardF1 && u <= UIKeyboardHIDUsageKeyboardF12)
+        return [NSString stringWithFormat:@"F%d", int(1 + (u - UIKeyboardHIDUsageKeyboardF1))];
+    switch (u) {
+    case UIKeyboardHIDUsageKeyboard0: return @"Digit0";
+    case UIKeyboardHIDUsageKeyboardReturnOrEnter: return @"Enter";
+    case UIKeyboardHIDUsageKeypadEnter: return @"NumpadEnter";
+    case UIKeyboardHIDUsageKeyboardEscape: return @"Escape";
+    case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: return @"Backspace";
+    case UIKeyboardHIDUsageKeyboardTab: return @"Tab";
+    case UIKeyboardHIDUsageKeyboardSpacebar: return @"Space";
+    case UIKeyboardHIDUsageKeyboardHyphen: return @"Minus";
+    case UIKeyboardHIDUsageKeyboardEqualSign: return @"Equal";
+    case UIKeyboardHIDUsageKeyboardOpenBracket: return @"BracketLeft";
+    case UIKeyboardHIDUsageKeyboardCloseBracket: return @"BracketRight";
+    case UIKeyboardHIDUsageKeyboardBackslash: return @"Backslash";
+    case UIKeyboardHIDUsageKeyboardSemicolon: return @"Semicolon";
+    case UIKeyboardHIDUsageKeyboardQuote: return @"Quote";
+    case UIKeyboardHIDUsageKeyboardGraveAccentAndTilde: return @"Backquote";
+    case UIKeyboardHIDUsageKeyboardComma: return @"Comma";
+    case UIKeyboardHIDUsageKeyboardPeriod: return @"Period";
+    case UIKeyboardHIDUsageKeyboardSlash: return @"Slash";
+    case UIKeyboardHIDUsageKeyboardDeleteForward: return @"Delete";
+    case UIKeyboardHIDUsageKeyboardRightArrow: return @"ArrowRight";
+    case UIKeyboardHIDUsageKeyboardLeftArrow: return @"ArrowLeft";
+    case UIKeyboardHIDUsageKeyboardDownArrow: return @"ArrowDown";
+    case UIKeyboardHIDUsageKeyboardUpArrow: return @"ArrowUp";
+    case UIKeyboardHIDUsageKeyboardPageUp: return @"PageUp";
+    case UIKeyboardHIDUsageKeyboardPageDown: return @"PageDown";
+    case UIKeyboardHIDUsageKeyboardHome: return @"Home";
+    case UIKeyboardHIDUsageKeyboardEnd: return @"End";
+    case UIKeyboardHIDUsageKeyboardLeftControl: return @"ControlLeft";
+    case UIKeyboardHIDUsageKeyboardRightControl: return @"ControlRight";
+    case UIKeyboardHIDUsageKeyboardLeftShift: return @"ShiftLeft";
+    case UIKeyboardHIDUsageKeyboardRightShift: return @"ShiftRight";
+    case UIKeyboardHIDUsageKeyboardLeftAlt: return @"AltLeft";
+    case UIKeyboardHIDUsageKeyboardRightAlt: return @"AltRight";
+    case UIKeyboardHIDUsageKeyboardLeftGUI: return @"MetaLeft";
+    case UIKeyboardHIDUsageKeyboardRightGUI: return @"MetaRight";
+    default: return nil;
+    }
+}
+static bool is_modifier(UIKeyboardHIDUsage u) { return u >= UIKeyboardHIDUsageKeyboardLeftControl && u <= UIKeyboardHIDUsageKeyboardRightGUI; }
+// KeyboardEvent.key: the name for the keys that have one, else the character (without Ctrl/Alt/Cmd applied).
+static NSString* web_key(UIKey* k, NSString* code) {
+    static NSSet* named = [NSSet setWithArray:@[@"Enter", @"Escape", @"Backspace", @"Tab", @"Delete", @"ArrowRight", @"ArrowLeft",
+                                                @"ArrowDown", @"ArrowUp", @"PageUp", @"PageDown", @"Home", @"End"]];
+    if ([named containsObject:code] || [code hasPrefix:@"F"]) return code;
+    if ([code isEqualToString:@"NumpadEnter"]) return @"Enter";
+    if ([code hasPrefix:@"Control"]) return @"Control";
+    if ([code hasPrefix:@"Shift"]) return @"Shift";
+    if ([code hasPrefix:@"Alt"]) return @"Alt";
+    if ([code hasPrefix:@"Meta"]) return @"Meta";
+    const bool plain = !(k.modifierFlags & (UIKeyModifierControl | UIKeyModifierAlternate | UIKeyModifierCommand));
+    return (plain && k.characters.length ? k.characters : k.charactersIgnoringModifiers) ?: @"";
+}
+static int web_mods(UIKeyModifierFlags f) {         // the page script's bits: 1 Alt, 2 Ctrl, 4 Shift, 8 Cmd
+    return (f & UIKeyModifierAlternate ? 1 : 0) | (f & UIKeyModifierControl ? 2 : 0) | (f & UIKeyModifierShift ? 4 : 0) | (f & UIKeyModifierCommand ? 8 : 0);
+}
+
+@interface KeyRouter : NSObject <WKScriptMessageHandler>
+@property(weak, nonatomic) WKWebView* web;
+@end
+@implementation KeyRouter {
+    BOOL _typing;                                    // a text field on the page has the focus
+    NSMutableDictionary<NSNumber*, NSArray*>* _held; // HID usage -> @[code, key] sent with its keydown
+    NSTimer* _repeat;
+}
++ (NSString*)pageScript {
+    return @"(() => {"
+            "const text = (a) => !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.type !== 'range' && a.type !== 'checkbox';"
+            "const tell = () => window.webkit.messageHandlers.rs7kfocus.postMessage(text(document.activeElement));"
+            "addEventListener('focusin', tell); addEventListener('focusout', () => setTimeout(tell, 0));"
+            "window.__rs7kKey = (type, code, key, m, repeat) => (document.activeElement || document.body || document).dispatchEvent("
+            "  new KeyboardEvent(type, {code, key, altKey: !!(m & 1), ctrlKey: !!(m & 2), shiftKey: !!(m & 4), metaKey: !!(m & 8),"
+            "                           repeat, bubbles: true, cancelable: true}));"
+            "})();";
+}
+- (instancetype)init { if ((self = [super init])) _held = [NSMutableDictionary dictionary]; return self; }
+- (void)userContentController:(WKUserContentController*)c didReceiveScriptMessage:(WKScriptMessage*)m { _typing = [m.body boolValue]; }
+
+- (void)send:(NSString*)type code:(NSString*)code key:(NSString*)key mods:(int)mods repeat:(BOOL)repeat {
+    NSData* d = [NSJSONSerialization dataWithJSONObject:@[type, code, key, @(mods), @(repeat)] options:0 error:nil];
+    NSString* args = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];   // [...] -> the call's arguments
+    [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.__rs7kKey && __rs7kKey(...%@)", args] completionHandler:nil];
+}
+// YES: the press was the router's (nothing else gets it).
+- (BOOL)handle:(UIPress*)p {
+    if (!self.web || !p.key) return NO;
+    NSNumber* hid = @(p.key.keyCode);
+    if (p.phase == UIPressPhaseBegan) {
+        if (_typing) return NO;
+        NSString* code = key_code_name(p.key.keyCode);
+        if (!code) return NO;                        // Globe, Caps Lock, media keys: the system's
+        NSString* key = web_key(p.key, code);
+        const int mods = web_mods(p.key.modifierFlags);
+        _held[hid] = @[code, key];
+        [self send:@"keydown" code:code key:key mods:mods repeat:NO];
+        if (!is_modifier(p.key.keyCode)) {           // the last key pressed repeats while it is held, as on a Mac
+            [_repeat invalidate];
+            __weak KeyRouter* me = self;
+            _repeat = [NSTimer scheduledTimerWithTimeInterval:0.4 repeats:NO block:^(NSTimer*) {
+                KeyRouter* s = me; if (!s) return;
+                s->_repeat = [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer*) {
+                    [me send:@"keydown" code:code key:key mods:mods repeat:YES];
+                }];
+            }];
+            objc_setAssociatedObject(_repeat, "hid", hid, OBJC_ASSOCIATION_RETAIN);
+        }
+        return YES;
+    }
+    if (p.phase == UIPressPhaseEnded || p.phase == UIPressPhaseCancelled) {
+        NSArray* h = _held[hid];
+        if (!h) return NO;                           // its keydown went elsewhere: so does its keyup
+        [_held removeObjectForKey:hid];
+        if (_repeat && [objc_getAssociatedObject(_repeat, "hid") isEqual:hid]) { [_repeat invalidate]; _repeat = nil; }
+        [self send:@"keyup" code:h[0] key:h[1] mods:web_mods(p.key.modifierFlags) repeat:NO];
+        return YES;
+    }
+    return _held[hid] != nil;                        // Changed / Stationary of a key that is the router's
+}
+- (void)releaseAll {                                 // the app goes inactive: nothing stays held
+    [_repeat invalidate]; _repeat = nil;
+    for (NSNumber* hid in _held.allKeys) [self send:@"keyup" code:_held[hid][0] key:_held[hid][1] mods:0 repeat:NO];
+    [_held removeAllObjects];
+}
+@end
+static KeyRouter* g_keys = [KeyRouter new];
+
+@interface RS7App : UIApplication
+@end
+@implementation RS7App
+- (void)sendEvent:(UIEvent*)e {
+    if ([e isKindOfClass:UIPressesEvent.class]) {
+        BOOL any = NO, all = YES;
+        for (UIPress* p in ((UIPressesEvent*)e).allPresses) {
+            if (p.phase == UIPressPhaseStationary) continue;
+            if ([g_keys handle:p]) any = YES; else all = NO;
+        }
+        if (any && all) return;                      // the router's alone; otherwise UIKit gets the rest as well
+    }
+    [super sendEvent:e];
+}
+@end
+
 @interface RootVC : UIViewController <UIDocumentPickerDelegate, UIScrollViewDelegate, WKNavigationDelegate>
 @property(strong) UILabel* label;
 @property(strong) UIButton* importButton;
@@ -217,6 +374,8 @@ static void save_state() {
                         "document.addEventListener('gesturechange', e => e.preventDefault(), {passive: false});"
                         "document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});";
     [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:nozoom injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    [cfg.userContentController addScriptMessageHandler:g_keys name:@"rs7kfocus"];
+    [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:KeyRouter.pageScript injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     self.web = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:cfg];
     self.web.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.web.scrollView.scrollEnabled = NO;
@@ -230,6 +389,7 @@ static void save_state() {
     if (@available(iOS 16.4, *)) self.web.inspectable = YES;
     self.web.navigationDelegate = self;
     [self.view addSubview:self.web];
+    g_keys.web = self.web;
     const unsigned port = g_engine->panel_port();
     [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/", port]]]];
     diag([NSString stringWithFormat:@"running: panel on port %u", port]);
@@ -245,86 +405,10 @@ static void save_state() {
 - (UIView*)viewForZoomingInScrollView:(UIScrollView*)sv { return nil; }   // nothing to zoom
 
 // ---- hardware keyboard ----------------------------------------------------------------------------------------------
-// A WKWebView only receives key events while it is the first responder, which nothing made it: the page's keyboard
-// shortcuts then worked or not depending on what had been touched since launch.  It takes first responder when the
-// page has loaded and whenever the app becomes active; any key that still reaches this controller (the web view did
-// not take it) is handed to the page as a KeyboardEvent with the same code.
+// The web view takes first responder when the page has loaded and whenever the app becomes active, so a tap on a
+// text field still brings up the keyboard.  The keys themselves are KeyRouter's (above): see there.
 - (void)webView:(WKWebView*)wv didFinishNavigation:(WKNavigation*)nav { [wv becomeFirstResponder]; }
 - (void)focusWeb { [self.web becomeFirstResponder]; }
-
-static NSString* key_code_name(UIKeyboardHIDUsage u) {
-    if (u >= UIKeyboardHIDUsageKeyboardA && u <= UIKeyboardHIDUsageKeyboardZ)
-        return [NSString stringWithFormat:@"Key%c", char('A' + (u - UIKeyboardHIDUsageKeyboardA))];
-    if (u >= UIKeyboardHIDUsageKeyboard1 && u <= UIKeyboardHIDUsageKeyboard9)
-        return [NSString stringWithFormat:@"Digit%d", int(1 + (u - UIKeyboardHIDUsageKeyboard1))];
-    if (u >= UIKeyboardHIDUsageKeyboardF1 && u <= UIKeyboardHIDUsageKeyboardF12)
-        return [NSString stringWithFormat:@"F%d", int(1 + (u - UIKeyboardHIDUsageKeyboardF1))];
-    switch (u) {
-    case UIKeyboardHIDUsageKeyboard0: return @"Digit0";
-    case UIKeyboardHIDUsageKeyboardReturnOrEnter: return @"Enter";
-    case UIKeyboardHIDUsageKeyboardEscape: return @"Escape";
-    case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: return @"Backspace";
-    case UIKeyboardHIDUsageKeyboardTab: return @"Tab";
-    case UIKeyboardHIDUsageKeyboardSpacebar: return @"Space";
-    case UIKeyboardHIDUsageKeyboardHyphen: return @"Minus";
-    case UIKeyboardHIDUsageKeyboardEqualSign: return @"Equal";
-    case UIKeyboardHIDUsageKeyboardOpenBracket: return @"BracketLeft";
-    case UIKeyboardHIDUsageKeyboardCloseBracket: return @"BracketRight";
-    case UIKeyboardHIDUsageKeyboardBackslash: return @"Backslash";
-    case UIKeyboardHIDUsageKeyboardSemicolon: return @"Semicolon";
-    case UIKeyboardHIDUsageKeyboardQuote: return @"Quote";
-    case UIKeyboardHIDUsageKeyboardGraveAccentAndTilde: return @"Backquote";
-    case UIKeyboardHIDUsageKeyboardComma: return @"Comma";
-    case UIKeyboardHIDUsageKeyboardPeriod: return @"Period";
-    case UIKeyboardHIDUsageKeyboardDeleteForward: return @"Delete";
-    case UIKeyboardHIDUsageKeyboardRightArrow: return @"ArrowRight";
-    case UIKeyboardHIDUsageKeyboardLeftArrow: return @"ArrowLeft";
-    case UIKeyboardHIDUsageKeyboardDownArrow: return @"ArrowDown";
-    case UIKeyboardHIDUsageKeyboardUpArrow: return @"ArrowUp";
-    case UIKeyboardHIDUsageKeyboardPageUp: return @"PageUp";
-    case UIKeyboardHIDUsageKeyboardPageDown: return @"PageDown";
-    case UIKeyboardHIDUsageKeyboardHome: return @"Home";
-    case UIKeyboardHIDUsageKeyboardEnd: return @"End";
-    case UIKeyboardHIDUsageKeyboardLeftControl: return @"ControlLeft";
-    case UIKeyboardHIDUsageKeyboardRightControl: return @"ControlRight";
-    case UIKeyboardHIDUsageKeyboardLeftShift: return @"ShiftLeft";
-    case UIKeyboardHIDUsageKeyboardRightShift: return @"ShiftRight";
-    default: return nil;
-    }
-}
-
-- (BOOL)forwardPresses:(NSSet<UIPress*>*)presses type:(NSString*)type {
-    if (!self.web) return NO;
-    BOOL any = NO;
-    for (UIPress* p in presses) {
-        if (!p.key) continue;
-        NSString* code = key_code_name(p.key.keyCode);
-        if (!code) continue;
-        static bool logged = false;
-        if (!logged) { logged = true; diag([NSString stringWithFormat:@"keyboard: %@ reached the app, not the web view; forwarding", code]); }
-        NSString* key = p.key.charactersIgnoringModifiers ?: @"";
-        NSString* js = [NSString stringWithFormat:@"window.dispatchEvent(new KeyboardEvent('%@', {code: '%@', key: %@, ctrlKey: %@, shiftKey: %@}))",
-                        type, code, [self jsString:key], (p.key.modifierFlags & UIKeyModifierControl) ? @"true" : @"false",
-                        (p.key.modifierFlags & UIKeyModifierShift) ? @"true" : @"false"];
-        [self.web evaluateJavaScript:js completionHandler:nil];
-        any = YES;
-    }
-    return any;
-}
-- (NSString*)jsString:(NSString*)s {
-    NSData* d = [NSJSONSerialization dataWithJSONObject:@[s] options:0 error:nil];
-    NSString* a = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];   // ["..."]
-    return [a substringWithRange:NSMakeRange(1, a.length - 2)];
-}
-- (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
-    if (![self forwardPresses:presses type:@"keydown"]) [super pressesBegan:presses withEvent:event];
-}
-- (void)pressesEnded:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
-    if (![self forwardPresses:presses type:@"keyup"]) [super pressesEnded:presses withEvent:event];
-}
-- (void)pressesCancelled:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event {
-    if (![self forwardPresses:presses type:@"keyup"]) [super pressesCancelled:presses withEvent:event];
-}
 
 - (void)importRoms {
     UIDocumentPickerViewController* p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
@@ -368,10 +452,11 @@ static NSString* key_code_name(UIKeyboardHIDUsage u) {
 - (void)applicationDidBecomeActive:(UIApplication*)app {           // the keyboard goes to the panel again
     if ([self.window.rootViewController respondsToSelector:@selector(focusWeb)]) [(RootVC*)self.window.rootViewController focusWeb];
 }
+- (void)applicationWillResignActive:(UIApplication*)app { [g_keys releaseAll]; }
 - (void)applicationDidEnterBackground:(UIApplication*)app { save_state(); }
 - (void)applicationWillTerminate:(UIApplication*)app { save_state(); }
 @end
 
 int main(int argc, char* argv[]) {
-    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class])); }
+    @autoreleasepool { return UIApplicationMain(argc, argv, NSStringFromClass([RS7App class]), NSStringFromClass([AppDelegate class])); }
 }

@@ -694,6 +694,9 @@ body.full .panel-wrap { border-radius: 0; box-shadow: none; max-width: none; }
       <div><b>Space</b> / <b>Delete</b></div><div>PAD 1 / PAD 2 (as printed under them)</div>
       <div><b>&larr; &rarr;</b> <b>&uarr; &darr;</b></div><div>encoder 1, encoder 2</div>
       <div><b>PgUp PgDn</b> <b>Home End</b></div><div>encoder 3, encoder 4 (key repeat works: hold the key)</div>
+      <div><b>Alt+1 &ndash; Alt+=</b></div><div>F1 &ndash; F12, for keyboards without them (Option on a Mac or iPad): Alt+1&ndash;4 F1&ndash;F4, Alt+5 6 7 MUTE/SOLO, STORE, SCENE, Alt+8 9 0 - = MEMORY 1&ndash;5</div>
+      <div><b>Alt+&uarr; &darr;</b> <b>Alt+&larr; &rarr;</b></div><div>encoder 3, encoder 4 (PgUp PgDn, Home End)</div>
+      <div><b>Alt+Space</b></div><div>PAD 2 (Delete)</div>
     </div>
     <p class="small">The browser keeps a few Ctrl combinations for itself, so these cannot be played with Ctrl as TRACK SELECT here: Ctrl+N (TRACK 15) and Ctrl+T, Ctrl+Tab. Ctrl+W (SECTION B) asks before closing the tab. In some browsers F11 (full screen) or F12 (developer tools) also stay the browser's; the panel window (--panel-native) has none of these limits. Keys that are not listed (KEYBOARD, ARPEGGIO, PATTERN, SONG, UTILITY and the other panel buttons) are mouse only.</p>
     <button id="help-close" type="button">Close</button>
@@ -825,7 +828,15 @@ window.RS7000PianoRoll = function (api) {
     e.preventDefault();
   });
   addEventListener('resize', () => { if (!win.hidden) placeWin(); });
-  win.addEventListener('pointerdown', () => { win.classList.add('pr-front'); });
+  win.addEventListener('pointerdown', (e) => {
+    win.classList.add('pr-front');
+    // A tap does not focus the window on iPad as a click does on a desktop: without focus its keys (Cmd+Z, Delete,
+    // Esc) would go to the panel.
+    if (!e.target.closest('input, select, button') && !win.contains(document.activeElement)) win.focus({ preventScroll: true });
+  });
+  addEventListener('pointerdown', (e) => {            // and a tap outside it gives the keys back to the panel
+    if (!win.contains(e.target) && win.contains(document.activeElement)) document.activeElement.blur();
+  }, true);
 
   // ---------------------------------------------------------------------------------------------- helpers
   const len = () => (S.info ? S.info.len : 1920);
@@ -2045,6 +2056,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
   svg.addEventListener('keydown', (e) => {                      // arrow keys on a focused knob / encoder / selector
     const el = e.target.closest && e.target.closest('[data-kind]'); if (!el) return;
     const kind = el.dataset.kind, id = el.dataset.id;
+    if (e.altKey) return;                                       // Alt+arrows are encoders 3 and 4
     const dir = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
     if (!dir || (kind !== 'knob' && kind !== 'enc' && kind !== 'sel')) return;
     e.preventDefault(); e.stopPropagation();
@@ -2075,22 +2087,31 @@ registerProcessor('rs7000-player', RS7000Player);`;
   const keyHeld = {};                                // e.code -> the panel code it pressed (released as that, even if the map changed)
   const PADKEYS = { Space: 0, Delete: 1 };
   const ENCKEYS = { ArrowRight: [0, 1], ArrowLeft: [0, -1], ArrowUp: [1, 1], ArrowDown: [1, -1], PageUp: [2, 1], PageDown: [2, -1], Home: [3, 1], End: [3, -1] };
+  // Alt (Option) stands in for the keys a laptop or iPad keyboard does not have: Alt+1..= = F1..F12, Alt+arrows =
+  // PgUp/PgDn (encoder 3, up/down) and Home/End (encoder 4, right/left), Alt+Space = Delete (PAD 2).
+  const ALTKEYS = { Digit1: 0x38, Digit2: 0x39, Digit3: 0x3A, Digit4: 0x3B, Digit5: 0x03, Digit6: 0x28, Digit7: 0x29, Digit8: 0x2A,
+    Digit9: 0x2B, Digit0: 0x20, Minus: 0x21, Equal: 0x22 };
+  const ALTENC = { ArrowUp: [2, 1], ArrowDown: [2, -1], ArrowRight: [3, 1], ArrowLeft: [3, -1] };
+  const padHeld = {};                                // e.code -> the pad it played
   const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.type !== 'range' && a.type !== 'checkbox'; };
   addEventListener('keydown', (e) => {
-    // Ctrl is TRACK SELECT, so Ctrl + a key goes to the panel too (TRACK SELECT + TRACK n).  Cmd and Alt are left to
-    // the browser.  Some Ctrl combinations are the browser's and cannot be taken (Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+Tab).
-    if (e.metaKey || e.altKey || typing()) return;
+    // Ctrl is TRACK SELECT, so Ctrl + a key goes to the panel too (TRACK SELECT + TRACK n).  Cmd, and Alt with a key
+    // that is not in ALTKEYS / ALTENC / Space, are left to the browser.  Some Ctrl combinations are the browser's and
+    // cannot be taken (Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+Tab).
+    if (e.metaKey || typing()) return;
     if (e.code === 'Escape' && !$('#help').hidden) { $('#help').hidden = true; return; }
-    if (e.code in PADKEYS) { e.preventDefault(); if (!e.repeat) padPress(PADKEYS[e.code], 'key:' + e.code); return; }
-    if (e.code in ENCKEYS) { if (svg.contains(document.activeElement)) return; e.preventDefault(); encTurn(ENCKEYS[e.code][0], ENCKEYS[e.code][1]); return; }
-    const code = keyCode(e.code);
+    const pad = e.altKey ? (e.code === 'Space' ? 1 : undefined) : PADKEYS[e.code];
+    if (pad !== undefined) { e.preventDefault(); if (!e.repeat && padHeld[e.code] === undefined) { padHeld[e.code] = pad; padPress(pad, 'key:' + e.code); } return; }
+    if (e.altKey && e.code in ALTENC) { e.preventDefault(); encTurn(ALTENC[e.code][0], ALTENC[e.code][1]); return; }
+    if (!e.altKey && e.code in ENCKEYS) { if (svg.contains(document.activeElement)) return; e.preventDefault(); encTurn(ENCKEYS[e.code][0], ENCKEYS[e.code][1]); return; }
+    const code = e.altKey ? ALTKEYS[e.code] : keyCode(e.code);
     if (code === undefined) return;
     e.preventDefault();
     if (e.repeat || keyHeld[e.code] !== undefined) return;
     keyHeld[e.code] = code; press(code, 'key:' + e.code);
   });
   addEventListener('keyup', (e) => {                // capture: a key let go inside the Piano Roll window is still released here
-    if (e.code in PADKEYS) { padRelease(PADKEYS[e.code], 'key:' + e.code); return; }
+    if (padHeld[e.code] !== undefined) { padRelease(padHeld[e.code], 'key:' + e.code); delete padHeld[e.code]; return; }
     if (keyHeld[e.code] !== undefined) { release(keyHeld[e.code], 'key:' + e.code); delete keyHeld[e.code]; }
   }, true);
   // Ctrl+W (TRACK SELECT + SECTION B) would close the tab: while Ctrl is held the browser asks first.
@@ -2098,6 +2119,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
   addEventListener('blur', () => {
     Object.keys(sources).forEach((c) => [...sources[c]].forEach((w) => { if (w.startsWith('key:') || w.startsWith('ptr:')) release(+c, w); }));
     Object.keys(keyHeld).forEach((k) => delete keyHeld[k]);
+    Object.keys(padHeld).forEach((k) => delete padHeld[k]);
     Object.keys(padDown).forEach((n) => padRelease(+n, padDown[n]));
   });
 
