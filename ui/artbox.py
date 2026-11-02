@@ -66,3 +66,46 @@ def bbox(attrs, outer=(1, 0, 0, 1, 0, 0)):
         x, y = apply(m, x, y); x, y = apply(outer, x, y)
         xs.append(x); ys.append(y)
     return min(xs), min(ys), max(xs), max(ys)
+
+
+def split_subpaths(d):
+    """The subpaths of a path (each starting at a moveto), each rewritten to start with an absolute M so it can be drawn
+    on its own.  Handles m l h v c z, absolute and relative."""
+    toks = [(m.group(1), m.group(2)) for m in _TOK.finditer(d)]
+    subs = []; cur_tokens = None
+    i = 0; cmd = None; cur = (0.0, 0.0); start = (0.0, 0.0)
+    def num():
+        nonlocal i
+        v = float(toks[i][1]); i += 1; return v
+    while i < len(toks):
+        if toks[i][0]:
+            cmd = toks[i][0]; i += 1
+            if cmd in "Zz":
+                cur = start
+                cur_tokens.append("z")
+                continue
+            if cmd in "Mm":
+                x, y = num(), num()
+                cur = (cur[0] + x, cur[1] + y) if cmd == "m" else (x, y)
+                start = cur
+                cur_tokens = [f"M{cur[0]:.4f},{cur[1]:.4f}"]
+                subs.append(cur_tokens)
+                cmd = "l" if cmd == "m" else "L"           # further pairs are implicit linetos
+                if i < len(toks) and not toks[i][0]:
+                    cur_tokens.append(cmd)
+                continue
+            cur_tokens.append(cmd)
+        c, rel = cmd.upper(), cmd.islower()
+        if c == "L":
+            x, y = num(), num(); cur_tokens.append(f"{x:g},{y:g}")
+            cur = (cur[0] + x, cur[1] + y) if rel else (x, y)
+        elif c == "H":
+            x = num(); cur_tokens.append(f"{x:g}"); cur = (cur[0] + x if rel else x, cur[1])
+        elif c == "V":
+            y = num(); cur_tokens.append(f"{y:g}"); cur = (cur[0], cur[1] + y if rel else y)
+        elif c == "C":
+            v = [num() for _ in range(6)]; cur_tokens.append(" ".join(f"{a:g}" for a in v))
+            cur = (cur[0] + v[4], cur[1] + v[5]) if rel else (v[4], v[5])
+        else:
+            raise ValueError(f"path command {cmd} not handled")
+    return [" ".join(t) for t in subs]
