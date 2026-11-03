@@ -35,14 +35,35 @@ header above the panel, so it takes the window's full height.
 
 **Full screen** (the iPad app starts in it) is laid out for touch: it shows the panel from the MASTER EFFECT / SAMPLING
 bars down to the TRANSPOSE(-)/(+) print (`FULL_TOP` / `FULL_BOTTOM` in `web/panel.js`), so the panel is drawn about 10 %
-larger; a screen with height to spare (a 13-inch iPad) shows more of the panel above and below instead of bars. The toolbar folds into a round button in the top right corner, beside the RS7007 badge (its dot is the
-connection status; it shows ABC on a naming page): a tap opens the toolbar over the top of the panel, a tap elsewhere
-closes it. The card slot is not shown; the toolbar's **Card** button inserts and ejects the card.
+larger; a screen with height to spare (a 13-inch iPad) shows more of the panel above and below instead of bars. The
+panel's surface runs on to the screen's edges (the case's outline lines are hidden; a light line along the left edge,
+a dark one along the right). The toolbar folds into a round button right of the RS7007 badge (its dot is the
+connection status, not shown in the iPad app, which is always connected; it shows ABC on a naming page): a tap opens
+the toolbar over the top of the panel, a tap elsewhere closes it. The card slot is not shown; the toolbar's **Card**
+button inserts and ejects the card; **Hardware view** is hidden.
 
 **Full screen's layout changes** (`build_ui.py`, top): TRACK SELECT sits left of MUTE/SOLO instead of under it, and the
-RS7007 badge is shrunk into the corner over MIDI and MASTER VOLUME, so that full screen can leave out more height. Both
-are drawn where the hardware has them and moved by CSS in full screen only (`full_css`); the normal view and
-`controls.json` keep the hardware layout.
+RS7007 badge loses its small print (MUSIC PRODUCTION STUDIO / Integrated Sampling Sequencer), so that full screen can
+leave out more height. Both are drawn where the hardware has them and changed by CSS in full screen only (`full_css`);
+the normal view and `controls.json` keep the hardware layout.
+
+**The finish** (`build_ui.py`, "Satin finish" and after): the drawing is given some depth, with nothing taken from a
+photograph:
+
+- the surface: light from above, a faint brushed streak and fine grain (noise tiles generated with a fixed seed);
+- the knobs, the effect selector and the encoders are pictures: `knob_render.py` renders the RS7000's rubber knob from
+  straight above (a flat notched top, grooved sides, a flared skirt, lit from the upper left, its shadow on the panel)
+  turned through one notch period (22.5 degrees) in 16 frames, into `src/knob_frames.png`; each knob shows the frame
+  for its angle (`knobFrame` in `web/panel.js`), so the notches turn while the light and the shadow stay. The encoders
+  turn 7.5 degrees a detent (a third of a notch: the hardware's 15 read as a step backwards). The PNG is committed;
+  re-render it after changing the knob: `python3 ui/knob_render.py` (needs numpy and Pillow);
+- keys and pads: a short shadow (stacked translucent shapes) and a domed face; a pressed key sinks a little, its shadow
+  pulls in and its top goes into shade;
+- the two lines across the panel are V-grooves moulded into it, as photos of the unit show: the upper one in segments
+  broken by the columns of lines under the MASTER EFFECT knobs, each with chamfered ends; the middle one with rounded
+  bends. The BPM window sits in a chamfered opening.
+
+No SVG filters are used (the native window's renderer, lunasvg, has none; `native_assets.py` bakes everything else).
 
 **Tap zones:** each key also has an invisible tap zone (`#zones`, under the hit areas), grown towards its neighbours by
 half the gap (at most 9 panel units a side; `tap_zones` in `build_ui.py`, listed in `controls.json` as `zones`, and as
@@ -71,9 +92,9 @@ All colours are set in `build_ui.py` (top: `BODY`, `LCD_GREEN`, `RED/LIME/YELLOW
 | Lime LEDs: EFFECT ON/OFF, LOOP REMIX, SAMPLE EDIT, MIDI OUT A/B, KEYBOARD, ARPEGGIO ON, PLAY, PATTERN, PATT CHAIN, SONG, UTILITY | `#83F600` |
 | Yellow LEDs: PLAY FX SELECT, WAVE, AMP/FILTER/PITCH, PORTAMENTO TYPE, FILTER TYPE | `#FFDA00` |
 | Pots and encoders | black caps (the encoder's outer ring is left as drawn, unfilled); pots have a white indicator line |
-| Black buttons (A-J, KEYBOARD, ARPEGGIO, TRANSPOSE, MUTE/SOLO, TRACK SELECT, MUTE/SCENE, MEMORY 1-5, MIXER, GROOVE, PLAY FX, MIDI DELAY, VOICE EDIT, EFFECT, SETUP, MASTER, SAVE, LOAD, JOB, EDIT, EFFECT ON/OFF, LOOP REMIX, SAMPLE EDIT) | `#000000`, pressed `#404040` (25 % lighter) |
+| Black buttons (A-J, KEYBOARD, ARPEGGIO, TRANSPOSE, MUTE/SOLO, TRACK SELECT, MUTE/SCENE, MEMORY 1-5, MIXER, GROOVE, PLAY FX, MIDI DELAY, VOICE EDIT, EFFECT, SETUP, MASTER, SAVE, LOAD, JOB, EDIT, EFFECT ON/OFF, LOOP REMIX, SAMPLE EDIT) | `#000000`, pressed `#1C1C1C` |
 | White buttons (STANDBY, PATTERN, PATT CHAIN, SONG, UTILITY, SHIFT, REC, RESTART, STOP, PLAY, FFWD, RWD, OCT DOWN/UP, STORE, EXIT, TAP, tracks 5-8 and 13-16) | `#FFFFFF`, pressed `#BFBFBF` (25 % darker) |
-| Gray buttons (tracks 1-4 and 9-12, PAD 1, PAD 2) | `#63645F`, pressed `#323230` (50 % darker) |
+| Gray buttons (tracks 1-4 and 9-12, PAD 1, PAD 2) | `#63645F`, pressed `#4E4F4B` (about 20 % darker) |
 
 Not in the colour list and therefore left white (pressed `#BFBFBF`): F1-F4, SEQUENCE PLAY FX SELECT, AMP/FILTER/PITCH,
 LFO WAVE, PORTAMENTO TYPE, FILTER TYPE. An unlit LED shows a dark lens of its own colour. The SUB MODE chart, the label boxes

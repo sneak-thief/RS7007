@@ -54,6 +54,7 @@ body.full .bar-handle { display: block; position: absolute; z-index: 7; padding:
 body.full .bar-handle svg { display: block; width: 46%; margin: auto; stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; }
 .bar-handle i { position: absolute; right: -6%; top: -6%; width: 30%; height: 30%; border-radius: 50%; background: var(--warn); }
 .bar-handle[data-state="live"] i { background: var(--ok); }
+body.in-app .bar-handle i { display: none; }
 .bar-handle[data-state="error"] i { background: #e5484d; }
 .bar-handle b { display: none; position: absolute; top: 108%; left: 50%; transform: translateX(-50%); font-size: calc(5 * var(--u));
   color: #242935; white-space: nowrap; }
@@ -102,11 +103,21 @@ html, body { touch-action: manipulation; overscroll-behavior: none; -webkit-user
 #panel .led.c-lime.on .lamp { fill: var(--lime); }
 #panel .led.c-yellow.on .lamp { fill: var(--yellow); }
 /* button / pad faces (under the line art); pressed or latched = the "down" colour */
+/* satin finish (build_ui.py): key shadows and domed faces; a pressed key sinks, its shadow shrinks, its top goes into shade */
+#panel .kshadow { fill: #000; transform: translate(.5px, 1.4px); }
+#panel .kgloss { fill: url(#sat-face); }
+#panel .kgloss.dark { fill: url(#sat-face-dark); }
+#panel .kshadow.down, #panel .kshadow.held { opacity: .4; transform: translate(.2px, .5px); }
+#panel .kgloss.down, #panel .kgloss.held { fill: url(#sat-face-down); }
+#panel .kgloss.dark.down, #panel .kgloss.dark.held { fill: url(#sat-face-down-dark); }
+/* (not .face-art: those are the drawing's own paths, and a CSS transform would replace their position transform) */
+#panel .face.down, #panel .face.held, #panel .kgloss.down, #panel .kgloss.held { transform: translate(0, .35px); }
 #panel .face { fill: var(--up); }
 #panel .face.down, #panel .face.held { fill: var(--dn); }
 #panel .face-art.down, #panel .face-art.held { fill: var(--dn) !important; }
 /* potentiometer caps and encoder bodies are black; pot indicator is a white line */
 #panel .cap { fill: #000; }
+#panel .kbody { overflow: hidden; }   /* one frame of the knob strip */
 #panel .ptr line { stroke: #fff; stroke-width: 1.3; stroke-linecap: round; }
 #panel .ptr { pointer-events: none; }
 #panel .encmark line { stroke: #444; stroke-width: 1.1; stroke-linecap: round; }
@@ -228,7 +239,16 @@ select { font: inherit; color: inherit; background: #101113; border: 1px solid v
 /* full screen: no margins, the page in the panel's grey, the whole panel (toolbar included) scaled to the screen.
    fitPanel() sizes the column (the visible part) and the panel. */
 html:has(body.full), body.full { background: var(--panel); overflow: hidden; }
+/* full screen: the panel's surface runs to the screen's edges (the SVG overflows its box; build_ui.py SIDE_EXT), without
+   the case's outline lines; a soft light along the left edge and shade along the right, as the case's edges turn away */
+body.full #panel .case-line { display: none; }
+#panel #step-edge, #panel #rail { clip-path: url(#case-clip); }
+body.full #panel #step-edge, body.full #panel #rail { clip-path: none; }
+body.full #panel, body.full .panel-col, body.full .panel-wrap { overflow: visible !important; }
+body.full::before, body.full::after { content: ""; position: fixed; top: 0; bottom: 0; width: 6px; z-index: 5; pointer-events: none; }
+body.full::before { left: 0; border-left: 1px solid rgba(255,255,255,.55); background: linear-gradient(90deg, rgba(255,255,255,.12), rgba(255,255,255,0)); }
+body.full::after { right: 0; border-right: 1px solid rgba(0,0,0,.4); background: linear-gradient(270deg, rgba(0,0,0,.12), rgba(0,0,0,0)); }
 body.full .drawer, body.full .hint { display: none; }
 body.full .stage { display: block; padding: 0; }
-body.full .panel-col { overflow: hidden; margin: 0 auto; }
+body.full .panel-col { margin: 0 auto; display: flow-root; }   /* (keeps the panel's negative top margin inside it) */
 body.full .panel-wrap { border-radius: 0; box-shadow: none; max-width: none; }

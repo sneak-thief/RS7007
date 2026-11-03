@@ -28,7 +28,12 @@ ROOT = UI.parent
 PAGE = UI / "dist" / "rs7000_panel.html"
 OUT = ROOT / "src" / "native_panel_assets.cpp"
 SCALE = 3                                       # reference pixels per panel unit (the size the tests map clicks with)
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",                      # Debian / Ubuntu
+         "/usr/share/fonts/TTF/DejaVuSans.ttf",                                  # Arch
+         "/opt/homebrew/share/fonts/DejaVuSans.ttf"]                              # macOS (Homebrew font-dejavu)
+FONT = next((f for f in FONTS if pathlib.Path(f).exists()), None) or next(
+    (str(f) for f in pathlib.Path("/opt/homebrew/lib").glob("python3*/site-packages/matplotlib/mpl-data/fonts/ttf/DejaVuSans.ttf")), FONTS[0])
+KNOB_STRIP = UI / "src" / "knob_frames.png"     # the knobs' pictures (ui/knob_render.py): the window draws them itself
 FONT_FAMILY = "DejaVu Sans"
 
 # JavaScript run in the page: computed style -> SVG presentation attributes
@@ -105,12 +110,13 @@ FLATTEN_JS = r"""
       const c = parseColor(cs.stopColor);
       if (c) { o['stop-color'] = '#' + hex2(c.r) + hex2(c.g) + hex2(c.b); o['stop-opacity'] = num(c.a * +cs.stopOpacity); }
     }
+    if (cs.transform && cs.transform !== 'none' && (SHAPES.has(tag) || tag === 'g')) o.transform = cs.transform;
     if (cs.clipPath && cs.clipPath !== 'none') {
       const u = /url\("?#([^")]+)"?\)/.exec(cs.clipPath); if (u) o['clip-path'] = `url(#${u[1]})`;
     }
     return o;
   };
-  const skip = (e) => e.closest('#hit, .ptr, .encmark') || e.tagName.toLowerCase() === 'title';
+  const skip = (e) => e.closest('#hit, .ptr, .encmark, #knobs, #knob-strip, #zones, #zones-full') || e.tagName.toLowerCase() === 'title';
   const all = [...svg.querySelectorAll('*')].filter((e) => !skip(e));
   all.forEach((e, i) => e.setAttribute('data-vi', i));
   window.__all = all;
@@ -125,7 +131,7 @@ SERIALIZE_JS = r"""
   const svg = document.getElementById('panel');
   const base = window.__all.map((e) => window.__styleOf(e));
   const c = svg.cloneNode(true);
-  c.querySelectorAll('#hit, .ptr, .encmark, title').forEach((e) => e.remove());
+  c.querySelectorAll('#hit, .ptr, .encmark, #knobs, #knob-strip, #zones, #zones-full, title').forEach((e) => e.remove());
   const want = new Set(ids);
   for (const e of c.querySelectorAll('[data-vi]')) {
     const i = +e.getAttribute('data-vi');
@@ -169,7 +175,8 @@ def subset_font():
 def main():
     html = PAGE.read_text()
     css = html[html.find("<style>") + 7:html.find("</style>")]
-    svg = html[html.find('<svg id="panel"'):html.find("</svg>") + 6]
+    start = html.find('<svg id="panel"')                    # (it holds nested <svg>s, the knobs: its end is after #hit)
+    svg = html[start:html.find("</svg>", html.find('<g id="hit">', start)) + 6]
     ctrl = json.loads((UI / "dist" / "controls.json").read_text())
     vx, vy, vw, vh = ctrl["view"]
     W, H = int(round(vw * SCALE)), int(round(vh * SCALE))
@@ -177,7 +184,7 @@ def main():
 {css}
 html, body {{ margin: 0; padding: 0; background: #000; }}
 #panel {{ display: block; width: {W}px; height: {H}px; }}
-#panel .ptr, #panel .encmark, #panel .hit {{ display: none !important; }}
+#panel .ptr, #panel .encmark, #panel .hit, #panel #knobs {{ display: none !important; }}
 #panel .led .lamp, #panel .led .glow {{ transition: none !important; }}
 </style></head><body>{svg}</body></html>"""
     with sync_playwright() as p:
@@ -231,7 +238,7 @@ html, body {{ margin: 0; padding: 0; background: #000; }}
             state("led", lid, f'[data-led="{lid}"]', "on", 4)
         faces = sorted(set(pg.evaluate("() => [...document.querySelectorAll('[data-face]')].map(e => e.dataset.face)")))
         for fid in faces:
-            state("down", fid, f'[data-face="{fid}"], [data-faceart="{fid}"]', "down", 1)
+            state("down", fid, f'[data-face="{fid}"], [data-faceart="{fid}"], [data-press="{fid}"]', "down", 1)
         state("card", "card", "#card", "in", 1)
 
         ids = sorted({s_[0] for st in states for s_ in st["set"]})
@@ -263,7 +270,9 @@ html, body {{ margin: 0; padding: 0; background: #000; }}
             const marks = [...document.querySelectorAll('.encmark')].map(g => { const l = g.querySelector('line'), c = g.querySelector('circle');
                 return { k: +g.id.slice(5), cx: +g.dataset.cx, cy: +g.dataset.cy, x1: num(l, 'x1'), y1: num(l, 'y1'), x2: num(l, 'x2'), y2: num(l, 'y2'),
                          dx: num(c, 'cx'), dy: num(c, 'cy'), dr: num(c, 'r') }; });
-            return { hits, ptrs, marks }; }""")
+            const kb = [...document.querySelectorAll('#knobs .kbody')].map(e => ({ id: e.id.slice(3),
+                x: num(e, 'x'), y: num(e, 'y'), w: num(e, 'width'), h: num(e, 'height') }));
+            return { hits, ptrs, marks, knob_pics: kb }; }""")
         b.close()
 
     index = {
@@ -274,6 +283,7 @@ html, body {{ margin: 0; padding: 0; background: #000; }}
         "lcd": ctrl["lcd"], "lcd_canvas": ctrl["lcd_canvas"], "bar": ctrl["bar"], "pot_min_deg": ctrl["pot_min_deg"], "pot_max_deg": ctrl["pot_max_deg"],
         "buttons": [{"id": b_["id"], "label": b_["label"], "code": b_["code"]} for b_ in ctrl["buttons"]],
         "font": {"family": FONT_FAMILY},
+        "knob_frames": 16,
     }
 
     def carray(name, data):
@@ -289,6 +299,7 @@ html, body {{ margin: 0; padding: 0; background: #000; }}
                 "namespace rs7000lcd { namespace native_assets {\n")
         f.write(carray("panel_svg_z", svg_z))
         f.write(carray("font_ttf_z", ttf_z))
+        f.write(carray("knob_strip_png", KNOB_STRIP.read_bytes()))
         f.write("extern const char index_json[] = " + json.dumps(js) + ";\n")
         f.write("}}  // namespace rs7000lcd::native_assets\n")
     print(f"{OUT}: panel SVG {len(flat)} bytes ({len(svg_z)} zlib), {len(states)} states, font {len(ttf)} bytes "

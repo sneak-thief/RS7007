@@ -22,7 +22,8 @@ def f(v): return f"{v:.2f}".rstrip("0").rstrip(".")
 
 # ---------------------------------------------------------------------------------------------------------------
 # Colours (single place).  Faces: (colour up, colour down).  Black keys pressed = 25 % lighter (a quarter of the way to
-# white, #404040), white keys pressed = 25 % darker (#BFBFBF); gray keys and pads 50 % darker (#63645F -> #323230).
+# black only just lifted, #1C1C1C), white keys pressed = 25 % darker (#BFBFBF); gray keys and pads about 20 % darker
+# (#63645F -> #4E4F4B).  (The pressed shading over the face, sat-face-down, darkens the top edge on top of this.)
 # Knob pointers are white, REC VOLUME's is red (PTR_REC).
 BODY = "#B0ACA3"
 LCD_GREEN = "#B7BD0D"
@@ -31,10 +32,10 @@ SEG_RED = "#EC0823"           # the 7-segment BPM digits (a different red from t
 SILK = "#242935"            # the printing on the panel (text and lines); the case outline stays black
 LCD_BOX = "#242935"         # the box round the LCD
 LCD_BARS = "#62686F"        # the 8 bars of horizontal lines above and below the LCD
-FACE_BLACK = ("#000000", "#404040")
+FACE_BLACK = ("#000000", "#1C1C1C")
 FACE_WHITE = ("#FFFFFF", "#BFBFBF")
 PTR_REC = RED
-FACE_GRAY = ("#63645F", "#323230")
+FACE_GRAY = ("#63645F", "#4E4F4B")
 
 # button ids (controls.py) per colour; anything not listed stays white (unspecified: F1-F4, SELECT, AMP/FILTER/PITCH,
 # WAVE, PORTAMENTO TYPE, FILTER TYPE)
@@ -56,6 +57,9 @@ LOGO = {f"path{n}" for n in range(121, 133)}                 # the Yamaha emblem
 CASE_OUTLINE = {("t", "path37"), ("t", "path39"), ("t", "path41"), ("t", "path42"),     # outer edge, inner border (+ the LCD box's
                 ("b", "path57"), ("b", "path413"), ("b", "path414"),                    # outer edge), the step across the middle
                 ("b", "path55")}                                                        # and the SmartMedia slot: stay black
+# Full screen hides the case's outline lines (these paths): there the panel's surface runs to the screen's edges.
+CASE_EDGE = {("t", "path37"), ("t", "path39-border"), ("b", "path413"), ("b", "path414")}
+SIDE_EXT = 400.0           # how far the panel's surface runs on past the drawing on each side (full screen shows it)
 LCD_BAR_PATHS = {f"path{n}" for n in range(133, 221)}         # 8 bars x 11 lines
 LCD_BOX_D = "M 58.256,573.152 H 254.11 V 485.081 H 58.256 Z"  # the box's outer edge (the last part of top path39), drawing units
 CAP_R = 11.0          # pot / selector cap radius in the drawing (stroked rings of 22.0 and 18.9)
@@ -66,18 +70,19 @@ LCD_SCALE = 1.33      # the whole LCD (backing + 240 x 64 canvas) is enlarged ab
 BAR = (78.46, 206.5, 614.0, 224.5)
 # Full screen (body.full) folds the toolbar into a round button in the empty corner right of MASTER VOLUME: centre and
 # radius, panel units.
-HANDLE = (686.0, 240.0, 11.0)
+HANDLE = (699.0, 230.05, 6.2)            # level with the middle of the RS7007 lettering (y 224.4 .. 235.7), right of it
 # Full screen departs from the hardware layout in two places, so that it can leave out more of the panel's height: TRACK
 # SELECT moves from under MUTE/SOLO to its left, in the empty margin (the key, its label and the lines round the label),
-# and the RS7007 badge shrinks into the empty corner over MIDI and MASTER VOLUME, beside the toolbar button (LOGO_AREA).  Both are
+# and the RS7007 badge loses its small print (LOGO_SMALL_PRINT).  Both are
 # drawn where the hardware has them and moved by CSS (body.full, full_css() below), so the normal view stays the
 # hardware's; controls.json keeps the hardware positions.
 TRACK_SELECT_AT = (83.0, 649.5)                                 # centre in full screen, panel units
 TRACK_SELECT_ART = {"path142", "path143", "path348", "path349"}  # bottom drawing: label lines, key outline and face
 TRACK_SELECT_LABEL = ("path187", (95, 682, 121, 696))           # its lettering is part of this path: the subpaths in this box
-# The badge in full screen, 11 panel units tall: centred between the SAMPLING bar's end (x 574.7) and MASTER VOLUME's
-# centre (x 651.3), and between full screen's top edge (y 226) and the MASTER VOLUME scale (y 239.9).
-LOGO_AREA, LOGO_H = (574.7, 226.0, 651.3, 239.9), 11.0
+# The badge in full screen: the RS7007 lettering at its own size and place (in line with the MASTER EFFECT / SAMPLING
+# bars), without the small print above it (MUSIC PRODUCTION STUDIO / Integrated Sampling Sequencer).
+LOGO_SMALL_PRINT = ("t_rs7007_path260", "t_rs7007_path261")
+LOGO_SHIFT = 1.5           # and a little to the right, away from the SAMPLING bar's end
 _ts = next(b for b in K.BUTTONS if b["id"] == "track_select")
 TS_DX, TS_DY = TRACK_SELECT_AT[0] - _ts["x"], TRACK_SELECT_AT[1] - _ts["y"]
 LCD_PAD = 1.2         # the green backing and its 1 px outline extend this far (drawing units) beyond the pixel grid on the left and right
@@ -132,6 +137,8 @@ def face_rects():
 
 def recolor(src, pid, attrs):
     """Black printing -> SILK (the case outline and the card slot stay black); the LCD's bars -> LCD_BARS."""
+    if (src, pid) in CASE_EDGE:                              # full screen draws the case's edge as a rim instead
+        return 'class="case-line" ' + attrs
     if (src, pid) in CASE_OUTLINE:
         return attrs
     col = LCD_BARS if src == "t" and pid in LCD_BAR_PATHS else SILK
@@ -183,6 +190,98 @@ def tap_zones(lcd, full=False):
     return zones
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Satin finish (the panel is a little less flat than the drawing): light from above, a faint brushed streak and fine
+# grain in the panel, soft shadows under the knobs and keys, a glossy top light on the knobs, a domed key face, the
+# raised top half's shadow across the step, the LCD set into the panel.  Everything is generated here (gradients,
+# noise tiles from a fixed seed); no photographs.  The grain and brush are image tiles, not SVG noise filters, so a
+# repaint (an LED, a key) costs nothing extra; the key shadows are small blurs of their own.
+GRAIN_TILE, BRUSH_TILE = (40.0, 40.0), (160.0, 20.0)       # tile sizes, panel units
+# The step across the middle (bottom path57, its lower line, panel units): left end, foot and top of the diagonal
+STEP_EDGE = ((69.9, 486.4), (355.9, 486.4), (436.3, 450.3))
+STEP_ART = "path57"        # the drawing's middle line (a double line with arrowhead ends): drawn as a groove instead
+# The upper ridge: the raised strip of MASTER EFFECT / SAMPLING ends in a step across the panel (top path41 and the
+# first subpaths of path42, a double line with arrowhead ends); drawn as a chamfer too.  path42 is otherwise the top
+# drawing's copy of the middle step, so with the ridge it goes entirely.
+RIDGE_ART = {"path41", "path42"}
+RAIL_Y = (280.2, 283.5)
+RAIL_TIP = 1.1             # how far a segment's pointed (chamfered) ends reach, panel units
+RAIL_DROP = 1.2            # centred between the labels above (to y 278.2) and the section headers below (from 287.9)
+RAIL_SEGMENTS = ((67.2, 116.4), (137.8, 170.2), (192.4, 224.1), (246.8, 278.4), (301.1, 699.4))
+STEP_ROUND = 6.0           # the bends' radius, panel units
+BPM_FRAME_ART = {"path258", "path260"}  # the BPM window's drawn frame: a chamfered opening instead (BPM_OUTER)
+BPM_OUTER = (356.6, 503.4, 438.3, 534.2)
+GROOVE_W = 4.0            # the middle groove's width, panel units (photos: about 3.6)
+GROOVE_LEFT_TOP = 487.8    # its top edge on the left: photos put it ~5.8 units under the NUM box, ~10.5 over the transport
+SURFACE = dict(light_top=0.14, light_bottom=0.12, brush=0.10, grain=0.09, vignette=0.16)
+
+
+def png_data_uri(img):
+    import base64, io
+    b = io.BytesIO()
+    img.save(b, "PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def png_data_uri_file(path):
+    import base64
+    return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode()
+
+
+def texture_tiles():
+    """(grain, brush) as PNG data URIs: mid-grey noise, drawn over the panel at low opacity."""
+    import random
+    from PIL import Image
+    rnd = random.Random(7000)
+    g = Image.new("L", (128, 128))
+    g.putdata([max(0, min(255, int(rnd.gauss(128, 46)))) for _ in range(128 * 128)])
+    # brushed: each row a line of noise smoothed along x (a 31-pixel running mean that wraps, so the tile repeats)
+    b = Image.new("L", (512, 64))
+    rows = []
+    for _ in range(64):
+        base = rnd.gauss(128, 30)
+        line = [base + rnd.gauss(0, 60) for _ in range(512)]
+        rows.extend(max(0, min(255, int(sum(line[(i + d) % 512] for d in range(-15, 16)) / 31 * 1.0 + (rnd.gauss(0, 6))))) for i in range(512))
+    b.putdata(rows)
+    return png_data_uri(g), png_data_uri(b)
+
+
+# The knobs are pictures: ui/knob_render.py renders the RS7000's rubber knob from above (lit from the upper left, its
+# shadow on the panel) turned through one notch period in KNOB_FRAMES frames, into ui/src/knob_frames.png.  Each knob,
+# the effect selector and each encoder shows one frame (panel.js picks the frame for its angle, so the notches turn while
+# the light and the shadow stay); the pointer is drawn over it.  A frame is KNOB_MARGIN x the knob's diameter.
+KNOB_STRIP = HERE / "src" / "knob_frames.png"
+KNOB_FRAMES, KNOB_MARGIN = 16, 2.0
+KNOB_BOX = 2 * KNOB_MARGIN * CAP_R           # one frame, panel units
+
+
+def knob_bodies(tp):
+    """{control id: [path ids]}: the rings of each knob, selector and encoder cap in the top drawing (both 18.9 / 22.0
+    across), which turn with the knob; the printed scale round it does not."""
+    ctrls = [(k["id"], k["x"], k["y"]) for k in K.knob_json()] + [(K.SELECTOR["id"], K.SELECTOR["x"], K.SELECTOR["y"])] \
+            + [(e["id"], e["x"], e["y"]) for e in K.ENCODERS]
+    out = {cid: [] for cid, _, _ in ctrls}
+    for pid, a in tp:
+        x0, y0, x1, y1 = artbox.bbox(a, (1, 0, 0, 1, 0, 0))
+        if not 18 <= x1 - x0 <= 23:
+            continue
+        for cid, cx, cy in ctrls:
+            if x0 >= cx - 12 and x1 <= cx + 12 and y0 >= cy - 12 and y1 <= cy + 12:
+                out[cid].append(pid)
+    return out
+
+
+def rounded_step(x0, ly, dx0, dx1, ry, x1, r, dy=0.0):
+    """The step's line (flat at ly from x0 to dx0, up the diagonal to dx1 at ry, flat to x1), offset dy, with its two
+    bends rounded (radius r) as on a moulded part."""
+    import math as m
+    L = m.hypot(dx1 - dx0, ry - ly); ux, uy = (dx1 - dx0) / L, (ry - ly) / L
+    ang = m.acos(max(-1, min(1, ux)))                       # the bend angle
+    t = r * m.tan(ang / 2)                                   # how far each curve starts before the corner
+    return (f"M{f(x0)} {f(ly + dy)}H{f(dx0 - t)}Q{f(dx0)} {f(ly + dy)} {f(dx0 + ux * t)} {f(ly + uy * t + dy)}"
+            f"L{f(dx1 - ux * t)} {f(ry - uy * t + dy)}Q{f(dx1)} {f(ry + dy)} {f(dx1 + t)} {f(ry + dy)}H{f(x1)}")
+
+
 def path_d(attrs): return re.search(r'\bd="([^"]+)"', attrs).group(1)
 def with_d(attrs, d): return re.sub(r'\bd="[^"]+"', lambda m: f'd="{d}"', attrs)
 
@@ -200,13 +299,50 @@ def build_svg():
     for nm, col in (("red", RED), ("lime", LIME), ("yellow", YELLOW)):
         o.append(f'<radialGradient id="glow-{nm}"><stop offset="0" stop-color="{col}" stop-opacity=".75"/><stop offset=".45" stop-color="{col}" stop-opacity=".28"/>'
                  f'<stop offset="1" stop-color="{col}" stop-opacity="0"/></radialGradient>')
+    grain, brush = texture_tiles()
+    gw, gh = GRAIN_TILE; bw_, bh_ = BRUSH_TILE
+    o.append(f'<pattern id="sat-grain" patternUnits="userSpaceOnUse" width="{f(gw)}" height="{f(gh)}"><image href="{grain}" width="{f(gw)}" height="{f(gh)}" preserveAspectRatio="none"/></pattern>'
+             f'<pattern id="sat-brush" patternUnits="userSpaceOnUse" width="{f(bw_)}" height="{f(bh_)}"><image href="{brush}" width="{f(bw_)}" height="{f(bh_)}" preserveAspectRatio="none"/></pattern>')
+    o.append(f'<linearGradient id="sat-light" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="{SURFACE["light_top"]}"/>'
+             f'<stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="{SURFACE["light_bottom"]}"/></linearGradient>'
+             f'<radialGradient id="sat-vig" cx=".5" cy=".42" r=".75"><stop offset=".6" stop-color="#000" stop-opacity="0"/>'
+             f'<stop offset="1" stop-color="#000" stop-opacity="{SURFACE["vignette"]}"/></radialGradient>')
+    # the knob pictures (KNOB_STRIP): one strip, shown a frame at a time by each knob's <use>
+    o.append(f'<image id="knob-strip" href="{png_data_uri_file(KNOB_STRIP)}" width="{f(KNOB_BOX * KNOB_FRAMES)}" height="{f(KNOB_BOX)}" preserveAspectRatio="none"/>')
+    # keys: a short soft shadow; a domed face (lit top edge, shaded bottom); pressed: the top edge in shade instead
+    o.append('<linearGradient id="sat-face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".32"/>'
+             '<stop offset=".18" stop-color="#fff" stop-opacity=".06"/><stop offset=".75" stop-color="#000" stop-opacity="0"/>'
+             '<stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>'
+             '<linearGradient id="sat-face-dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/>'
+             '<stop offset=".22" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+             '<linearGradient id="sat-face-down" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".28"/>'
+             '<stop offset=".25" stop-color="#000" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>'
+             '<linearGradient id="sat-face-down-dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".16"/>'
+             '<stop offset=".25" stop-color="#000" stop-opacity=".03"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>')
+    # the grooves run on past the case for full screen (SIDE_EXT); elsewhere they stop at its inner border
+    o.append(f'<clipPath id="case-clip"><rect x="64.6" y="{vy}" width="{f(702.0 - 64.6)}" height="{vh}"/></clipPath>')
     o.append("</defs>")
-    o.append(f'<rect class="body" x="{vx}" y="{vy}" width="{vw}" height="{vh}"/>')
+    # the panel's surface runs on past the drawing at the sides: full screen lets the SVG overflow to the screen's edges
+    o.append(f'<rect class="body" x="{vx - SIDE_EXT}" y="{vy}" width="{vw + 2 * SIDE_EXT}" height="{vh}"/>')
+    view = f'x="{vx - SIDE_EXT}" y="{vy}" width="{vw + 2 * SIDE_EXT}" height="{vh}"'
+    o.append(f'<g id="surface" pointer-events="none"><rect {view} fill="url(#sat-light)"/><rect {view} fill="url(#sat-brush)" opacity="{SURFACE["brush"]}"/>'
+             f'<rect {view} fill="url(#sat-grain)" opacity="{SURFACE["grain"]}"/><rect {view} fill="url(#sat-vig)"/></g>')
     # the box round the LCD, filled (its outline and bars are drawn over it with the artwork)
     lcd_attrs = re.sub(r'\bd="[^"]*"', f'd="{LCD_BOX_D}"', dict(tp)["path44"])
     bx0, by0, bx1, by1 = artbox.bbox(lcd_attrs, (1, 0, 0, 1, 0, 0))
     o.append(f'<rect class="lcd-box" x="{f(bx0)}" y="{f(by0)}" width="{f(bx1 - bx0)}" height="{f(by1 - by0)}" style="fill:{LCD_BOX}"/>')
     # colour faces under the line art: buttons, pads, black pot caps and encoder bodies (the art's outlines are hollow)
+    # key and pad shadows: stacked translucent rounded rectangles, a little larger each (no blur filter: the native
+    # window's renderer has none); data-press: they take .down / .held
+    o.append('<g id="key-shadows" pointer-events="none">')
+    for b in list(K.BUTTONS) + list(K.PADS):
+        mv = " ts-move" if b["id"] == "track_select" else ""
+        rx = 3 if b["id"].startswith("pad") else 1.2
+        x, y, w, h = b["x"] - b["w"] / 2, b["y"] - b["h"] / 2, b["w"], b["h"]
+        o.append(f'<g class="kshadow{mv}" data-press="{b["id"]}">' + "".join(
+            f'<rect x="{f(x - g)}" y="{f(y - g)}" width="{f(w + 2 * g)}" height="{f(h + 2 * g)}" rx="{f(rx + g)}" opacity="{a}"/>'
+            for g, a in ((.9, .05), (.45, .09), (0, .15))) + "</g>")
+    o.append("</g>")
     o.append('<g id="faces">')
     for b in K.BUTTONS:
         up, dn = face_colors(b["id"])
@@ -217,24 +353,45 @@ def build_svg():
         up, dn = face_colors(p_["id"])
         o.append(f'<rect class="face pad-face" data-face="{p_["id"]}" style="--up:{up};--dn:{dn}" x="{f(p_["x"] - p_["w"] / 2)}" y="{f(p_["y"] - p_["h"] / 2)}" '
                  f'width="{f(p_["w"])}" height="{f(p_["h"])}" rx="3"/>')
-    for k in K.knob_json():
-        o.append(f'<circle class="cap" cx="{k["x"]}" cy="{k["y"]}" r="{CAP_R}"/>')
-    o.append(f'<circle class="cap" cx="{K.SELECTOR["x"]}" cy="{K.SELECTOR["y"]}" r="{CAP_R}"/>')
-    for e in K.ENCODERS:
-        o.append(f'<circle class="cap enc-body" cx="{e["x"]}" cy="{e["y"]}" r="{CAP_R}"/>')   # the knob top only; the ring outside stays unfilled
     o.append("</g>")
     faces = face_rects()
     ident = (1, 0, 0, 1, 0, 0)
     badge = [(pid, a) for pid, a in tp if pid.startswith("rs7007")]
+    bodies = knob_bodies(tp)
+    in_body = {pid for ids in bodies.values() for pid in ids}
+    tpd = dict(tp)
+    # the drawn ridge and the top drawing's copy of the step go: chamfers replace them (step-edge, ridge-edge)
+    tp = [(pid, a) for pid, a in tp if pid not in RIDGE_ART]
+    # top path39 is the case's inner border and the LCD box's outer edge: split, so full screen can hide the border only
+    split = []
+    for pid, a in tp:
+        if pid != "path39":
+            split.append((pid, a)); continue
+        subs = artbox.split_subpaths(path_d(a))
+        lcd = [sd for sd in subs if artbox.bbox(with_d(a, sd), ident)[0] > 70]
+        split += [(pid, with_d(a, " ".join(lcd))), ("path39-border", with_d(a, " ".join(sd for sd in subs if sd not in lcd)))]
+    tp = split
     o.append('<g id="art-top">' + "".join(art_path(recolor("t", pid, a), ident, faces) for pid, a in tp
-                                          if pid not in skip and pid not in LOGO and not pid.startswith("rs7007")) + "</g>")
-    # the badge (full screen shrinks it into LOGO_AREA: full_css)
+                                          if pid not in skip and pid not in LOGO and pid not in in_body and not pid.startswith("rs7007")) + "</g>")
+    # knobs, the effect selector and the encoder tops: a picture each (KNOB_STRIP), in place of the drawing's two rings;
+    # panel.js shows the frame for the knob's angle (#kb-<id>).  The black cap under it (a little inside the picture's
+    # edge, so no dark fringe shows) is the knob's footprint.
+    centres = [(k["id"], k["x"], k["y"], "") for k in K.knob_json()] + [(K.SELECTOR["id"], K.SELECTOR["x"], K.SELECTOR["y"], "")] \
+              + [(e["id"], e["x"], e["y"], " enc-body") for e in K.ENCODERS]
+    hb = KNOB_BOX / 2
+    o.append('<g id="knobs" pointer-events="none">' + "".join(
+        f'<circle class="cap{cls}" cx="{x}" cy="{y}" r="{f(CAP_R - .6)}"/>'
+        f'<svg class="kbody" id="kb-{cid}" x="{f(x - hb)}" y="{f(y - hb)}" width="{f(KNOB_BOX)}" height="{f(KNOB_BOX)}" '
+        f'viewBox="0 0 {f(KNOB_BOX)} {f(KNOB_BOX)}"><use href="#knob-strip"/></svg>' for cid, x, y, cls in centres) + "</g>")
+    # the badge (full screen hides its small print: full_css)
     o.append('<g id="badge">' + "".join(f"<path {recolor('t', pid, a)}/>" for pid, a in badge) + "</g>")
     # the bottom drawing; TRACK SELECT's artwork in a group of its own, which full screen moves with the key (full_css)
     bm = (C.BOTTOM_SX, 0, 0, C.BOTTOM_SY, C.BOTTOM_TX, C.BOTTOM_TY)
     mm = bm
     stay, moved = [], []
     for pid, a in bp:
+        if pid == STEP_ART or pid in BPM_FRAME_ART:           # drawn as moulded shapes instead (below)
+            continue
         a = recolor("b", pid, a)
         if pid in TRACK_SELECT_ART:
             moved.append(art_path(a, mm, faces))
@@ -250,13 +407,66 @@ def build_svg():
         else:
             stay.append(art_path(a, bm, faces))
     mat = lambda m: f'<g transform="matrix({m[0]},0,0,{m[3]},{m[4]},{m[5]})">'
+    # the middle line's course: bottom path57, a line at y 486.4 on the left, up the diagonal, 450.3 on the right
+    (lx, ly), (dx0, _), (dx1, ry) = STEP_EDGE[0], STEP_EDGE[1], STEP_EDGE[2]
     o.append('<g id="art-bottom" clip-path="url(#botvis)">' + mat(bm) + "".join(stay) + "</g>"
              + '<g class="ts-move">' + mat(mm) + "".join(moved) + "</g></g></g>")
+    # The line across the middle is a V-groove moulded into the panel (as photos of the unit show), not a step: its upper
+    # wall in shade, its lower wall catching the light, a crisp dark line along each edge.  Bends rounded.
+    gw = GROOVE_W
+    gy = GROOVE_LEFT_TOP - ly                                 # where photos put it on the left (below the NUM box)
+    def edge(dy, left=gy):
+        return rounded_step(vx - SIDE_EXT, ly + left, dx0, dx1, ry, vx + vw + SIDE_EXT, STEP_ROUND, dy)
+    o.append(f'<g id="step-edge" pointer-events="none" fill="none" stroke-linecap="round" stroke-linejoin="round">'
+             # (photos: a broad dark upper wall sloping away from the light, a thin bright lip along the bottom)
+             f'<path d="{edge(gw * .2)}" stroke="#000" stroke-opacity=".12" stroke-width="{f(gw * .4)}"/>'
+             f'<path d="{edge(gw * .4)}" stroke="#000" stroke-opacity=".14" stroke-width="{f(gw * .8)}"/>'
+             f'<path d="{edge(gw * .84)}" stroke="#fff" stroke-opacity=".55" stroke-width="{f(gw * .32)}"/>'
+             f'<path d="{edge(0)}" stroke="#000" stroke-opacity=".35" stroke-width=".3"/></g>')
+    # the line under MASTER EFFECT / SAMPLING: a V-groove too, in segments broken by the columns of lines under the four
+    # MASTER EFFECT knobs; each segment after the first starts in a point, as moulded (the drawing's arrowheads)
+    y0, y1 = RAIL_Y
+    y0 += RAIL_DROP; y1 += RAIL_DROP
+    mid = (y0 + y1) / 2
+    # each segment ends in a chamfered point at both ends (the outermost ends run on to the screen's edge instead)
+    segs = [(vx - SIDE_EXT, RAIL_SEGMENTS[0][1], False, True)] + [(a, b, True, True) for a, b in RAIL_SEGMENTS[1:-1]] \
+        + [(RAIL_SEGMENTS[-1][0], vx + vw + SIDE_EXT, True, False)]
+    out = []
+    for a, b, lt, rt in segs:
+        la, rb = a - (RAIL_TIP if lt else 0), b + (RAIL_TIP if rt else 0)       # the tips
+        top = f"M{f(la)} {f(mid)}L{f(a)} {f(y0)}H{f(b)}L{f(rb)} {f(mid)}"
+        bot = f"M{f(la)} {f(mid)}L{f(a)} {f(y1)}H{f(b)}L{f(rb)} {f(mid)}"
+        out.append(f'<path d="{top}L{f(b)} {f(y1)}H{f(a)}Z" fill="url(#rail-groove)"/>'
+                   f'<path d="{top}" fill="none" stroke="#000" stroke-opacity=".5" stroke-width=".3"/>'
+                   f'<path d="{bot}" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width=".3"/>')
+    o.append(f'<linearGradient id="rail-groove" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".34"/>'
+             f'<stop offset=".68" stop-color="#000" stop-opacity=".16"/><stop offset=".74" stop-color="#fff" stop-opacity=".45"/>'
+             f'<stop offset="1" stop-color="#fff" stop-opacity=".6"/></linearGradient>'
+             '<g id="rail" pointer-events="none" stroke-linejoin="round">' + "".join(out) + "</g>")
+    # key faces: the domed light over the face and its art (data-press: pressed keys swap it for a shaded top)
+    o.append('<g id="key-gloss" pointer-events="none">')
+    for b in list(K.BUTTONS) + list(K.PADS):
+        mv = " ts-move" if b["id"] == "track_select" else ""
+        dark = face_colors(b["id"]) != FACE_WHITE
+        rx = 3 if b["id"].startswith("pad") else 1.2
+        o.append(f'<rect class="kgloss{" dark" if dark else ""}{mv}" data-press="{b["id"]}" x="{f(b["x"] - b["w"] / 2)}" y="{f(b["y"] - b["h"] / 2)}" '
+                 f'width="{f(b["w"])}" height="{f(b["h"])}" rx="{rx}"/>')
+    o.append("</g>")
 
     # LCD window backing and the BPM display glass
     L = lcd_rect()
     o.append(f'<rect class="lcd-back" x="{round(L["x"] - LCD_PAD, 2)}" y="{L["y"]}" width="{round(L["w"] + 2 * LCD_PAD, 2)}" height="{L["h"]}"/>')
     S = K.SEG_WINDOW
+    # the BPM window sits in a chamfered opening (as on the unit): the four walls slope in from the panel to the glass, the
+    # top and left in shade, the bottom and right catching the light
+    ox0, oy0, ox1, oy1 = BPM_OUTER
+    ix0, iy0, ix1, iy1 = S["x"], S["y"], S["x"] + S["w"], S["y"] + S["h"]
+    walls = ((f"M{ox0} {oy0}L{ox1} {oy0}L{f(ix1)} {f(iy0)}L{f(ix0)} {f(iy0)}Z", "#000", .30),     # top
+             (f"M{ox0} {oy0}L{f(ix0)} {f(iy0)}L{f(ix0)} {f(iy1)}L{ox0} {oy1}Z", "#000", .20),     # left
+             (f"M{ox1} {oy0}L{ox1} {oy1}L{f(ix1)} {f(iy1)}L{f(ix1)} {f(iy0)}Z", "#fff", .22),     # right
+             (f"M{ox0} {oy1}L{f(ix0)} {f(iy1)}L{f(ix1)} {f(iy1)}L{ox1} {oy1}Z", "#fff", .40))     # bottom
+    o.append('<g id="bpm-bezel" pointer-events="none">' + "".join(f'<path d="{d}" fill="{c}" fill-opacity="{a}"/>' for d, c, a in walls)
+             + f'<rect x="{ox0}" y="{oy0}" width="{f(ox1 - ox0)}" height="{f(oy1 - oy0)}" fill="none" stroke="#000" stroke-opacity=".25" stroke-width=".25"/></g>')
     o.append(f'<rect class="seg-back" x="{f(S["x"])}" y="{f(S["y"])}" width="{f(S["w"])}" height="{f(S["h"])}" rx="1"/>')
     # four digits, slanted like the drawing; DP at the bottom right of each cell
     cw = (S["w"] - 5.0) / 4
@@ -302,7 +512,8 @@ def build_svg():
              f'<text x="{f(c["x"] + c["w"] / 2)}" y="{f(card_y + card_h / 2 + 0.9)}" text-anchor="middle">SmartMedia</text></g>')
 
     # in full screen the card slot is gone (the toolbar's Card button takes its place): its print and slot are covered
-    o.append(f'<rect class="slot-cover" x="{f(c["x"] - 8)}" y="{f(c["y"] - 10)}" width="{f(c["w"] + 16)}" height="{f(vy + vh - c["y"] + 10)}"/>')
+    sc = f'x="{f(c["x"] - 8)}" y="{f(c["y"] - 10)}" width="{f(c["w"] + 16)}" height="{f(vy + vh - c["y"] + 10)}"'
+    o.append(f'<clipPath id="slot-clip"><rect {sc}/></clipPath><g class="slot-cover" clip-path="url(#slot-clip)"><rect {sc}/><use href="#surface"/></g>')
     # tap zones: under the hit areas (which draw hover, focus and latching), so a touch between keys still finds one
     # (one set for the hardware layout, one for full screen's)
     for gid, full in (("zones", False), ("zones-full", True)):
@@ -356,16 +567,15 @@ def panel_json():
 
 
 def full_css():
-    """Full screen's two layout changes: TRACK SELECT beside MUTE/SOLO, the badge shrunk and centred in LOGO_AREA; and its tap zones."""
-    tp, _ = C.raw_paths()
-    bb = [artbox.bbox(a, (1, 0, 0, 1, 0, 0)) for pid, a in tp if pid.startswith("rs7007")]
-    lx0, ly0, ly1 = min(b[0] for b in bb), min(b[1] for b in bb), max(b[3] for b in bb)
-    lx1 = max(b[2] for b in bb)
-    k = LOGO_H / (ly1 - ly0)
-    ax0, ay0, ax1, ay1 = LOGO_AREA
-    nx, ny = (ax0 + ax1 - k * (lx1 - lx0)) / 2, (ay0 + ay1 - LOGO_H) / 2
-    return (f"body.full #panel .ts-move {{ transform: translate({f(TS_DX)}px, {f(TS_DY)}px); }}\n"
-            f"body.full #panel #badge {{ transform: translate({f(nx - k * lx0)}px, {f(ny - k * ly0)}px) scale({k:.5f}); }}\n"
+    """Full screen's two layout changes: TRACK SELECT beside MUTE/SOLO, the badge without its small print; and
+    its tap zones."""
+    t = lambda dx, dy: f"transform: translate({f(TS_DX + dx)}px, {f(TS_DY + dy)}px);"
+    return (f"body.full #panel .ts-move {{ {t(0, 0)} }}\n"
+            f"body.full #panel .kshadow.ts-move {{ {t(.5, 1.4)} }}  body.full #panel .kshadow.ts-move.down, body.full #panel .kshadow.ts-move.held {{ {t(.2, .5)} }}\n"
+            f"body.full #panel .face.ts-move.down, body.full #panel .face.ts-move.held, body.full #panel .kgloss.ts-move.down, "
+            f"body.full #panel .kgloss.ts-move.held {{ {t(0, .35)} }}\n"
+            f"body.full #panel #badge {{ transform: translate({f(LOGO_SHIFT)}px, 0); }}\n"
+            + "".join(f"body.full #panel #{i} {{ display: none; }}\n" for i in LOGO_SMALL_PRINT) +
             "#panel #zones-full, body.full #panel #zones { display: none; }  body.full #panel #zones-full { display: inline; }")
 
 

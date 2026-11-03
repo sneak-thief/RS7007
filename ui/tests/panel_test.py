@@ -361,8 +361,8 @@ with sync_playwright() as p:
     check(cs("() => getComputedStyle(document.querySelector('#panel .seg.on')).fill") == rgb("#EC0823"), "lit 7-segment red #EC0823 (not the LED red)")
     face = lambda id: cs("() => getComputedStyle(document.querySelector('#panel .face[data-face=\"%s\"]')).fill" % id)
     # pressed: black 25 % lighter, white 25 % darker, gray (and the pads) 50 % darker
-    for id, up, dn in (("sec_a", "#000000", "#404040"), ("shift", "#FFFFFF", "#BFBFBF"), ("track1", "#63645F", "#323230"),
-                       ("pad1", "#63645F", "#323230"), ("play", "#FFFFFF", "#BFBFBF"), ("save", "#000000", "#404040"), ("track5", "#FFFFFF", "#BFBFBF")):
+    for id, up, dn in (("sec_a", "#000000", "#1C1C1C"), ("shift", "#FFFFFF", "#BFBFBF"), ("track1", "#63645F", "#4E4F4B"),
+                       ("pad1", "#63645F", "#4E4F4B"), ("play", "#FFFFFF", "#BFBFBF"), ("save", "#000000", "#1C1C1C"), ("track5", "#FFFFFF", "#BFBFBF")):
         check(face(id) == rgb(up), f"button {id} up colour {up} ({face(id)})")
         pg2.evaluate("(id) => document.querySelector('#panel .face[data-face=\"' + id + '\"]').classList.add('down')", id)
         check(face(id) == rgb(dn), f"button {id} down colour {dn} ({face(id)})")
@@ -371,7 +371,7 @@ with sync_playwright() as p:
     check(cs("() => getComputedStyle(document.querySelector('#ptr-rec_vol line')).stroke") == rgb("#FF462A")
           and cs("() => getComputedStyle(document.querySelector('#ptr-master_vol line')).stroke") == rgb("#FFFFFF"), "REC VOLUME's pointer red, MASTER VOLUME's white")
     check(cs("() => document.querySelectorAll('#panel .cap.enc-body').length") == 4, "four black encoder bodies")
-    check(cs("() => [...document.querySelectorAll('#panel .cap.enc-body')].every(e => e.getAttribute('r') === '11.0')"), "encoder body = knob cap size, so the outer ring is left unfilled")
+    check(cs("() => [...document.querySelectorAll('#panel .cap.enc-body')].every(e => +e.getAttribute('r') <= 11)"), "encoder body within the knob cap size, so the outer ring is left unfilled")
     for id in ("keyboard", "arpeggio", "scene", "memory1", "memory2", "memory3", "memory4", "memory5", "mixer"):
         fills = pg2.evaluate("""(id) => [document.querySelector('#panel .face[data-face="' + id + '"]'),
             ...document.querySelectorAll('#panel [data-faceart="' + id + '"]')].map(e => getComputedStyle(e).fill)""", id)
@@ -379,7 +379,7 @@ with sync_playwright() as p:
     # pressing PAD 1 must only move PAD 1
     pg3 = b.new_page(viewport={"width": 1500, "height": 1300}); pg3.goto(PAGE.as_uri()); pg3.wait_for_timeout(300)
     px, py = center(pg3, hit(pg3, "pad1")); pg3.mouse.move(px, py); pg3.mouse.down(); pg3.wait_for_timeout(80)
-    downs = pg3.evaluate("() => [...document.querySelectorAll('#panel .down')].map(e => e.dataset.face || e.dataset.faceart || e.dataset.id || e.tagName)")
+    downs = pg3.evaluate("() => [...document.querySelectorAll('#panel .down')].map(e => e.dataset.face || e.dataset.faceart || e.dataset.press || e.dataset.id || e.tagName)")
     check(downs and set(downs) <= {"pad1"} and "memory4" not in downs, f"PAD 1 press leaves every other key up ({downs})")
     check("pad1" in downs, "PAD 1 face goes down")
     pg3.mouse.up()
@@ -434,11 +434,13 @@ with sync_playwright() as p:
         return [u(document.querySelector('#panel .hit[data-id="track_select"]')), u(document.querySelector('#panel .face[data-face="track_select"]')),
                 u(document.querySelector('#panel .ts-move path')), u(document.getElementById('badge'))]; }"""
     full_at = pg5.evaluate(where)
+    check(pg5.evaluate("() => getComputedStyle(document.getElementById('t_rs7007_path261')).display") == "none", "full screen: the badge without its small print")
     check(abs(full_at[0][0] - 83) < 0.3 and abs(full_at[0][1] - 649.5) < 0.3 and abs(full_at[1][0] - 83) < 0.3, f"full screen: TRACK SELECT sits left of MUTE/SOLO ({full_at[:2]})")
     pg5.click("#bar-handle"); pg5.click("#btn-full"); pg5.wait_for_timeout(200)
     hw_at = pg5.evaluate(where)
     check(abs(hw_at[0][0] - 108.4) < 0.3 and abs(hw_at[0][1] - 675.2) < 0.3, f"... and under it, as on the hardware, outside full screen ({hw_at[0]})")
-    check(hw_at[3][1] < 226 < full_at[3][1], f"the badge is in the toolbar strip normally, in the corner over MIDI in full screen ({hw_at[3]}, {full_at[3]})")
+    small = pg5.evaluate("() => getComputedStyle(document.getElementById('t_rs7007_path261')).display")
+    check(abs(full_at[3][0] - hw_at[3][0] - 1.5) < .6 and small != "none", f"the badge keeps its place and size; its small print shows outside full screen ({hw_at[3]}, {full_at[3]}, {small})")
 
     b.close()
 
