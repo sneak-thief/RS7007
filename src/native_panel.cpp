@@ -1446,6 +1446,52 @@ void NativePanel::send_pot(unsigned slot, uint8_t raw) {
     pot_moves_.push_back({slot, raw});
 }
 
+// ---- macOS: the window on the main thread -----------------------------------------------------------------------
+// run_with_window_thread keeps the main thread waiting for a job; start() hands it the window (gui_main) when the
+// program runs that way.
+#ifdef __APPLE__
+namespace {
+std::mutex g_main_mutex;
+std::condition_variable g_main_cv;
+std::function<void()> g_main_job;
+bool g_main_waiting = false, g_program_done = false;
+
+bool post_to_main(std::function<void()> job) {
+    std::lock_guard<std::mutex> g(g_main_mutex);
+    if (!g_main_waiting || g_main_job) return false;
+    g_main_job = std::move(job);
+    g_main_cv.notify_all();
+    return true;
+}
+}  // namespace
+
+int run_with_window_thread(int (*fn)(int, char**), int argc, char** argv) {
+    { std::lock_guard<std::mutex> g(g_main_mutex); g_main_waiting = true; }
+    int rc = 0;
+    std::thread program([&] {
+        rc = fn(argc, argv);
+        std::lock_guard<std::mutex> g(g_main_mutex);
+        g_program_done = true;
+        g_main_cv.notify_all();
+    });
+    for (;;) {
+        std::function<void()> job;
+        {
+            std::unique_lock<std::mutex> l(g_main_mutex);
+            g_main_cv.wait(l, [] { return g_main_job || g_program_done; });
+            if (!g_main_job) break;
+            job = std::move(g_main_job);
+            g_main_job = nullptr;
+        }
+        job();
+    }
+    program.join();
+    return rc;
+}
+#else
+int run_with_window_thread(int (*fn)(int, char**), int argc, char** argv) { return fn(argc, argv); }
+#endif
+
 bool NativePanel::start(std::string* err) {
     {
         std::lock_guard<std::mutex> g(mutex_);
@@ -1453,7 +1499,10 @@ bool NativePanel::start(std::string* err) {
         pots_valid_ = true;
         card_ = panel_.card();
     }
-    thread_ = std::thread([this] { gui_main(); });
+#ifdef __APPLE__
+    on_main_ = post_to_main([this] { gui_main(); gui_done_ = true; });
+#endif
+    if (!on_main_) thread_ = std::thread([this] { gui_main(); });
     while (!started_.load() && !failed_.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     if (failed_.load()) {
         if (thread_.joinable()) thread_.join();
@@ -1466,6 +1515,7 @@ bool NativePanel::start(std::string* err) {
 void NativePanel::stop() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
+    while (on_main_ && !gui_done_.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
 }
 
 void NativePanel::gui_main() {

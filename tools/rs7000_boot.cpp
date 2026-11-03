@@ -238,7 +238,7 @@ static std::vector<uint8_t> slurp(const std::string& p) {
 static volatile std::sig_atomic_t g_stop = 0;
 static void on_signal(int) { g_stop = 1; }
 
-int main(int argc, char** argv) {
+static int boot_main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--midi-list") {                 // the host's MIDI ports, for --midi-*-port
             const auto ins = rs7000lcd::MidiPorts::list_inputs(), outs = rs7000lcd::MidiPorts::list_outputs();
@@ -1718,4 +1718,13 @@ int main(int argc, char** argv) {
         if (!lcd.panel().write_png(png)) { std::fprintf(stderr, "cannot write %s\n", png.c_str()); return 1; }
     }
     return saved_ok ? 0 : 1;
+}
+
+// The panel window (--panel-native) needs the main thread on macOS: the program then runs on a thread of its own
+// (rs7000lcd::run_with_window_thread; elsewhere it runs here as before).
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i)
+        if (!std::strcmp(argv[i], "--panel-native") || !std::strcmp(argv[i], "--window"))
+            return rs7000lcd::run_with_window_thread(boot_main, argc, argv);
+    return boot_main(argc, argv);
 }

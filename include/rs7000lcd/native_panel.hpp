@@ -7,7 +7,8 @@
 // or Alt+click latches, drag / scroll knobs, double-click resets one, encoders drag in any direction (the pointer is
 // captured), press-and-hold spins, scroll = one detent, click = F1..F4; pads take the velocity from the click height.
 //
-// Threads: the window has its own thread (all SDL calls happen there).  The emulator thread calls service(), which
+// Threads: the window has its own thread (all SDL calls happen there); on macOS, where windows can only be made on
+// the main thread, that is the main thread and the program runs on a thread of its own (run_with_window_thread).  The emulator thread calls service(), which
 // applies what the user did to the Panel device and publishes the LEDs, the LCD, the card state and knob moves made by
 // the emulator (KnobSync) for the window.
 #pragma once
@@ -24,6 +25,11 @@
 #include "rs7000lcd/panel.hpp"
 
 namespace rs7000lcd {
+
+// Runs fn(argc, argv), the program, and returns what it returns.  macOS lets only the main thread make windows, so
+// there fn runs on a thread of its own and the main thread waits to open the panel window for NativePanel::start;
+// elsewhere fn simply runs here.
+int run_with_window_thread(int (*fn)(int, char**), int argc, char** argv);
 
 class NativePanel {
 public:
@@ -78,6 +84,7 @@ private:
     LcdSource lcd_;
     std::thread thread_;
     std::atomic<bool> quit_{false}, stop_{false}, started_{false}, failed_{false};
+    std::atomic<bool> on_main_{false}, gui_done_{false};     // macOS: the window runs on the main thread (run_with_window_thread)
     std::string start_error_;
     std::atomic<double> master_vol_{0.8}, rec_vol_{0.5};
     std::atomic<bool> pickup_{false}, naming_{false}, limiter_{false}, proll_on_{false};
