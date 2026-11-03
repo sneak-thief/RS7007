@@ -16,6 +16,16 @@
 #define RS7K_POSIX 1
 #endif
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
+#include <pthread.h>
+#define RS7K_COREAUDIO 1
+#endif
+#endif
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -143,7 +153,7 @@ void AudioOutput::thread_main() {
             if (ring_.size() < std::max<size_t>(target_, block_)) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
             primed = true;
         }
-        if (!stopping && ring_.size() < block_ && buffered_seconds() > 0.015) {   // not due yet: wait for the emulator
+        if (!stopping && ring_.size() < block_ && buffered_seconds() > wait_threshold_) {   // not due yet: wait for the emulator
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
@@ -348,6 +358,145 @@ private:
     pa_simple_free_t free_ = nullptr;
     pa_strerror_t strerror_ = nullptr;
     pa_simple_get_latency_t latency_ = nullptr;
+};
+#endif
+#ifdef RS7K_COREAUDIO
+// ---------------------------------------------------------------------------------------------- CoreAudio (macOS)
+// An AUHAL output unit on the default output device (or the first whose name contains the text after "coreaudio:"),
+// fed 44.1 kHz int16 interleaved; the unit converts to the device's rate and format, so a 48 kHz device works too.
+// write() puts blocks into a small FIFO that the render callback empties, and waits while it is full: that wait clocks
+// the audio thread, and through the ring the emulator, on the device's clock, as WASAPI's event does.  Half the latency
+// target is the FIFO, the other half the ring (as for the other outputs); the device's own I/O buffer is asked to be
+// small (kIoFrames), so --audio-latency 20 is about 20 ms plus the device's.
+class CoreAudioOutput : public AudioOutput {
+public:
+    explicit CoreAudioOutput(size_t target) : AudioOutput(kRing, kBlock, target), fifo_(kRing) {}
+    ~CoreAudioOutput() override {
+        close(false);
+        if (unit_) { AudioOutputUnitStop(unit_); AudioUnitUninitialize(unit_); AudioComponentInstanceDispose(unit_); }
+    }
+    bool open(const std::string& want, unsigned latency_ms, std::string* err) {
+        auto fail = [&](const std::string& what, OSStatus st) {
+            if (err) *err = "CoreAudio: " + what + (st ? " (error " + std::to_string(int(st)) + ")" : std::string());
+            return false;
+        };
+        fifo_target_ = std::max<size_t>(kBlock, size_t(latency_ms) * kRate / 2000);
+        wait_threshold_ = std::min(0.015, 0.4 * fifo_target_ / kRate);   // wait while the device still has 40 % of its queue
+        AudioObjectID dev = kAudioObjectUnknown;
+        std::string name;
+        if (!find_device(want, &dev, &name))
+            return fail(want.empty() ? std::string("no default output device") : "no output device whose name contains '" + want + "'", 0);
+        AudioComponentDescription d{kAudioUnitType_Output, kAudioUnitSubType_HALOutput, kAudioUnitManufacturer_Apple, 0, 0};
+        AudioComponent c = AudioComponentFindNext(nullptr, &d);
+        if (!c) return fail("no HAL output unit", 0);
+        OSStatus st = AudioComponentInstanceNew(c, &unit_);
+        if (st) return fail("cannot create the output unit", st);
+        if ((st = AudioUnitSetProperty(unit_, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, sizeof dev)))
+            return fail("cannot select the device", st);
+        UInt32 io = kIoFrames;                                    // a small device buffer (the device may round it)
+        AudioUnitSetProperty(unit_, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &io, sizeof io);
+        AudioStreamBasicDescription f{};
+        f.mSampleRate = kRate;
+        f.mFormatID = kAudioFormatLinearPCM;
+        f.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+        f.mChannelsPerFrame = out_channels_;
+        f.mBitsPerChannel = 16;
+        f.mBytesPerFrame = f.mBytesPerPacket = 2 * out_channels_;
+        f.mFramesPerPacket = 1;
+        if ((st = AudioUnitSetProperty(unit_, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f)))
+            return fail(out_channels_ > 2 ? "cannot play " + std::to_string(out_channels_) + " channels on this device" : std::string("cannot play 44.1 kHz stereo"), st);
+        AURenderCallbackStruct cb{&CoreAudioOutput::render, this};
+        if ((st = AudioUnitSetProperty(unit_, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb)))
+            return fail("cannot set the render callback", st);
+        if ((st = AudioUnitInitialize(unit_))) return fail("cannot start the output unit", st);
+        UInt32 got = 0, sz = sizeof got;
+        AudioUnitGetProperty(unit_, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &got, &sz);
+        Float64 dev_rate = 0;
+        sz = sizeof dev_rate;
+        AudioObjectPropertyAddress ra{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        AudioObjectGetPropertyData(dev, &ra, 0, nullptr, &sz, &dev_rate);
+        char b[200];
+        std::snprintf(b, sizeof b, " (CoreAudio, device buffer %u frames at %.0f Hz, queue %.0f ms)", unsigned(got), dev_rate,
+                      fifo_target_ * 1000.0 / kRate);
+        desc_ = name + b;
+        if (out_channels_ > 2) desc_ += ", " + std::to_string(out_channels_) + " channels";
+        if ((st = AudioOutputUnitStart(unit_))) return fail("cannot start playing", st);
+        start();
+        return true;
+    }
+protected:
+    bool write(const int16_t* lr, size_t frames) override {
+        if (!qos_) { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); qos_ = true; }
+        const int16_t* w = widen(lr, frames);
+        int waited = 0;
+        while (frames) {
+            const size_t level = queued();
+            if (level >= fifo_target_) {                          // full: wait for the device to take some
+                if (++waited > 4000) { error_ = "CoreAudio: the device stopped taking audio"; return false; }
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+                continue;
+            }
+            waited = 0;
+            const size_t n = std::min(fifo_target_ - level, frames);
+            fifo_.push(w, n * out_channels_ / 2);                 // the FIFO counts pairs of samples
+            w += n * out_channels_;
+            frames -= n;
+        }
+        return true;
+    }
+    void drain_device() override {
+        for (int i = 0; i < 400 && queued(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    double buffered_seconds() override { return double(queued()) / kRate; }
+private:
+    static constexpr UInt32 kIoFrames = 128;
+    size_t queued() const { return fifo_.size() * 2 / out_channels_; }   // device frames in the FIFO
+    static OSStatus render(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp*, UInt32, UInt32 frames, AudioBufferList* io) {
+        auto* me = static_cast<CoreAudioOutput*>(self);
+        auto* out = static_cast<int16_t*>(io->mBuffers[0].mData);
+        const size_t samples = size_t(frames) * me->out_channels_;
+        const size_t got = me->fifo_.pop(out, samples / 2) * 2;
+        if (got < samples) std::memset(out + got, 0, (samples - got) * 2);   // ran dry: silence
+        return noErr;
+    }
+    static std::string device_name(AudioObjectID id) {
+        AudioObjectPropertyAddress na{kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        CFStringRef s = nullptr;
+        UInt32 n = sizeof s;
+        if (AudioObjectGetPropertyData(id, &na, 0, nullptr, &n, &s) || !s) return {};
+        char b[256] = {0};
+        CFStringGetCString(s, b, sizeof b, kCFStringEncodingUTF8);
+        CFRelease(s);
+        return b;
+    }
+    static bool find_device(const std::string& want, AudioObjectID* dev, std::string* name) {
+        AudioObjectPropertyAddress a{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        UInt32 sz = sizeof *dev;
+        if (want.empty()) {
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &sz, dev) || *dev == kAudioObjectUnknown) return false;
+            *name = device_name(*dev);
+            if (name->empty()) *name = "default output";
+            return true;
+        }
+        a.mSelector = kAudioHardwarePropertyDevices;
+        if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, nullptr, &sz)) return false;
+        std::vector<AudioObjectID> ids(sz / sizeof(AudioObjectID));
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &sz, ids.data())) return false;
+        auto lower = [](std::string t) { for (char& ch : t) ch = char(std::tolower(static_cast<unsigned char>(ch))); return t; };
+        const std::string w = lower(want);
+        for (AudioObjectID id : ids) {
+            AudioObjectPropertyAddress oa{kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
+            UInt32 n = 0;
+            if (AudioObjectGetPropertyDataSize(id, &oa, 0, nullptr, &n) || n == 0) continue;   // no output streams
+            const std::string nm = device_name(id);
+            if (lower(nm).find(w) != std::string::npos) { *dev = id; *name = nm; return true; }
+        }
+        return false;
+    }
+    AudioRing fifo_;
+    size_t fifo_target_ = kBlock;
+    AudioComponentInstance unit_ = nullptr;
+    bool qos_ = false;
 };
 #endif
 #ifdef RS7K_WASAPI
@@ -589,6 +738,14 @@ std::unique_ptr<AudioOutput> AudioOutput::open(const std::string& spec, unsigned
         return o;
     }
 #endif
+#ifdef RS7K_COREAUDIO
+    if (spec == "coreaudio" || spec.rfind("coreaudio:", 0) == 0 || spec == "default") {
+        std::unique_ptr<CoreAudioOutput> o(new CoreAudioOutput(target));
+        outs(o.get());
+        if (!o->open(spec.rfind("coreaudio:", 0) == 0 ? spec.substr(10) : std::string(), latency_ms, err)) return nullptr;
+        return o;
+    }
+#endif
 #ifdef RS7K_WASAPI
     if (spec == "wasapi" || spec.rfind("wasapi:", 0) == 0 || spec == "default") {
         std::unique_ptr<WasapiOutput> o(new WasapiOutput(target));
@@ -604,7 +761,11 @@ std::unique_ptr<AudioOutput> AudioOutput::open(const std::string& spec, unsigned
                         "(also under WSL2) has pulse, pulse:SINK, cmd:COMMAND and null";
         return nullptr;
     }
+#ifdef RS7K_COREAUDIO
+    if (err) *err = "unknown audio device '" + spec + "' (on macOS use coreaudio, coreaudio:NAME, cmd:COMMAND or null)";
+#else
     if (err) *err = "unknown audio device '" + spec + "' (use pulse, pulse:SINK, cmd:COMMAND or null)";
+#endif
     return nullptr;
 }
 

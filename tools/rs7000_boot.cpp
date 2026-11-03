@@ -9,7 +9,7 @@
 //                         [--hist-targets] [--hist-from N] [--hist-to N] [--hist-top N]
 //                         [--swp-rom WAVE_L.bin WAVE_H.bin] [--swp-sintab F.bin] [--swp-wav out.wav]
 //                         [--swp-wave-image wave_words_lo_hi.bin [--swp-wave-le]] [--swp-trace N] [--swp-simm MB]
-//                         [--audio pulse|pulse:SINK|cmd:COMMAND|wasapi|wasapi:NAME|null] [--audio-latency MS] [--audio-outs 1-2,3-4] [--audio-also DEV] [--audio-volume V] [--realtime]
+//                         [--audio pulse|pulse:SINK|cmd:COMMAND|wasapi|wasapi:NAME|coreaudio|coreaudio:NAME|null] [--audio-latency MS] [--audio-outs 1-2,3-4] [--audio-also DEV] [--audio-volume V] [--realtime]
 //                         [--audio-in pulse[:SOURCE]|cmd:COMMAND|wasapi[:NAME]|wasapi-loopback[:NAME]|wav:FILE[,loop]|sine:HZ[,DB[,L|R]]|null] [--audio-in-gain DB] [--audio-in-monitor 0|1] [--audio-in-through]
 //                         [--swp-batch] [--swp-thread 0|1] [--swp-write-wait NS | --swp-write-wait-mu2000] [--no-jit] [--battery VOLTS]
 //                         [--aieb2] [--aieb2-wav F] [--aieb2-monitor]
@@ -70,7 +70,8 @@
 // programs or erases is written back to it.  The flash.bin you pass in is never modified.
 //
 // Live audio: --audio plays the SWP30 output while the OS runs (Windows build: wasapi = the default output device,
-// wasapi:NAME = the first device whose name contains NAME; Linux: pulse = PulseAudio, also WSL2/WSLg on Windows 11;
+// wasapi:NAME = the first device whose name contains NAME; macOS: coreaudio = the default output, coreaudio:NAME as
+// for wasapi, e.g. --audio coreaudio --audio-latency 30; Linux: pulse = PulseAudio, also WSL2/WSLg on Windows 11;
 // cmd:COMMAND = raw S16LE 44.1 kHz stereo into COMMAND's stdin, e.g. "cmd:aplay -q -f S16_LE -r 44100 -c 2";
 // null = discard at the real-time rate).  The run is then paced to real time by the device's clock.  The browser
 // panel can also play the sound (its SOUND button); while a page listens and there is no --audio device, the run is
