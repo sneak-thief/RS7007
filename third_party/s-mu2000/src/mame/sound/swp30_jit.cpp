@@ -443,7 +443,9 @@ bool swp30_device::meg_jit_run()
 		std::vector<u16> ram0(m_reverb_ram);
 		u32 seed0 = m_rand_seed;
 		bool fn0 = m_meg_flag_n, fz0 = m_meg_flag_z;
+		const auto hist0 = m_meg_flag_hist;   // RS7000 patch 14
 		c->fn(m_meg, this, m_reverb_ram.data());
+		const auto histj = m_meg_flag_hist;
 		const meg_state jit(*m_meg);
 		const std::vector<u16> ramj(m_reverb_ram);
 		const u32 seedj = m_rand_seed;
@@ -453,6 +455,7 @@ bool swp30_device::meg_jit_run()
 		m_rand_seed = seed0;
 		m_meg_flag_n = fn0;
 		m_meg_flag_z = fz0;
+		m_meg_flag_hist = hist0;
 		if (const u32 upto = meg_jit_upto(); upto != MEG_OPS) {
 			for (u32 i = 0; i != upto; i++)
 				m_meg->step();
@@ -470,11 +473,11 @@ bool swp30_device::meg_jit_run()
 		size_t rambad = 0, ramfirst = 0;
 		for (size_t i = 0; i < ramj.size(); i++)
 			if (ramj[i] != m_reverb_ram[i]) { if (!rambad) ramfirst = i; rambad++; }
-		if ((first != end || rambad || seedj != m_rand_seed || fnj != m_meg_flag_n || fzj != m_meg_flag_z) && shown < 40) {
+		if ((first != end || rambad || seedj != m_rand_seed || fnj != m_meg_flag_n || fzj != m_meg_flag_z || histj != m_meg_flag_hist) && shown < 40) {
 			shown++;
-			std::fprintf(stderr, "MEGCHECK sample %d state@%zu/%zu ram %zu (first %zu) seed %s flags %s%s\n",
+			std::fprintf(stderr, "MEGCHECK sample %d state@%zu/%zu ram %zu (first %zu) seed %s flags %s%s%s\n",
 				shown, first, end, rambad, ramfirst,
-				seedj == m_rand_seed ? "ok" : "BAD", fnj == m_meg_flag_n ? "ok" : "BAD", fzj == m_meg_flag_z ? "ok" : "BAD");
+				seedj == m_rand_seed ? "ok" : "BAD", fnj == m_meg_flag_n ? "ok" : "BAD", fzj == m_meg_flag_z ? "ok" : "BAD", histj == m_meg_flag_hist ? "" : " hist BAD");
 			if (shown == 1) {
 				for (int b = 0; b < 0x40; b += 8) {
 					std::fprintf(stderr, "  m[%02x..] jit", b);
@@ -658,6 +661,7 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 	const s32 o_seed     = off(&swp, &swp.m_rand_seed);
 	const s32 o_flag_n   = off(&swp, &swp.m_meg_flag_n);
 	const s32 o_flag_z   = off(&swp, &swp.m_meg_flag_z);
+	const s32 o_flag_hist = off(&swp, swp.m_meg_flag_hist.data());   // RS7000 patch 14
 	const s32 o_ix2_value = off(&swp, swp.m_meg_ix2_value.data());   // 2 つ目の idx（doc/upstream.md の 32）
 	const s32 o_ix2_act   = off(&swp, swp.m_meg_ix2_act.data());
 	const s32 o_ram_index2 = off(&swp, &swp.m_meg_ram_index2);
@@ -1205,7 +1209,9 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 				// 印（負）が立っていれば t、そうでなければ定数（meg_state::step と同じ、doc/upstream.md の 29）
 				a.loads16(ECX, M(o_t + 2 * o.t));                  // t（負のとき使う）
 				a.loads16(RAX, M(o_const + 2 * s32(k)));           // 定数
-				a.loadu8(RDX, mem{SWP, NOREG, 1, o_flag_n});
+				// RS7000 patch 14: the sign latched three steps back (decode_program)
+				if (o.flag_src != 0xffff) a.loadu8(RDX, mem{SWP, NOREG, 1, o_flag_hist + s32(o.flag_src)});
+				else a.xor32(RDX, RDX);
 				a.test32(RDX, RDX);
 				a.cmovcc64(0x44, RAX, RDX, RCX, RDX);              // zf（flag_n==0）なら定数 ecx を選択（hi は元 acc_hi のまま）
 			} else if (o.m1_from_t)
@@ -1243,7 +1249,9 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 				// 印（負）が立っていれば t、そうでなければ定数（meg_state::step と同じ、doc/upstream.md の 29）
 				a.loads16(RAX, M(o_t + 2 * o.t));
 				a.loads16(RCX, M(o_const + 2 * s32(k)));
-				a.loadu8(RDX, mem{SWP, NOREG, 1, o_flag_n});
+				// RS7000 patch 14: the sign latched three steps back (decode_program)
+				if (o.flag_src != 0xffff) a.loadu8(RDX, mem{SWP, NOREG, 1, o_flag_hist + s32(o.flag_src)});
+				else a.xor32(RDX, RDX);
 				a.test32(RDX, RDX);
 				a.cmove64(RAX, RCX);
 			} else if (o.m1_from_t)
@@ -1406,6 +1414,8 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 			if (o.latch) {
 				a.test32(RDX, RDX);                             // 符号（hi の bit31。test32 は of=0）
 				a.setl_mem(mem{SWP, NOREG, 1, o_flag_n});
+				a.test32(RDX, RDX);
+				a.setl_mem(mem{SWP, NOREG, 1, o_flag_hist + s32(k)});   // RS7000 patch 14
 				a.test64(RAX, RDX, RAX, RDX);                   // ゼロ
 				a.sete_mem(mem{SWP, NOREG, 1, o_flag_z});
 			}
@@ -1414,6 +1424,8 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 			if (o.latch) {
 				a.test64(P, P);
 				a.setl_mem(mem{SWP, NOREG, 1, o_flag_n});
+				a.test64(P, P);
+				a.setl_mem(mem{SWP, NOREG, 1, o_flag_hist + s32(k)});   // RS7000 patch 14
 				a.test64(P, P);
 				a.sete_mem(mem{SWP, NOREG, 1, o_flag_z});
 			}
@@ -1828,6 +1840,7 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 	const s32 o_seed     = off(&swp, &swp.m_rand_seed);
 	const s32 o_flag_n   = off(&swp, &swp.m_meg_flag_n);
 	const s32 o_flag_z   = off(&swp, &swp.m_meg_flag_z);
+	const s32 o_flag_hist = off(&swp, swp.m_meg_flag_hist.data());   // RS7000 patch 14
 	// The second idx (doc/upstream.md #32) lives on swp30_device rather than in
 	// meg_state, so that the layout the saved state is packed from does not move
 	const s32 o_ix2_value  = off(&swp, swp.m_meg_ix2_value.data());
@@ -2174,9 +2187,9 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 				// negative, the constant otherwise (meg_state::step, doc/upstream.md #29)
 				cdh_s(A, o_t + 2 * o.t);
 				cdh_s(C, o_const + 2 * s32(k));
-				ldb(D, SWP, o_flag_n);
-				a.cmp_reg(D, WZR);
-				a.csel_x(A, A, C, NE);
+				// RS7000 patch 14: the sign latched three steps back (decode_program)
+				if (o.flag_src != 0xffff) { ldb(D, SWP, o_flag_hist + s32(o.flag_src)); a.cmp_reg(D, WZR); a.csel_x(A, A, C, NE); }
+				else a.mov_x(A, C);
 			} else if (o.m1_from_t)
 				cdh_s(A, o_t + 2 * o.t);
 			else
@@ -2262,6 +2275,7 @@ bool swp30_device::meg_jit::build(code &cd, meg_state &ms, const meg_state::op *
 				a.cmp_x(P, X31);
 				a.cset(C, MI);
 				stb(C, SWP, o_flag_n);
+				stb(C, SWP, o_flag_hist + s32(k));   // RS7000 patch 14
 				a.cmp_x(P, X31);
 				a.cset(C, EQ);
 				stb(C, SWP, o_flag_z);

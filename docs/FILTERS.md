@@ -143,6 +143,6 @@ Not settled:
   modelled.
 * **Not recorded:** BEF6, the Dual types, LPF+BPF, LPF+HPF, HPF+BPF and BPF12s. The summing rule comes from
   the table and from HPF12 and BPF6.
-* **Level:** fixed (2026-10-18). The emulator's output was exactly 6.0 dB below the unit's (owner's resampling of TriSineA at C2 / C3 / C5 with filter, effects and EQ off). The 16-bit output is now taken one bit higher, and the levels agree within 0.1 dB. The comparisons above were made relative to the output level, so they are unaffected.
+* **Level:** fixed (2026-10-18). The emulator's output was exactly 6.0 dB below the unit's (owner's resampling of TriSineA at C2 / C3 / C5 with filter, effects and EQ off). The 16-bit output is now taken one bit higher, and the levels agree within 0.1 dB. The comparisons above were made relative to the output level, so they are unaffected. The outputs got their 6 dB of headroom back on 2026-11-02: resampling keeps this scale, the outputs are 6 dB lower and clip only at the chip's DAC limit, as the unit's analog outputs do (`docs/OUTPUT_LEVEL.md`).
 
 `swp_tests` "filter modes 3/7/b/f" checks HPF12 at two cutoffs, BPF6 at its centre, and the parallel sum.

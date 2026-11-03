@@ -2067,6 +2067,7 @@ void swp30_device::reset()
 	m_keyon_mask = 0;
 	m_awm_idle = 0;
 	m_meg_flag_n = m_meg_flag_z = false;
+	m_meg_flag_hist.fill(0);   // RS7000 patch 14
 	m_meg_ix2_value.fill(0); m_meg_ix2_act.fill(0); m_meg_ram_index2 = 0;
 
 
@@ -2709,7 +2710,11 @@ void swp30_device::peg_step(int chan)
 		m_peg_reached[chan] = 1;
 		return;
 	}
-	const int rate = int((m_peg_rate[chan] >> 8) & 0x7f) - 16;
+	// RS7000 patch 16: bit 15 of slot 0x0B runs the pitch EG four times faster (the table 16 steps up). The RS7000's
+	// OS V1.22 sets it on every rate it writes; its PEG ATTACK 10 / 20 / 30 / 63 (rates 0x3B / 0x23 / 0x0B / 0x00)
+	// then take 11 / 89 / 711 / 1962 ms for its -199 cent start, as the owner's RS7000 does (RS7007 docs/PEG.md);
+	// with 16 steps down they took four times as long. tarboh's -16 (MU2000 voices) stays for writes without the bit
+	const int rate = int((m_peg_rate[chan] >> 8) & 0x7f) - (BIT(m_peg_rate[chan], 15) ? 0 : 16);
 	const s32 step = m_envelope[chan].level_step(rate, m_meg->m_sample_counter);
 	if(cur < target) {
 		cur += step;
@@ -3706,6 +3711,28 @@ void swp30_device::meg_state::decode_program()
 		d.mem_use_index = BIT(opcode, 0x21);
 		d.mem_table = BIT(opcode, 0x23);
 	}
+	// RS7000 patch 14: the multiplier's conditional first input (m1 source 2) sees the sign latched by bit 0x20
+	// three steps late, like a register write, not on the next step as the branches do. Measured on MULTI COMP
+	// (RS7007 docs/MULTI_COMP.md): its MID envelope picks attack or release two steps after the HIGH band's
+	// comparison, so with the immediate sign the MID band followed the HIGH band's level and hardly compressed;
+	// with the sign three steps late every band uses its own, and the owner's RS7000 recordings (CLIPTEST, CLIPPANL,
+	// CLIPBAND) agree within 0.2-0.6 dB rms. Resolved here, per step, to the latching step it reads (the latest one
+	// at least three steps back, wrapping to the previous sample)
+	for(u32 pc = 0; pc != 0x180; pc++) {
+		decoded &d = m_decoded[pc];
+		d.flag_src = 0xffff;
+		if(d.m1t != 2 || BIT(m_program[pc], 0x3f))
+			continue;
+		for(u32 back = 3; back != 0x180 + 3; back++) {
+			const u32 s = (pc + 0x180 * 2 - back) % 0x180;
+			const decoded &e = m_decoded[s];
+			const u64 op = m_program[s];
+			if(BIT(op, 0x20) && !BIT(op, 0x3f) && (e.mmode != 0 || e.shift || e.clamp || e.rop)) {
+				d.flag_src = u16(s);
+				break;
+			}
+		}
+	}
 }
 
 // S-MU2000: p（27.15）を 24bit のレジスタに詰める。
@@ -3841,7 +3868,8 @@ void swp30_device::meg_state::step()
 	if(mmode != 0 || d.shift || d.clamp || d.rop) {
 		const u32 m1t = d.m1t;
 		// S-MU2000: 第 1 入力の選び方 2 は、直前に印を立てた結果が負なら t、そうでなければ定数（doc/upstream.md の 29）
-		s64 m1 = m1t == 1 ? m_t[t] : m1t == 2 ? (m_swp->m_meg_flag_n ? m_t[t] : m_const[m_pc]) : m_const[m_pc];
+		// RS7000 patch 14: source 2 reads the sign three steps late (decode_program)
+		s64 m1 = m1t == 1 ? m_t[t] : m1t == 2 ? ((d.flag_src != 0xffff && m_swp->m_meg_flag_hist[d.flag_src]) ? m_t[t] : m_const[m_pc]) : m_const[m_pc];
 		if(d.m1_expand)
 			m1 = m1_expand(m1);
 
@@ -3914,6 +3942,7 @@ void swp30_device::meg_state::step()
 		if(BIT(m_program[m_pc], 0x20)) {
 			m_swp->m_meg_flag_n = r < 0;
 			m_swp->m_meg_flag_z = r == 0;
+			m_swp->m_meg_flag_hist[m_pc] = r < 0;   // RS7000 patch 14
 		}
 	}
 
@@ -4113,6 +4142,7 @@ void swp30_device::meg_state::build_ops(op *ops) const
 		o.jump   = BIT(m_program[pc], 0x3f);
 		o.cond   = BIT(m_program[pc], 0x18, 8);
 		o.target = (pc & ~0xff) | BIT(m_program[pc], 0x10, 8);
+		o.flag_src = d.flag_src;   // RS7000 patch 14
 
 		// resolve_address() と同じ選び方。i == 7 で必ず止まるので「無し」は無い
 		const u16 key = (pc / 12) << 11;
@@ -4180,7 +4210,8 @@ void swp30_device::meg_state::run_program(const op *ops)
 		}
 
 		if(o.alu) {
-			s64 m1 = o.m1_from_t == 1 ? m_t[o.t] : o.m1_from_t == 2 ? (flag_n ? m_t[o.t] : m_const[pc]) : m_const[pc];
+			// RS7000 patch 14: source 2 reads the sign three steps late (decode_program)
+			s64 m1 = o.m1_from_t == 1 ? m_t[o.t] : o.m1_from_t == 2 ? ((o.flag_src != 0xffff && m_swp->m_meg_flag_hist[o.flag_src]) ? m_t[o.t] : m_const[pc]) : m_const[pc];
 			if(o.m1_expand)
 				m1 = m1_expand(m1);
 			s64 m2 = o.m2_from_m ? m_m[o.sm] : m_r[o.sr];
@@ -4224,6 +4255,7 @@ void swp30_device::meg_state::run_program(const op *ops)
 			if(o.latch) {
 				flag_n = r < 0;
 				flag_z = r == 0;
+				m_swp->m_meg_flag_hist[pc] = r < 0;   // RS7000 patch 14
 			}
 		}
 
@@ -4733,7 +4765,20 @@ void swp30_device::dump_meg(const char *path)
 			fprintf(f, "mix %02x route %04x %04x %04x vol %04x %04x %04x\n", i,
 			        m_mixer[i].route[0], m_mixer[i].route[1], m_mixer[i].route[2],
 			        m_mixer[i].vol[0], m_mixer[i].vol[1], m_mixer[i].vol[2]);
+	// RS7000 patch 15: the registers too, and the reverb RAM as raw 16-bit words in PATH.ram (the firmware writes the effects'
+	// curve tables there, e.g. MULTI COMP's gain curves and output shaper; tools/meg_dis.py and tools/meg_sim.cpp read both)
+	for(u32 i = 0; i != 0x80; i++)
+		fprintf(f, "r %02x %d\n", i, m_meg->m_r[i]);
+	for(u32 i = 0; i != 0x40; i++)
+		fprintf(f, "m %02x %d\n", i, m_meg->m_m[i]);
+	for(u32 i = 0; i != 8; i++)
+		fprintf(f, "t %x %d\n", i, m_meg->m_t[i]);
 	std::fclose(f);
+	const std::string ram_path = std::string(path) + ".ram";
+	if(std::FILE *g = std::fopen(ram_path.c_str(), "wb")) {
+		std::fwrite(m_reverb_ram.data(), sizeof(m_reverb_ram[0]), m_reverb_ram.size(), g);
+		std::fclose(g);
+	}
 }
 
 void swp30_device::sample_step()

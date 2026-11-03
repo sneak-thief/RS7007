@@ -151,15 +151,17 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
     m.bus.map_device("ssi", rs7000swp::Ssi::kPhysBase, rs7000swp::Ssi::kSize, 2, *m.ssi);
     m.bus.map_device("cs5", 0x14000000, 0x04000000, 2, m.cs5);
     m.bus.map_device("cs6a", 0x18020000, 0x00060000, 1, m.cs6a);
-    {                                                       // IC57 records the tone generator's output (resampling)
+    {                                                       // IC57 records MELO 0/1 (resampling or the A/D input)
         rs7000swp::Ssi* ssi = m.ssi.get();
         rs7000swp::Swp30Port* swp = &m.swp;
-        m.swp.on_frame = [ssi, swp](int16_t& l, int16_t& r) {
-            if (ssi->resampling()) {
-                const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v >> 5, -32768, 32767)); };
-                l = sat(swp->melo(0)); r = sat(swp->melo(1));
-            }
-            ssi->record_frame(l, r);
+        // As rs7000_boot: the recorder always takes MELO 0/1 (with the DAC mix here, the OS's power-on wiring test
+        // fails and Mono L records the silent side, docs/AUDIO_INPUT.md "Channels"); the frame is on the resampling
+        // scale, unclamped (Swp30Port::on_frame).
+        m.swp.on_frame = [ssi, swp](int32_t& l, int32_t& r) {
+            const int32_t w0 = swp->melo(0) >> 5, w1 = swp->melo(1) >> 5;
+            const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v, -32768, 32767)); };
+            if (ssi->resampling()) { l = w0; r = w1; }
+            ssi->record_frame(sat(w0), sat(w1));
         };
     }
     m.bus.map_device("cs6b", 0x18100000, 0x03F00000, 1, m.cs6b);

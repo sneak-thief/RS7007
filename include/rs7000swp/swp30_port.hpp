@@ -172,8 +172,13 @@ public:
     // call).  The RS7000's A/D converter (SAMPLING INPUT) is MELI 0 / 1 (left / right), which the OS routes through the
     // mixer to MELO 0 / 1 for IC57 to record (docs/AUDIO_INPUT.md).
     std::function<void(int32_t* meli)> on_input;
-    // Called for every rendered frame before it is queued, with the DAC sample (16-bit); may change it (AIEB2 monitor).
-    std::function<void(int16_t& l, int16_t& r)> on_frame;
+    // Called for every rendered frame before it is queued; may change it (AIEB2 monitor, IC57 pass-through).  The frame
+    // is at the scale of a resampled sample (kResampleScale: 16-bit full scale = what IC57 records, DAC >> 1), not
+    // clamped: the chip's DAC reaches twice that.  What is queued for the outputs is half of it (kOutputShift): the
+    // RS7000's analog outputs have those 6 dB more room than its resampling (owner's CLIPTEST recordings 2026-11-02:
+    // resampling flat-tops at 0 dBFS where the outputs stay clean up to +5 dB; below that the two agree within 0.1 dB).
+    std::function<void(int32_t& l, int32_t& r)> on_frame;
+    static constexpr int kOutputShift = 1;                // output = frame >> 1 = DAC >> 2: the chip's full range in 16 bits
     // (is_write, halfword index, value) for every register access.
     void set_trace(std::function<void(bool, uint32_t, uint16_t)> f) { trace_ = std::move(f); }
     // A key-on (a write to the trigger, register 0x20E): the voices keyed on (bit n = voice n), after the chip has

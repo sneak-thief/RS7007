@@ -387,6 +387,7 @@ private:
 			bool memw = false, index = false, t_write = false, t_from_p = false, mem_use_index = false;
 			bool index2 = false, mem_use_index2 = false;   // S-MU2000: 2 つ目の idx（doc/upstream.md の 32）
 			bool mem_table = false;   // S-MU2000: bit 0x23 の付いた読み出し（リバーブ RAM の絶対番地。doc/upstream.md の 24）
+			u16  flag_src = 0xffff;   // RS7000 patch 14: m1 source 2 tests the sign latched by this step (0xffff: none)
 		};
 		std::array<decoded, 0x180> m_decoded = {};
 		void decode_program();
@@ -413,6 +414,7 @@ private:
 			u8  cond;                 // bit 0x18-0x1f
 			u16 target;               // 飛び先の番地
 			u16 rand_n;               // 飛ばした区画の命令: 乱数をこの回数ぶん進める（ほかの区画のディザの並びを崩さない）
+			u16 flag_src;             // RS7000 patch 14: see decoded::flag_src
 		};
 		void build_ops(op *ops) const;
 		void run_program(const op *ops);
@@ -602,6 +604,10 @@ private:
 	// S-MU2000: MEG の分岐の状態（doc/upstream.md の 11）。飛び越しは 1 サンプルの中で終わり、
 	// 覚えた符号も次の比較で上書きされるので、状態の保存には入れない
 	bool m_meg_flag_n = false, m_meg_flag_z = false;
+	// RS7000 patch 14: the sign each flag-latching step (bit 0x20) last produced, by step. The multiplier's
+	// conditional first input (m1 source 2) reads it three steps late, as the register files are written
+	// (docs/MULTI_COMP.md in RS7007). Not saved with the state; reset() clears it
+	std::array<u8, 0x180> m_meg_flag_hist = {};
 	// S-MU2000: 2 つ目の idx（doc/upstream.md の 32）。idx と mw の両方が立った命令が 3 命令遅れで書き、
 	// bit 0x22 の付いた読み出しが足す。meg_state の並びを変えないよう、こちらに置く
 	std::array<s32, 3> m_meg_ix2_value = {};

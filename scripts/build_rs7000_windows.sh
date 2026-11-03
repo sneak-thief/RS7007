@@ -2,11 +2,13 @@
 # Build RS7007 from a package zip, in WSL: the native Windows programs (cross-compiled with MinGW-w64, copied to a
 # Windows folder) and the Linux programs for WSL itself (copied to a folder in your WSL home).
 #
-#   bash build_rs7000_windows.sh                              the newest rs7007*.zip in /mnt/c/Users/Admin/Downloads;
+#   bash build_rs7000_windows.sh                              the newest rs7007*.zip in /mnt/c/Users/Admin/Downloads
+#                                                             (by the date in its name; see pick_zip);
 #                                                             Windows programs to /mnt/c/RS7000, WSL programs to ~/rs7007
 #   bash build_rs7000_windows.sh ZIPDIR WINOUT [WSLOUT]       the newest rs7007*.zip in ZIPDIR
 #   bash build_rs7000_windows.sh FILE.zip WINOUT [WSLOUT]     that zip
 #   --windows-only / --wsl-only (anywhere on the line)        build only one of the two
+#   --which                                                   only say which zip it would build, and stop
 #
 # Needs: sudo apt install mingw-w64 cmake ninja-build curl unzip       (Windows; SDL2 for its panel window is downloaded)
 #        sudo apt install g++ cmake ninja-build libsdl2-dev libpulse0  (WSL; without libsdl2-dev no --panel-native window,
@@ -15,13 +17,14 @@
 # execute permission on some setups.
 set -euo pipefail
 
-WIN=1 WSL=1
+WIN=1 WSL=1 WHICH=0
 args=()
 for a in "$@"; do
     case $a in
         --windows-only) WSL=0 ;;
         --wsl-only) WIN=0 ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        --which) WHICH=1 ;;
+        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
         *) args+=("$a") ;;
     esac
 done
@@ -30,11 +33,40 @@ if [ $WIN = 0 ] && [ $WSL = 0 ]; then echo "error: --windows-only and --wsl-only
 D=${args[0]:-/mnt/c/Users/Admin/Downloads}
 OUT=${args[1]:-/mnt/c/RS7000}
 WSL_OUT=${args[2]:-$HOME/rs7007}
+# Which package to build when given a folder. A date in the name wins (rs7007-main-2026-11-03.zip, then the b / c
+# re-issues of the same day); a zip without one (rs7007.zip, RS7007-main.zip from GitHub) is used only when there is
+# no dated one, newest file first. The modification time alone is not trusted: Windows and browsers can give an old
+# download a new one. Zips without a CMakeLists.txt (sample sets and the like) are skipped.
+pick_zip() {
+    local f b key best="" bestkey=""
+    shopt -s nullglob nocaseglob
+    for f in "$1"/rs7007*.zip "$1"/rs7000-emulation.zip "$1"/rs7000-boot-sh3jit.zip; do
+        [ -f "$f" ] || continue
+        b=$(basename "$f")
+        # (the listing is read whole: with pipefail, grep -q stopping early would fail the pipe on a large zip)
+        local names
+        names=$(unzip -Z1 "$f" 2>/dev/null) || { echo "  skipped: $b (not a readable zip)" >&2; continue; }
+        if ! grep -qE '(^|/)CMakeLists\.txt$' <<<"$names"; then echo "  skipped: $b (no source tree in it)" >&2; continue; fi
+        if [[ $b =~ ([0-9]{4}-[0-9]{2}-[0-9]{2})([a-z]?)\.zip$ ]]; then
+            key="2 ${BASH_REMATCH[1]} ${BASH_REMATCH[2]:-0}"
+        else
+            key="1 $(date -r "$f" '+%Y-%m-%d %H%M%S')"
+        fi
+        echo "  candidate: $b ($key)" >&2
+        if [ -z "$bestkey" ] || [[ "$key" > "$bestkey" ]]; then best=$f; bestkey=$key; fi
+    done
+    shopt -u nullglob nocaseglob
+    printf '%s' "$best"
+}
 if [ -f "$D" ]; then
     ZIP=$D
 else
-    # the newest package by date (dated zips such as rs7007-main-2026-11-02.zip; older ones rs7007.zip)
-    ZIP=$(ls -t "$D"/rs7007*.zip "$D"/rs7000-emulation.zip "$D"/rs7000-boot-sh3jit.zip 2>/dev/null | head -n 1 || true)
+    ZIP=$(pick_zip "$D")
+fi
+
+if [ $WHICH = 1 ]; then
+    if [ -n "$ZIP" ]; then echo "would build from $ZIP"; else echo "no package found in $D"; fi
+    exit 0
 fi
 
 # ---- check the tools first, so a missing package is reported before anything is built
@@ -56,7 +88,7 @@ if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
     echo "error: no rs7007*.zip found in $D (give the zip itself as the first argument)" >&2
     exit 1
 fi
-echo "building from $ZIP ($(date -r "$ZIP" '+%Y-%m-%d %H:%M'))"
+echo "building from $ZIP ($(date -r "$ZIP" '+%Y-%m-%d %H:%M')); to build another, give the zip itself as the first argument"
 
 # unpacked into a folder of the script's own (emptied first, so no files are left over from an older package)
 UNP=rs7007-winbuild-src

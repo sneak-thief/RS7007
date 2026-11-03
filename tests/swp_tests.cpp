@@ -874,10 +874,92 @@ static void t_threaded() {
     }
 }
 
+// Output headroom (2026-11-02): on_frame sees the frame on the resampling scale (16-bit full scale = a resampled
+// sample), unclamped; the outputs get half of it, so the chip's whole DAC range fits and a frame up to twice a
+// resampled sample's full scale is not clipped (the unit's analog outputs: docs/OUTPUT_LEVEL.md).
+static void t_output_headroom() {
+    Swp30Port p;
+    int32_t set = 0;
+    p.on_frame = [&](int32_t& l, int32_t& r) { l = set; r = -set; };
+    std::vector<int16_t> buf(2);
+    for (int32_t v : {1000, 40000, 65534, 70000}) {
+        set = v;
+        p.run_samples(1);
+        CHECK_EQ(p.take(buf.data(), 1), size_t(1));
+        const int32_t want = std::min(v >> 1, 32767);
+        CHECK_EQ(int(buf[0]), int(want));
+        CHECK_EQ(int(buf[1]), int(std::max(-(v + 1) / 2, -32768)));
+    }
+}
+
+// RS7000 patch 14 (docs/MULTI_COMP.md): the multiplier's conditional first input (m1 source 2) uses the sign that a
+// flag-latching step (bit 0x20) produced at least three steps earlier, as MULTI COMP needs on the owner's RS7000.
+// A positive latch at step 0x18, a negative one at 0x20; the four steps after it multiply r10 (0.5) by t1 (0.25) if
+// they see the negative sign and by their constant (0.125) if they still see the positive one.
+static void t_meg_conditional_source() {
+    Swp30Port p;
+    const auto B = [](unsigned pos, uint64_t v) { return v << pos; };
+    const uint64_t NOD = B(0x0a, 1);                                         // no dither
+    std::array<uint64_t, 0x180> prog{};
+    std::array<uint16_t, 0x180> cst{};
+    prog[0x10] = B(0x38, 1) | B(0x3b, 1);                       cst[0x10] = 0x2000;   // t1 = 0.25
+    prog[0x11] = B(0x16, 1) | B(0x18, 3) | B(0x30, 0x10) | NOD; cst[0x11] = 0x4000;   // r10 = 0.5
+    prog[0x18] = B(0x16, 1) | B(0x18, 3) | B(0x20, 1);          cst[0x18] = 0x4000;   // latch: positive
+    prog[0x20] = B(0x16, 1) | B(0x18, 3) | B(0x20, 1);          cst[0x20] = 0x8000;   // latch: negative
+    for (unsigned d = 1; d <= 4; ++d) {                                     // r(0x10 + d) = (n ? t1 : 0.125) * r10
+        prog[0x20 + d] = B(0x16, 2) | B(0x14, 2) | B(0x18, 3) | B(0x0b, 0x10) | B(0x38, 1) | B(0x30, 0x10 + d) | NOD;
+        cst[0x20 + d] = 0x1000;
+    }
+    G(p, 0x40f, 0);
+    for (unsigned pc = 0; pc != 0x180; ++pc) {
+        G(p, 0x44e, unsigned(prog[pc] >> 48)); G(p, 0x44f, unsigned(prog[pc] >> 32) & 0xffff);
+        G(p, 0x48e, unsigned(prog[pc] >> 16) & 0xffff); G(p, 0x48f, unsigned(prog[pc]) & 0xffff);
+        W(p, pc / 6, 0x21 + 2 * (pc % 6), cst[pc]);
+    }
+    p.run_samples(4000);                                                     // long enough for the JIT to take over too
+    const fs::path f = fs::temp_directory_path() / "swp_tests_meg_dump.txt";
+    p.dump_meg(f.string());
+    std::ifstream in(f);
+    std::array<long, 0x80> r{};
+    for (std::string tag; in >> tag;) {
+        if (tag == "r") { unsigned i = 0; long v = 0; in >> std::hex >> i >> std::dec >> v; if (i < r.size()) r[i] = v; }
+        else in.ignore(1 << 20, '\n');
+    }
+    std::error_code ec; fs::remove(f, ec); fs::remove(fs::path(f.string() + ".ram"), ec);
+    CHECK_EQ(r[0x10], 0x400000L);
+    CHECK_EQ(r[0x11], 0x080000L);   // one step after the negative latch: still the positive sign
+    CHECK_EQ(r[0x12], 0x080000L);   // two steps after
+    CHECK_EQ(r[0x13], 0x100000L);   // three steps after: the negative sign
+    CHECK_EQ(r[0x14], 0x100000L);
+}
+
+// RS7000 patch 16 (docs/PEG.md): slot 0x0B bit 15 runs the pitch EG four times faster. PEG ATTACK 20 on the RS7000
+// (rate 0xA3) climbs from -170 (-199 cents) to 0 in about 89 ms, as on the owner's unit; without bit 15 (0x23) the
+// same rate takes four times as long, as S-MU2000 tuned it on MU2000 voices.
+static void t_peg_rate_range() {
+    auto ramp = [](unsigned rate) {
+        Swp30Port p;
+        p.set_wave_rom(sine_rom());
+        setup_voice(p, 0, 64);
+        W(p, 0, 0x10, 0x3F56); W(p, 0, 0x0b, rate);           // the start level, written before the key-on
+        key_on(p, 1);
+        W(p, 0, 0x10, 0x0000);                                 // target 0
+        for (int n = 1; n <= 44100 * 2; ++n) {
+            p.run_samples(1);
+            G(p, 0x4E, 0x400);
+            if (p.read(0x4F * 2, 2) & 0x4000) return n;
+        }
+        return -1;
+    };
+    const int fast = ramp(0xA300), slow = ramp(0x2300);
+    CHECK(fast > 3700 && fast < 4200);                         // 89 ms
+    CHECK(slow > 4 * 3700 && slow < 4 * 4200);
+}
+
 int main() {
     struct T { const char* n; std::function<void()> f; } tests[] = {
         {"registers", t_registers}, {"time & silence", t_time_and_silence}, {"synthetic voice", t_voice},
-        {"wave ROM loading", t_wave_rom_loading}, {"big-endian wave image", t_wave_image_be}, {"sample-accurate register timing", t_sync_on_access}, {"write wait states", t_write_wait}, {"time grid", t_time_grid}, {"sample memory", t_sample_memory}, {"SMI and the RAM-size probe", t_smi_probe}, {"reset line", t_reset_line}, {"period counter 0x30F", t_period_counter}, {"sine table", t_sintab}, {"bus window", t_bus}, {"AIEB2 expansion board", t_aieb2}, {"IC57 wave-memory port", t_ssi}, {"IC57 recording", t_ssi_record}, {"voice EQ section", t_voice_eq}, {"filter headroom", t_filter_headroom}, {"filter modes 3/7/b/f", t_filter_parallel_modes}, {"pitch EG readback", t_peg_readback}, {"LFO rate and filter depth", t_filter_lfo}, {"render thread: identical output", t_threaded},
+        {"wave ROM loading", t_wave_rom_loading}, {"big-endian wave image", t_wave_image_be}, {"sample-accurate register timing", t_sync_on_access}, {"write wait states", t_write_wait}, {"time grid", t_time_grid}, {"sample memory", t_sample_memory}, {"SMI and the RAM-size probe", t_smi_probe}, {"reset line", t_reset_line}, {"period counter 0x30F", t_period_counter}, {"sine table", t_sintab}, {"bus window", t_bus}, {"AIEB2 expansion board", t_aieb2}, {"IC57 wave-memory port", t_ssi}, {"IC57 recording", t_ssi_record}, {"voice EQ section", t_voice_eq}, {"filter headroom", t_filter_headroom}, {"filter modes 3/7/b/f", t_filter_parallel_modes}, {"pitch EG readback", t_peg_readback}, {"pitch EG rate range bit", t_peg_rate_range}, {"LFO rate and filter depth", t_filter_lfo}, {"render thread: identical output", t_threaded}, {"output headroom", t_output_headroom}, {"MEG conditional multiplier source", t_meg_conditional_source},
     };
     for (auto& t : tests) {
         const int before = g_fail;

@@ -14,9 +14,9 @@ measurement behind it. To see them:
 
 | File | Status |
 |---|---|
-| `swp30_jit.cpp` (MEG effects-DSP JIT) | unchanged |
-| `swp30.cpp` | patched: sound (1-8), build and debug (12-13) |
-| `swp30.h` | patched: declarations for 1 and 7, memory interface (9-11) |
+| `swp30_jit.cpp` (MEG effects-DSP JIT) | patched: 14 |
+| `swp30.cpp` | patched: sound (1-8, 14, 16), build and debug (12-13, 15) |
+| `swp30.h` | patched: declarations for 1, 7 and 14, memory interface (9-11) |
 
 ## What the base already contains: tarboh's changes to MAME's `swp30`
 
@@ -191,6 +191,40 @@ distortion and clicks.
 starts the new voice from it (RAM `0x8C1798A2`). With two's complement, an offset of 0 came back as −8 octaves, and
 the note turned into noise.
 
+### 16. Pitch EG: slot 0x0B bit 15 is a ×4 speed bit
+
+**Upstream (S-MU2000):** the pitch EG steps through the volume EG's table 16 steps down (a quarter of the speed),
+tuned on MU2000 voices.
+
+**Now:** with bit 15 of slot 0x0B set, the table is used as it is (four times faster); without it, 16 steps down as
+before. OS V1.22 sets bit 15 on every pitch-EG rate it writes (`0xC8xx`, `0xBBxx`, `0xA3xx`, `0x8Bxx`, `0x80xx`,
+`0xFFxx`).
+
+**Measured** (owner's RS7000 resampling, TriSineA, PEG ATTACK 0 / 10 / 20 / 30 / 63 = rates `0x48` / `0x3B` /
+`0x23` / `0x0B` / `0x00`, start -199 cents): the climbs take about 11 / 89 / 711 / 1962 ms, and the ten pitch curves
+(C1 and C3 at each setting) match within 0.3 cents rms, from 53 cents with 16 steps down. RS7007 `docs/PEG.md`.
+
+**Open:** whether the MU2000's OS writes bit 15 too. If it does, S-MU2000's -16 would want a second look.
+
+## Effects DSP (MEG)
+
+14. **The multiplier's conditional first input sees the sign three steps late.** tarboh's item 29 makes m1 source 2
+    take t when the last flag-latching step (bit 0x20) was negative and the constant otherwise, with the sign
+    visible on the next step, as his branches (item 11) use it. MULTI COMP needs it three steps late, as the register
+    files are written: its MID envelope chooses attack or release two steps after the HIGH band's comparison, so
+    with the immediate sign the MID band followed the HIGH band's level and hardly compressed.
+    * **Now:** `decode_program()` resolves, for each source-2 step, the latching step it reads (the latest one at
+      least three steps back, wrapping to the previous sample); each latching step stores its sign in
+      `m_meg_flag_hist`. Branches still use the immediate sign: D-FILTER and LO-FI branch two steps after a latch.
+    * **All three paths:** `step()`, `run_program()` and both JIT backends (x86-64, AArch64). The JIT check
+      (`SMU2000_MEG_JIT_CHECK=1`) compares the history too.
+    * **Measured** (owner's RS7000, OS V1.22, analog outputs; RS7007 `docs/MULTI_COMP.md`): the CLIPTEST, CLIPPANL
+      and CLIPBAND takes through MULTI COMP agree within 0.2-0.6 dB rms, from 3.4 / 2.8 dB rms at threshold -10 / 0;
+      CLIPREL's gain recovery (0.37 dB rms) rules out testing the sign of the multiplied value instead.
+    * On the RS7000 only MULTI COMP uses source 2 (all eight master effect types checked); on the MU2000 too
+      (tarboh's item 29). A program that skips a latching step with a branch and then reads source 2 would see that
+      step's previous sign; none does.
+
 ## Memory interface (`swp30.h`)
 
 9. **`set_sample_ram_at(base, word_base, bytes)`:** sample RAM at a word address the caller chooses. Upstream's
@@ -211,6 +245,9 @@ the note turned into noise.
     * `WTRACE_LEN` sets the length of the `WTRACE` register-trace window (it was fixed at 30000 samples).
     * `SWP_WLOG` logs each wave-memory access session.
     * `<cmath>` and `<cstdlib>` are included.
+15. **`dump_meg` writes the registers and the reverb RAM:** after the program, constants, map and mixer, the r, m
+    and t registers, and the reverb RAM as raw 16-bit words to `PATH.ram` (RS7007 `tools/meg_dis.py`,
+    `tools/meg_sim.cpp`).
 
 ---
 
@@ -220,9 +257,9 @@ the note turned into noise.
 2. Reapply the patches above to copies in `src/mame/sound/`. Start from the diffs of the current files, since every
    change is marked `RS7000 patch`.
 3. Rebuild. `swp_tests` must stay green; it covers filter headroom, pitch EG readback, LFO rate and filter depth, and
-   the big-endian wave image. Set `SMU2000_MEG_JIT=0` to test the interpreter path as well.
+   the big-endian wave image, and the MEG's conditional multiplier source (14) and the pitch EG's speed bit (16). Set `SMU2000_MEG_JIT=0` to test the interpreter path as well.
 
-Changes 1–8 change the sound and are candidates to offer upstream. Check them against MU2000 voices first, especially
+Changes 1–8, 14 and 16 change the sound and are candidates to offer upstream. Check them against MU2000 voices first, especially
 1 and 5.
 
 More detail: `docs/FILTERS.md`, `docs/SWP30_MEMORY.md`, `docs/S-MU2000_COMPARISON.md`, and README_STATUS.md

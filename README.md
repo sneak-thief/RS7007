@@ -146,6 +146,9 @@ The same with the browser panel: replace `--panel-native` with
   * MASTER VOLUME scales the live outputs.
   * `--limiter` starts with the true-peak limiter on.
 * **Recording:** `--swp-wav out.wav` records the chip's output (before MASTER VOLUME).
+* **Level:** the outputs have the RS7000's analog headroom: 6 dB above a resampled sample's full scale, so a mix that
+  clips when resampled stays clean on the outputs, as on the unit (`docs/OUTPUT_LEVEL.md`; since 2026-11-02 the
+  outputs are 6 dB quieter than before).
 * **Sampling input:** `--audio-in SOURCE` feeds the SAMPLING INPUT (sample with SOURCE = A/D INPUT):
   `pulse[:SOURCE]` or `cmd:COMMAND` on Linux / WSL2, `wasapi[:NAME]` or `wasapi-loopback[:NAME]` (what an output
   plays) on Windows, `wav:FILE[,loop]` or `sine:HZ[,DB[,L|R]]` anywhere. `--audio-in-gain DB` is the INPUT knob,

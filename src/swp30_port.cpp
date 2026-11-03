@@ -353,17 +353,21 @@ void Swp30Port::run_one() {
         for (int i = 0; i < 16; ++i) impl_->chip.set_meli(i, meli[i]);
     }
     impl_->chip.run_sample(l, r);                         // DAC scale: +-0x20000 (18 bit)
-    // RS7000 patch: 16-bit output = DAC value >> 1 (it was >> 2).  The owner's resamplings of the same pattern on the
-    // unit and the emulator (TriSineA C2 / C3 / C5, filter, effects and EQ off) differ by exactly 6.0 dB at every note;
-    // the gain belongs after the voices' filters (their 24-bit clip already matches the unit's against the output),
-    // so it is applied where the core's output becomes 16-bit: here, MELO -> 16 bit (resampling) and the AIEB2.
-    const auto cv = [](s32 v) { return int16_t(std::clamp<s32>(v >> 1, -32768, 32767)); };
-    int16_t a = cv(l), b = cv(r);
-    xs_.peak = std::max<uint64_t>(xs_.peak, std::max(std::abs(int(a)), std::abs(int(b))));
+    // RS7000 levels (docs/FILTERS.md "Output level", docs/OUTPUT_LEVEL.md):
+    //  * resampling: a 16-bit sample = DAC value >> 1 (MELO >> 5 in IC57): the owner's resamplings on the unit and the
+    //    emulator then agree within 0.1 dB (2026-10-18), and flat-top at the same samples (2026-11-02, CLIPTEST);
+    //  * the outputs: DAC value >> 2, 6 dB lower: the unit's analog outputs carry the same signal with 6 dB more room
+    //    (CLIPTEST recorded from the outputs stays clean up to +5 dB on the resampling scale).  Until 2026-11-02 the
+    //    outputs used the resampling scale and clipped 6 dB too early (chords, MULTI COMP's make-up gain).
+    // on_frame sees the frame on the resampling scale, unclamped; the output is that >> kOutputShift.
+    int32_t a = l >> 1, b = r >> 1;
     if (on_frame) on_frame(a, b);
+    const auto out = [](int32_t v) { return int16_t(std::clamp<int32_t>(v >> kOutputShift, -32768, 32767)); };
+    const int16_t oa = out(a), ob = out(b);
+    xs_.peak = std::max<uint64_t>(xs_.peak, std::max(std::abs(int(oa)), std::abs(int(ob))));
     for (int i = 0; i < 16; ++i) { const int32_t m = std::abs(impl_->chip.melo(i)); if (m > xs_.melo_peak[i]) xs_.melo_peak[i] = m; }
     ++xs_.samples;
-    push_frame(a, b);
+    push_frame(oa, ob);
     if (on_sample) on_sample();
 }
 

@@ -42,8 +42,8 @@
 // the OS copies sample data into the SWP30's sample DRAM when it loads anything with samples; --no-slave-open puts the
 // plain CS5 latch there instead.  --ssi-trace N prints the first N transfers, --ssi-drop discards the data (debugging).
 // --enc K+@START / K-@START turns encoder K (0..3, left to right) one step at an instruction count, like --key.
-// --swp-tail N prints the last N SWP30 register accesses at exit; --swp-dump-meg F writes the MEG program, constants
-// and mixer routing at exit; --dump-wave-ram F writes the first 8 MB of the sample DRAM (16-bit little-endian samples; --dump-wave-ram-mb N:
+// --swp-tail N prints the last N SWP30 register accesses at exit; --swp-dump-meg F writes the MEG program, constants,
+// mixer routing and registers at exit, and the reverb RAM to F.ram (tools/meg_dis.py, docs/MULTI_COMP.md); --dump-wave-ram F writes the first 8 MB of the sample DRAM (16-bit little-endian samples; --dump-wave-ram-mb N:
 // the first N MB, up to 64).
 //
 // Real dumps: `--cold flash.bin` (IC37 + IC79 concatenated, 4 MB) starts at the reset vector 0xA0000000 and lets the
@@ -112,6 +112,8 @@
 // the page's Web MIDI ports are connected too: what the page sends goes to MIDI IN, OUT A / OUT B go to the page.
 // --panel-native (or --window) opens the front panel in its own window instead of (or as well as) the browser page
 // (SDL2; include/rs7000lcd/native_panel.hpp; closing the window ends the run like Ctrl-C).
+// --midi-thru-a connects MIDI OUT A to MIDI IN, as a cable does (with UTILITY > TG PARAM OUT = OUT A, the internal
+// sequencer's system exclusive then reaches the tone generator, docs/PEG.md).
 // --midi-in-port / --midi-out-a-port / --midi-out-b-port connect MIDI IN / OUT A / OUT B to the computer's MIDI ports
 // (Windows: its MIDI devices; Linux: ALSA raw MIDI /dev/snd/midiC*D*), chosen by number or part of the name as
 // --midi-list prints them (include/rs7000lcd/midi_ports.hpp).
@@ -319,6 +321,7 @@ int main(int argc, char** argv) {
     double battery_volts = 3.1;
     uint32_t swp_write_wait = 0;   // --swp-wave-le: the image is already little-endian 32-bit words (default: rs7kdump's big-endian words)
     std::string midi_in, midi_out_a, midi_out_b;
+    bool midi_thru_a = false;                                  // --midi-thru-a: a cable from MIDI OUT A to MIDI IN
     std::vector<uint32_t> breaks;
     std::string card_path, card_layout = "mbr", card_export, card_save;
     int card_mb = 16, card_trace = 0, ptc_log = 0;
@@ -398,6 +401,7 @@ int main(int argc, char** argv) {
         else if (a == "--swp-simm" && i + 1 < argc) swp_simm_mb = std::atoi(argv[++i]);
         else if (a == "--midi-in" && i + 1 < argc) midi_in = argv[++i];
         else if (a == "--midi-out-a" && i + 1 < argc) midi_out_a = argv[++i];
+        else if (a == "--midi-thru-a") midi_thru_a = true;
         else if (a == "--midi-out-b" && i + 1 < argc) midi_out_b = argv[++i];
         else if (a == "--swp-wav" && i + 1 < argc) swp_wav = argv[++i];
         else if (a == "--swp-trace" && i + 1 < argc) swp_trace = std::atoi(argv[++i]);
@@ -471,7 +475,7 @@ int main(int argc, char** argv) {
         else if (a == "--ssi-drop") ssi_drop = true;                                     // debugging: IC57 discards sample data
         else if (a == "--dump-wave-ram-mb" && i + 1 < argc) dump_wave_ram_mb = std::max(1, std::min(64, std::atoi(argv[++i])));
         else if (a == "--dump-wave-ram" && i + 1 < argc) dump_wave_ram = argv[++i];     // first 8 MB of the sample DRAM at exit (16-bit samples, little-endian)
-        else if (a == "--swp-dump-meg" && i + 1 < argc) swp_dump_meg = argv[++i];        // MEG program + mixer routing at exit
+        else if (a == "--swp-dump-meg" && i + 1 < argc) swp_dump_meg = argv[++i];        // MEG program, mixer routing, registers (+ F.ram) at exit
         else if (a == "--pc-log" && i + 1 < argc) pc_logs.push_back(uint32_t(std::stoul(argv[++i], nullptr, 16)));
         else if (a == "--pc-log-max" && i + 1 < argc) pc_log_max = std::atoi(argv[++i]);
         else if (a == "--spc-ints" && i + 1 < argc) { spc_ints = uint8_t(std::stoul(argv[++i], nullptr, 16)); spc_legacy = true; }
@@ -657,6 +661,7 @@ int main(int argc, char** argv) {
     auto midi_tx = [&](unsigned p, uint8_t b) {
         const double emu = onchip.scif[p].time_ns();
         (p ? midi_b : midi_a).push_back(b);
+        if (p == 0 && midi_thru_a) onchip.scif[0].feed_rx(b);   // the cable: each byte arrives as it finishes leaving
         if (midi_page) midi_page->midi_out(p, b, emu);
         const bool to_port = !midi_ports.output_name(p).empty();
         if (to_port && midi_sched_live && emu_wall.ready()) {
@@ -799,15 +804,14 @@ int main(int argc, char** argv) {
             std::string err;
             if (!aieb2.open_wav(aieb2_wav, &err)) { std::fprintf(stderr, "aieb2: %s\n", err.c_str()); return 1; }
         }
-        swp.on_frame = [&](int16_t& l, int16_t& r) {
+        swp.on_frame = [&](int32_t& l, int32_t& r) {
             int32_t m[16];
             for (int i = 0; i < 16; ++i) m[i] = swp.melo(i);
             int16_t o[rs7000swp::Aieb2::kChannels];
             aieb2.sample(m, o);
-            if (aieb2.monitor) {
-                const auto sat = [](int v) { return int16_t(v > 32767 ? 32767 : v < -32768 ? -32768 : v); };
-                l = sat(l + o[0] + o[2] + o[4]);
-                r = sat(r + o[1] + o[3] + o[5]);
+            if (aieb2.monitor) {                           // (the frame is on the resampling scale, as the AIEB2's 16 bits)
+                l += o[0] + o[2] + o[4];
+                r += o[1] + o[3] + o[5];
             }
         };
         std::printf("aieb2: I/O expansion board installed (AS1-AS6, DIGITAL/OPTICAL OUT%s%s%s)\n",
@@ -848,16 +852,14 @@ int main(int argc, char** argv) {
     {                                                          // IC57 records MELO 0/1 (A/D input or resampling)
         auto prev = swp.on_frame;
         const bool monitor = audio_in_monitor;
-        swp.on_frame = [&ssi, &swp, prev, monitor](int16_t& l, int16_t& r) {
+        swp.on_frame = [&ssi, &swp, prev, monitor](int32_t& l, int32_t& r) {
             if (prev) prev(l, r);
-            const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v >> 5, -32768, 32767)); };
-            const int16_t m0 = sat(swp.melo(0)), m1 = sat(swp.melo(1));
-            if (ssi.resampling()) { l = m0; r = m1; }      // the mix comes out on MELO 0/1 (16-bit << 5) through IC57
-            else if (monitor && ssi.ad_input()) {          // the A/D input as the OS routed it, added to the outputs [?]
-                l = int16_t(std::clamp<int32_t>(int32_t(l) + m0, -32768, 32767));
-                r = int16_t(std::clamp<int32_t>(int32_t(r) + m1, -32768, 32767));
-            }
-            ssi.record_frame(m0, m1);
+            // MELO 0/1 on the resampling scale (16-bit << 5): unclamped for the outputs, 16-bit for the recorder
+            const int32_t w0 = swp.melo(0) >> 5, w1 = swp.melo(1) >> 5;
+            const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v, -32768, 32767)); };
+            if (ssi.resampling()) { l = w0; r = w1; }      // the mix comes out on MELO 0/1 through IC57
+            else if (monitor && ssi.ad_input()) { l += w0; r += w1; }   // the A/D input as the OS routed it [?]
+            ssi.record_frame(sat(w0), sat(w1));
         };
     }
     if (swp_thread < 0) {
