@@ -3,6 +3,8 @@
 
 namespace rs7000lcd {
 
+int run_with_window_thread(int (*fn)(int, char**), int argc, char** argv) { return fn(argc, argv); }
+
 NativePanel::NativePanel(Panel& panel) : panel_(panel) {}
 NativePanel::~NativePanel() = default;
 bool NativePanel::start(std::string* err) {
