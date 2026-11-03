@@ -369,6 +369,9 @@ static KeyRouter* g_keys = [KeyRouter new];
     if (!audio_start(&why)) { self.label.text = [NSString stringWithFormat:@"Audio: %@", why]; return; }
     midi_start();
     WKWebViewConfiguration* cfg = [WKWebViewConfiguration new];
+    // No text selection, loupe or callout: a double tap and hold on a key otherwise brings up WebKit's magnifier (the
+    // page's user-select: none does not stop it).  Text fields still take typing.
+    if (@available(iOS 14.5, *)) cfg.preferences.textInteractionEnabled = NO;
     // The panel is an instrument, not a document: no pinch or double-tap zoom, no selection callouts.
     NSString* nozoom = @"document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});"
                         "document.addEventListener('gesturechange', e => e.preventDefault(), {passive: false});"
