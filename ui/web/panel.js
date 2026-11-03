@@ -31,6 +31,7 @@
   function faceSet(id, cls, on) {
     if (faceEl[id]) faceEl[id].classList.toggle(cls, on);
     svg.querySelectorAll('[data-faceart="' + id + '"]').forEach((p) => p.classList.toggle(cls, on));
+    svg.querySelectorAll('[data-press="' + id + '"]').forEach((p) => p.classList.toggle(cls, on));   // its shadow and shading (satin)
   }
 
   // ---------------------------------------------------------------------------------------------- event bus + log
@@ -423,7 +424,17 @@ registerProcessor('rs7000-player', RS7000Player);`;
   const norm = (a) => ((a % 360) + 540) % 360 - 180;
   function setPointer(g, drawnDeg, deg) {
     const cx = +g.dataset.cx, cy = +g.dataset.cy;
-    g.setAttribute('transform', `rotate(${norm(drawnDeg - deg).toFixed(2)} ${cx} ${cy})`);
+    const t = `rotate(${norm(drawnDeg - deg).toFixed(2)} ${cx} ${cy})`;
+    g.setAttribute('transform', t);
+    const body = document.getElementById('kb-' + g.id.slice(4));        // the knob itself turns with its pointer
+    if (body) knobFrame(body, norm(drawnDeg - deg));
+  }
+  // A knob is a picture (build_ui.py, KNOB_STRIP): one notch period (22.5 deg) in 16 frames side by side; it shows the
+  // frame for its angle, so the notches turn and the light and the shadow stay where they are.
+  function knobFrame(body, rotDeg) {
+    const box = body.viewBox.baseVal.width, step = 360 / 16;
+    const frame = Math.round((((rotDeg % step) + step) % step) / step * 16) % 16;
+    body.firstElementChild.setAttribute('x', String(-frame * box));
   }
   function knobParam(k) {
     const p = k.param; if (!p) return k.label;
@@ -478,12 +489,18 @@ registerProcessor('rs7000-player', RS7000Player);`;
 
   // ---------------------------------------------------------------------------------------------- encoders, pads, card
   const encCount = [0, 0, 0, 0], encAngle = [0, 0, 0, 0];
+  // How far the picture turns per detent: a third of the knob's notch spacing (22.5 deg), at once.  A turn of more than
+  // half the spacing reads as a smaller turn backwards (the wagon-wheel effect): the hardware's 15 deg looked like a
+  // 7.5 deg step back, so the encoders seemed to rock instead of turning.
+  const ENC_DEG = 7.5;
   // d = any number of detents; the emulator queues them, so none is lost however fast they come
   function encStep(k, d) {
     if (!d) return;
-    encCount[k] += d; encAngle[k] += d * 15;
+    encCount[k] += d; encAngle[k] += d * ENC_DEG;
     const g = $('#encm-' + k);
     g.setAttribute('transform', `rotate(${encAngle[k] % 360} ${g.dataset.cx} ${g.dataset.cy})`);
+    const body = document.getElementById('kb-enc' + (k + 1));             // and the encoder's top with its mark
+    if (body) knobFrame(body, encAngle[k]);
     for (let left = d; left !== 0;) { const n = Math.max(-64, Math.min(64, left)); send({ t: 'enc', k, d: n }); left -= n; }
   }
   // Encoder gestures (see the hint under the panel):
@@ -970,7 +987,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
   // drawn about 10 % larger than with them.
   // A screen with height to spare (a 13-inch iPad, wider panel than screen) gets more of the panel above and below, up to
   // FULL_MAX_TOP / FULL_MAX_BOTTOM, rather than bars.
-  const FULL_TOP = 226, FULL_BOTTOM = 682, FULL_MAX_TOP = 200, FULL_MAX_BOTTOM = 701.5;
+  const FULL_TOP = 223.5, FULL_BOTTOM = 682, FULL_MAX_TOP = 200, FULL_MAX_BOTTOM = 701.5;
   function fitPanel() {
     const wrap = $('#wrap'); if (!wrap) return;
     const col = wrap.parentElement;
@@ -1017,6 +1034,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
   $('#btn-full').onclick = () => setFull(!document.body.classList.contains('full'));
   // The iPad app starts in full screen unless it was left; a browser starts as it was left.
   const inApp = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rs7kfocus);
+  document.body.classList.toggle('in-app', inApp);                          // (the app is always connected: no status dot)
   try { const v = localStorage.getItem('rs7000.full'); if (v === '1' || (v === null && inApp)) setFull(true); } catch (e) { if (inApp) setFull(true); }
   window.addEventListener('resize', fitPanel);
   if (window.ResizeObserver) new ResizeObserver(fitPanel).observe(document.body);

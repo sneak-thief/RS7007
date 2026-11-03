@@ -57,6 +57,7 @@ namespace rs7000lcd {
 namespace native_assets {
 extern const unsigned char panel_svg_z[]; extern const size_t panel_svg_z_size;
 extern const unsigned char font_ttf_z[]; extern const size_t font_ttf_z_size;
+extern const unsigned char knob_strip_png[]; extern const size_t knob_strip_png_size;
 extern const char index_json[];
 }  // namespace native_assets
 
@@ -142,6 +143,12 @@ struct NativePanel::Gui {
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
     SDL_Texture *base = nullptr, *lcd = nullptr, *disc = nullptr, *bar = nullptr, *ring = nullptr;
+    // The knobs (and the effect selector and the encoders) are pictures, as on the page: a strip of KNOB_FRAMES frames over
+    // one notch period (ui/knob_render.py); each shows the frame for its angle, so the notches turn and the light stays.
+    SDL_Texture* knob_tex = nullptr;
+    int knob_frames = 16, knob_fw = 0, knob_fh = 0;
+    struct KnobPic { std::string id; double x, y, w, h; };
+    std::vector<KnobPic> knob_pics;
     float ui = 1;                                     // display scale (DPI / 96)
 
     // ---- geometry (panel units = the SVG viewBox) ----
@@ -210,7 +217,7 @@ struct NativePanel::Gui {
     int fx_pos = 0;
     int mfx_saved[4] = {-1, -1, -1, -1};             // MASTER EFFECT 1..4 (slots 6, 14, 22, 7) from the settings file, raw
     bool restoring(int slot) const { static const int s[4] = {6, 14, 22, 7}; for (int i = 0; i < 4; ++i) if (s[i] == slot) return mfx_saved[i] >= 0; return false; }
-    int enc_angle[4] = {};
+    double enc_angle[4] = {};                            // degrees: 7.5 per detent (a third of the knob's notch spacing)
     int pad_down[2] = {0, 0};                         // reason, 0 = up
     int pad_vel = 100;
     uint16_t leds[Panel::kLedGroups] = {};
@@ -480,6 +487,23 @@ struct NativePanel::Gui {
         bar = make_sprite(32, [](float, float y) { return 16.f - std::fabs(y - 16) + 0.5f; });
         ring = make_sprite(128, [](float x, float y) { const float d = std::fabs(std::hypot(x - 64, y - 64) - 61.5f); return 2.5f - d; });
         knob_v.assign(knobs.size(), 0);
+        knob_frames = int(num(j.get("knob_frames"), 16));
+        if (const Json* kp = j.get("knob_pics"); kp && kp->type == Json::Type::Array)
+            for (const Json& k : kp->arr) knob_pics.push_back(KnobPic{str(k.get("id")), num(k.get("x")), num(k.get("y")), num(k.get("w")), num(k.get("h"))});
+        {
+            int w = 0, h = 0, ch = 0;
+            unsigned char* px = stbi_load_from_memory(native_assets::knob_strip_png, int(native_assets::knob_strip_png_size), &w, &h, &ch, 4);
+            if (px) {
+                knob_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
+                if (knob_tex) {
+                    SDL_UpdateTexture(knob_tex, nullptr, px, w * 4);
+                    SDL_SetTextureBlendMode(knob_tex, SDL_BLENDMODE_BLEND);
+                    SDL_SetTextureScaleMode(knob_tex, SDL_ScaleModeBest);
+                }
+                knob_fw = w / std::max(1, knob_frames); knob_fh = h;
+                stbi_image_free(px);
+            }
+        }
         for (size_t i = 0; i < knobs.size(); ++i) knob_v[i] = knobs[i].value;
         return true;
     }
@@ -599,7 +623,7 @@ struct NativePanel::Gui {
     }
     void enc_turn(int k, int d) {
         if (!d) return;
-        enc_angle[k] = ((enc_angle[k] + d * 15) % 360 + 360) % 360;
+        enc_angle[k] = std::fmod(std::fmod(enc_angle[k] + d * 7.5, 360) + 360, 360);
         for (int left = d; left != 0;) { const int n = std::clamp(left, -64, 64); np.push({Event::Enc, k, n}); left -= n; }
         enc_show(k, d);
         dirty = true;
@@ -955,6 +979,22 @@ struct NativePanel::Gui {
             if (h.kind == Pad && pad_down[h.n]) { auto it = face_patch.find(h.id); if (it != face_patch.end()) patch(it->second); }
         }
         if (card_in) patch(card_patch);
+        // the knobs' pictures, each at the frame for its angle (as the page's knobFrame)
+        if (knob_tex)
+            for (const KnobPic& kp : knob_pics) {
+                double rotd = 0;
+                if (kp.id.rfind("enc", 0) == 0) rotd = enc_angle[std::clamp(kp.id[3] - '1', 0, 3)];
+                else if (kp.id == "fx_type") { if (auto it = ptrs.find(kp.id); it != ptrs.end()) rotd = norm_deg(it->second.ang - (sel.ang0 - fx_pos * sel.step)); }
+                else if (auto ki = knob_idx.find(kp.id); ki != knob_idx.end()) {
+                    if (auto it = ptrs.find(kp.id); it != ptrs.end())
+                        rotd = norm_deg(it->second.ang - (pot_min + (pot_max - pot_min) * knob_v[size_t(ki->second)]));
+                }
+                const double step = 360.0 / 16;                   // the notch period
+                const int fr = int(std::lround(std::fmod(std::fmod(rotd, step) + step, step) / step * knob_frames)) % knob_frames;
+                SDL_Rect src{fr * knob_fw, 0, knob_fw, knob_fh};
+                SDL_FRect dst{sx(kp.x), sy(kp.y), su(kp.w), su(kp.h)};
+                SDL_RenderCopyF(ren, knob_tex, &src, &dst);
+            }
         // knob pointers, selector, encoder marks
         for (size_t i = 0; i < knobs.size(); ++i) {
             auto it = ptrs.find(knobs[i].id);
@@ -1374,7 +1414,7 @@ struct NativePanel::Gui {
             if (!win_max) SDL_GetWindowSize(win, &win_w, &win_h);
             save_settings();
         }
-        for (SDL_Texture* t : {base, lcd, disc, bar, ring}) if (t) SDL_DestroyTexture(t);
+        for (SDL_Texture* t : {base, lcd, disc, bar, ring, knob_tex}) if (t) SDL_DestroyTexture(t);
         for (State& st : states) if (st.tex) SDL_DestroyTexture(st.tex);
         for (auto& f : faces) if (f.second.tex) SDL_DestroyTexture(f.second.tex);
         if (ren) SDL_DestroyRenderer(ren);
