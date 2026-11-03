@@ -70,7 +70,10 @@
   const link = { ws: null, open: false };
   const statusEl = $('#status'), statusText = $('#status-text');
   // The toolbar shows Connected / Disconnected (Connecting... while it tries); the details are in the tooltip.
-  function setStatus(state, text, detail) { statusEl.dataset.state = state; statusText.textContent = text; statusEl.title = detail || text; }
+  function setStatus(state, text, detail) {
+    statusEl.dataset.state = state; statusText.textContent = text; statusEl.title = detail || text;
+    const h = $('#bar-handle'); if (h) { h.dataset.state = state; h.title = text; }
+  }
   // MIDI made only of clock / active-sensing bytes is not logged (it would fill the log several times a second)
   const quietMidi = (m) => (m.t === 'midi' && Array.isArray(m.b) && m.b.every((x) => x >= 0xF8)) || m.t === 'proll_pos';   // (not logged)
   function send(m) {
@@ -553,6 +556,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
   let cardIn = false;
   function setCard(v, quiet) {
     cardIn = v; $('#card').classList.toggle('in', v);
+    const b = $('#btn-card'); b.setAttribute('aria-pressed', v); b.textContent = v ? 'Card in' : 'Card out';
     if (!quiet) send({ t: 'card', inserted: v });
   }
 
@@ -585,7 +589,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
       const now = performance.now();                                        // double press = back to the drawn position
       if (lastKnobDown.id === id && now - lastKnobDown.t < 400) { const k = knobById[id]; setKnob(id, k.value); saveKnobs(); lastKnobDown.t = 0; d.kind = 'none'; showReadout(k.x, k.y - 10, knobText(k), 1200); return; }
       lastKnobDown.id = id; lastKnobDown.t = now;
-      d.v0 = knobState[id]; el.classList.add('drag');
+      el.classList.add('drag');
       showReadout(knobById[id].x, knobById[id].y - 10, knobText(knobById[id]), 1500);
     } else if (kind === 'enc') {
       el.classList.add('drag');
@@ -612,9 +616,13 @@ registerProcessor('rs7000-player', RS7000Player);`;
     const d = drags.get(e.pointerId); if (!d) return;
     const dy = d.y - e.clientY, dx = e.clientX - d.x;
     if (d.kind === 'knob') {
-      // up or right = up, along whichever axis the drag has moved further (a finger rarely moves straight)
+      // Horizontal + vertical drag (JUCE's RotaryHorizontalVerticalDrag, as the encoders here): every move adds its
+      // rightward and upward parts, so a drag can change direction without the value jumping (it used to follow
+      // whichever axis had moved further from the start, and jumped when that changed).  170 px = the whole range.
       const range = e.altKey ? 900 : 170;                                 // Alt = fine
-      setKnob(d.id, d.v0 + (Math.abs(dx) > Math.abs(dy) ? dx : dy) / range);
+      const mx = e.clientX - (d.kx ?? d.x), my = (d.ky ?? d.y) - e.clientY;
+      d.kx = e.clientX; d.ky = e.clientY;
+      setKnob(d.id, knobState[d.id] + (mx + my) / range);
       showReadout(knobById[d.id].x, knobById[d.id].y - 10, knobText(knobById[d.id]), 1500);
     } else if (d.kind === 'enc') {
       let steps = 0;
@@ -956,8 +964,13 @@ registerProcessor('rs7000-player', RS7000Player);`;
   // The whole panel stays on screen: its width is capped so that its height (set by its aspect ratio) fits in the
   // window.  Without this a wide window (an iPad in landscape with the hardware view hidden) pushes the bottom rows of
   // keys off the screen.
-  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): all of it but a sliver of the case edge.
-  const FULL_TOP = 200, FULL_BOTTOM = 701.5;
+  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): from the MASTER EFFECT / SAMPLING bars down to
+  // the TRANSPOSE(-) / (+) print under the track keys.  The toolbar strip above and the card slot below are left out (the
+  // toolbar folds into #bar-handle, the card is its Card button; TRACK SELECT sits beside MUTE/SOLO), so the panel is
+  // drawn about 10 % larger than with them.
+  // A screen with height to spare (a 13-inch iPad, wider panel than screen) gets more of the panel above and below, up to
+  // FULL_MAX_TOP / FULL_MAX_BOTTOM, rather than bars.
+  const FULL_TOP = 226, FULL_BOTTOM = 682, FULL_MAX_TOP = 200, FULL_MAX_BOTTOM = 701.5;
   function fitPanel() {
     const wrap = $('#wrap'); if (!wrap) return;
     const col = wrap.parentElement;
@@ -965,8 +978,12 @@ registerProcessor('rs7000-player', RS7000Player);`;
     if (!vw || !vh) return;
     if (document.body.classList.contains('full')) {
       const vb = svg.viewBox.baseVal;
-      const top = FULL_TOP - vb.y, shown = FULL_BOTTOM - FULL_TOP;
-      const s = Math.min(window.innerWidth / vb.width, window.innerHeight / shown);   // pixels per panel unit
+      const s = Math.min(window.innerWidth / vb.width, window.innerHeight / (FULL_BOTTOM - FULL_TOP));   // pixels per panel unit
+      let t = FULL_TOP, bt = FULL_BOTTOM, spare = window.innerHeight / s - (bt - t);
+      const up = Math.min(Math.max(0, spare / 2), t - FULL_MAX_TOP); t -= up; spare -= up;
+      bt += Math.min(Math.max(0, spare), FULL_MAX_BOTTOM - bt); spare = window.innerHeight / s - (bt - t);
+      t -= Math.min(Math.max(0, spare), t - FULL_MAX_TOP);
+      const top = t - vb.y, shown = bt - t;
       wrap.style.maxWidth = 'none';
       wrap.style.width = `${vb.width * s}px`;
       wrap.style.marginTop = `${-top * s}px`;
@@ -981,15 +998,26 @@ registerProcessor('rs7000-player', RS7000Player);`;
     const avail = window.innerHeight - top - 12;
     wrap.style.maxWidth = avail > 200 ? `min(1500px, ${Math.floor(avail * vw / vh)}px)` : '';
   }
-  // Full screen: the toolbar is part of the panel, so it stays; its Full screen button leaves full screen again.
+  // Full screen: the toolbar folds into #bar-handle; a tap there opens it over the top of the panel, a tap anywhere else
+  // closes it.  Its Full screen button leaves full screen again.
+  const handle = $('#bar-handle');
+  function setBarOpen(on) { document.body.classList.toggle('bar-open', on); handle.setAttribute('aria-expanded', on); }
+  handle.onclick = () => setBarOpen(!document.body.classList.contains('bar-open'));
+  addEventListener('pointerdown', (e) => {
+    if (document.body.classList.contains('bar-open') && !e.target.closest('#bar, #bar-handle, .pop')) setBarOpen(false);
+  }, true);
+  $('#btn-card').onclick = () => setCard(!cardIn);
   function setFull(on) {
     document.body.classList.toggle('full', on);
+    if (!on) setBarOpen(false);
     $('#btn-full').setAttribute('aria-pressed', on);
     try { localStorage.setItem('rs7000.full', on ? '1' : '0'); } catch (e) { /* ignore */ }
     fitPanel();
   }
   $('#btn-full').onclick = () => setFull(!document.body.classList.contains('full'));
-  try { if (localStorage.getItem('rs7000.full') === '1') setFull(true); } catch (e) { /* ignore */ }
+  // The iPad app starts in full screen unless it was left; a browser starts as it was left.
+  const inApp = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rs7kfocus);
+  try { const v = localStorage.getItem('rs7000.full'); if (v === '1' || (v === null && inApp)) setFull(true); } catch (e) { if (inApp) setFull(true); }
   window.addEventListener('resize', fitPanel);
   if (window.ResizeObserver) new ResizeObserver(fitPanel).observe(document.body);
   fitPanel();

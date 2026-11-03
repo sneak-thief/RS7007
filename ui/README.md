@@ -31,7 +31,25 @@ screen) and the connection status sit inside the panel, in the empty strip above
 (`BAR` in `build_ui.py`, panel units): the buttons from the left edge of the MASTER EFFECT bar, the status
 (Connected / Connecting... / Disconnected, details in its tooltip) at the right end, before the RS7007 badge.
 They scale with the panel (`web/panel.css` `.bar`, `--u` = one panel unit). There is no
-header above the panel, so it takes the window's full height; full screen keeps the toolbar and shows the whole panel.
+header above the panel, so it takes the window's full height.
+
+**Full screen** (the iPad app starts in it) is laid out for touch: it shows the panel from the MASTER EFFECT / SAMPLING
+bars down to the TRANSPOSE(-)/(+) print (`FULL_TOP` / `FULL_BOTTOM` in `web/panel.js`), so the panel is drawn about 10 %
+larger; a screen with height to spare (a 13-inch iPad) shows more of the panel above and below instead of bars. The toolbar folds into a round button in the top right corner, beside the RS7007 badge (its dot is the
+connection status; it shows ABC on a naming page): a tap opens the toolbar over the top of the panel, a tap elsewhere
+closes it. The card slot is not shown; the toolbar's **Card** button inserts and ejects the card.
+
+**Full screen's layout changes** (`build_ui.py`, top): TRACK SELECT sits left of MUTE/SOLO instead of under it, and the
+RS7007 badge is shrunk into the corner over MIDI and MASTER VOLUME, so that full screen can leave out more height. Both
+are drawn where the hardware has them and moved by CSS in full screen only (`full_css`); the normal view and
+`controls.json` keep the hardware layout.
+
+**Tap zones:** each key also has an invisible tap zone (`#zones`, under the hit areas), grown towards its neighbours by
+half the gap (at most 9 panel units a side; `tap_zones` in `build_ui.py`, listed in `controls.json` as `zones`, and as
+`zones_full` for full screen's layout). The
+drawn keys are about 17 x 12 panel units with 26 between them, so a touch only has to land in the key's share of that
+space: in full screen on an iPad mini the smallest zone is about 42 pt across (59 of the 78 keys get 44 pt or more), on an
+11-inch iPad 47 pt.
 
 `dist/controls.json` is the control table (positions in the panel's coordinate system and the firmware ids).
 `controls.py` is where it is written down; `compose.py` stacks the two drawings (the lower one is the same unit at

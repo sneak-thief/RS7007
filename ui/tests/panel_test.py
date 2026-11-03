@@ -87,6 +87,16 @@ with sync_playwright() as p:
     check("pot slot 5 = " in log_text(pg), "pot event sent")
     pg.mouse.dblclick(kx, ky); pg.wait_for_timeout(50)
     check(pg.evaluate("() => +document.querySelector('#hw-pots .pot[data-slot=\"5\"] input').value") == 6, "double-click resets the knob")
+    # a drag that turns a corner: up 50 px, then right 50 px, then down 30 px; the value follows every move, no jump
+    pg.wait_for_timeout(450)
+    cut = lambda: pg.evaluate("() => +document.querySelector('#hw-pots .pot[data-slot=\"5\"] input').value")
+    pg.mouse.move(kx, ky); pg.mouse.down(); pg.mouse.move(kx, ky - 50, steps=5); a1 = cut()
+    pg.mouse.move(kx + 25, ky - 50, steps=3); a2 = cut()
+    pg.mouse.move(kx + 50, ky - 50, steps=3); a3 = cut()
+    pg.mouse.move(kx + 50, ky - 20, steps=3); a4 = cut(); pg.mouse.up(); pg.wait_for_timeout(50)
+    check(a1 < a2 < a3 and a4 < a3 and abs(a3 - (6 + 100 / 170 * 127)) <= 3 and abs(a4 - (6 + 70 / 170 * 127)) <= 3,
+          f"up then right then down: the knob follows each move without jumping ({a1}, {a2}, {a3}, {a4})")
+    pg.mouse.dblclick(kx, ky); pg.wait_for_timeout(50)
     sx, sy = center(pg, hit(pg, "fx_type"))
     pg.mouse.move(sx, sy); pg.mouse.wheel(0, -100); pg.wait_for_timeout(80)
     t = log_text(pg)
@@ -394,6 +404,41 @@ with sync_playwright() as p:
     check(st and abs(st[0]["pots"][6] - me1) <= 2 and st[0]["fx"] == 1 and st[0]["sw"][9] & 0x02, f"its state on connect carries the knob and the effect type ({st[0]['pots'][6] if st else None}, fx {st[0]['fx'] if st else None})")
     check(abs(raw4(6) - me1) <= 2, f"the emulator's 'pots' at connect does not move the MASTER EFFECT knobs ({raw4(6)})")
     check(raw4(5) == 0, "... but does move the others (CUTOFF to 0)")
+
+    print("touch: tap zones, full screen on an iPad mini")
+    pg5 = b.new_page(viewport={"width": 1133, "height": 744}); pg5.goto(PAGE.as_uri()); pg5.wait_for_timeout(300)
+    pg5.click("#btn-full"); pg5.wait_for_timeout(200)
+    z = pg5.evaluate("""() => { const r = (id) => document.querySelector(`#panel .hit[data-id="${id}"]`).getBoundingClientRect();
+        const a = r('memory1'), c = r('memory2'), x = (a.right + c.left) / 2 - 1, y = a.top + a.height / 2;
+        const e = document.elementFromPoint(x, y), s = document.getElementById('panel'), w = s.getBoundingClientRect().width / s.viewBox.baseVal.width;
+        const zs = [...document.querySelectorAll('#panel #zones-full .zone')].map((q) => { const b = q.getBoundingClientRect(); return Math.min(b.width, b.height); });
+        return [e.getAttribute('class'), e.dataset.id, zs.length, Math.min(...zs), w]; }""")
+    check(z[0] == "zone" and z[1] == "memory1", f"a tap between MEMORY 1 and 2 lands in MEMORY 1's tap zone ({z[:2]})")
+    check(z[2] == 78 and z[3] >= 41, f"78 tap zones, the smallest {z[3]:.1f} pt on an iPad mini (scale {z[4]:.3f})")
+    n0 = len(log_text(pg5).splitlines())
+    pg5.mouse.click(*pg5.evaluate("""() => { const a = document.querySelector('#panel .hit[data-id="memory1"]').getBoundingClientRect(),
+        c = document.querySelector('#panel .hit[data-id="memory2"]').getBoundingClientRect(); return [(a.right + c.left) / 2 - 1, a.top + a.height / 2]; }"""))
+    pg5.wait_for_timeout(60)
+    check("sw 0x2A MEMORY 1 down" in "\n".join(log_text(pg5).splitlines()[n0:]), "... and presses MEMORY 1")
+    vis = pg5.evaluate("() => ['#bar', '#bar-handle', '#card', '#btn-card', '#btn-drawer'].map((q) => getComputedStyle(document.querySelector(q)).display)")
+    check(vis[0] == "none" and vis[1] == "block" and vis[2] == "none" and vis[4] == "none",
+          f"full screen: the toolbar folds into its button, the card slot and the Hardware view button are gone ({vis})")
+    pg5.click("#bar-handle"); pg5.wait_for_timeout(60)
+    check(pg5.evaluate("() => getComputedStyle(document.getElementById('bar')).display") == "flex", "the button opens the toolbar")
+    pg5.click("#btn-card"); pg5.wait_for_timeout(60)
+    check(pg5.evaluate("() => document.getElementById('btn-card').textContent") == "Card in" and "card inserted" in log_text(pg5), "the toolbar's Card button inserts the card")
+    pg5.mouse.click(400, 300); pg5.wait_for_timeout(60)
+    check(pg5.evaluate("() => getComputedStyle(document.getElementById('bar')).display") == "none", "a tap elsewhere folds the toolbar again")
+    where = """() => { const s = document.getElementById('panel'), m = s.getScreenCTM().inverse(), pt = s.createSVGPoint();
+        const u = (el) => { const r = el.getBoundingClientRect(); pt.x = r.left + r.width / 2; pt.y = r.top + r.height / 2; const q = pt.matrixTransform(m); return [Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10]; };
+        return [u(document.querySelector('#panel .hit[data-id="track_select"]')), u(document.querySelector('#panel .face[data-face="track_select"]')),
+                u(document.querySelector('#panel .ts-move path')), u(document.getElementById('badge'))]; }"""
+    full_at = pg5.evaluate(where)
+    check(abs(full_at[0][0] - 83) < 0.3 and abs(full_at[0][1] - 649.5) < 0.3 and abs(full_at[1][0] - 83) < 0.3, f"full screen: TRACK SELECT sits left of MUTE/SOLO ({full_at[:2]})")
+    pg5.click("#bar-handle"); pg5.click("#btn-full"); pg5.wait_for_timeout(200)
+    hw_at = pg5.evaluate(where)
+    check(abs(hw_at[0][0] - 108.4) < 0.3 and abs(hw_at[0][1] - 675.2) < 0.3, f"... and under it, as on the hardware, outside full screen ({hw_at[0]})")
+    check(hw_at[3][1] < 226 < full_at[3][1], f"the badge is in the toolbar strip normally, in the corner over MIDI in full screen ({hw_at[3]}, {full_at[3]})")
 
     b.close()
 

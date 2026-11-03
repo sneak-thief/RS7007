@@ -13,7 +13,8 @@ import artbox                   # noqa: E402
 import compose as C            # noqa: E402
 import controls as K           # noqa: E402
 
-PAD = 0.6            # the hit area is this much bigger than the drawn key on every side
+PAD = 0.6            # the drawn hit area (hover, focus, latch outline) is this much bigger than the key on every side
+ZONE_CAP = 9.0       # a key's tap zone grows towards its neighbours by half the gap, at most this much on a side (below)
 
 
 def f(v): return f"{v:.2f}".rstrip("0").rstrip(".")
@@ -63,6 +64,22 @@ LCD_SCALE = 1.33      # the whole LCD (backing + 240 x 64 canvas) is enlarged ab
 # panel units x0, y0, x1, y1.  The buttons start at x0, the left edge of the MASTER EFFECT bar (top path45, x 78.46);
 # the connection status ends at x1, left of the RS7007 badge's small print (x 619).
 BAR = (78.46, 206.5, 614.0, 224.5)
+# Full screen (body.full) folds the toolbar into a round button in the empty corner right of MASTER VOLUME: centre and
+# radius, panel units.
+HANDLE = (686.0, 240.0, 11.0)
+# Full screen departs from the hardware layout in two places, so that it can leave out more of the panel's height: TRACK
+# SELECT moves from under MUTE/SOLO to its left, in the empty margin (the key, its label and the lines round the label),
+# and the RS7007 badge shrinks into the empty corner over MIDI and MASTER VOLUME, beside the toolbar button (LOGO_AREA).  Both are
+# drawn where the hardware has them and moved by CSS (body.full, full_css() below), so the normal view stays the
+# hardware's; controls.json keeps the hardware positions.
+TRACK_SELECT_AT = (83.0, 649.5)                                 # centre in full screen, panel units
+TRACK_SELECT_ART = {"path142", "path143", "path348", "path349"}  # bottom drawing: label lines, key outline and face
+TRACK_SELECT_LABEL = ("path187", (95, 682, 121, 696))           # its lettering is part of this path: the subpaths in this box
+# The badge in full screen, 11 panel units tall: centred between the SAMPLING bar's end (x 574.7) and MASTER VOLUME's
+# centre (x 651.3), and between full screen's top edge (y 226) and the MASTER VOLUME scale (y 239.9).
+LOGO_AREA, LOGO_H = (574.7, 226.0, 651.3, 239.9), 11.0
+_ts = next(b for b in K.BUTTONS if b["id"] == "track_select")
+TS_DX, TS_DY = TRACK_SELECT_AT[0] - _ts["x"], TRACK_SELECT_AT[1] - _ts["y"]
 LCD_PAD = 1.2         # the green backing and its 1 px outline extend this far (drawing units) beyond the pixel grid on the left and right
 
 
@@ -135,6 +152,41 @@ def art_path(attrs, outer, faces):
     return f"<path {attrs}/>"
 
 
+def tap_zones(lcd, full=False):
+    """Each key's tap zone: the key grown on every side by half the gap to the nearest control in that direction (keys,
+    knobs with their scales, the selector, encoders, pads, the LCD, the BPM display, the card slot), at most ZONE_CAP.
+    The drawn keys are about 17 x 12 panel units, 26 apart: a touch only has to land in the key's share of that space.
+    -> {id: (x, y, w, h)}"""
+    buttons = [dict(b, x=TRACK_SELECT_AT[0], y=TRACK_SELECT_AT[1]) if full and b["id"] == "track_select" else b for b in K.BUTTONS]
+    obst = [(b["x"] - b["w"] / 2, b["y"] - b["h"] / 2, b["x"] + b["w"] / 2, b["y"] + b["h"] / 2, b["id"]) for b in buttons]
+    obst += [(k["x"] - k["r"] - 4, k["y"] - k["r"] - 4, k["x"] + k["r"] + 4, k["y"] + k["r"] + 4, k["id"]) for k in K.knob_json()]
+    sel = K.SELECTOR
+    obst.append((sel["x"] - 18, sel["y"] - 18, sel["x"] + 18, sel["y"] + 18, sel["id"]))
+    obst += [(e["x"] - e["r"] - 2, e["y"] - e["r"] - 2, e["x"] + e["r"] + 2, e["y"] + e["r"] + 2, e["id"]) for e in K.ENCODERS]
+    obst += [(p["x"] - p["w"] / 2, p["y"] - p["h"] / 2, p["x"] + p["w"] / 2, p["y"] + p["h"] / 2, p["id"]) for p in K.PADS]
+    for nm, r, m in (("lcd", lcd, 6), ("seg", K.SEG_WINDOW, 0), ("card", K.CARD, 0)):
+        obst.append((r["x"] - m, r["y"] - m, r["x"] + r["w"] + m, r["y"] + r["h"] + m, nm))
+    zones = {}
+    for b in buttons:
+        x0, y0, x1, y1 = b["x"] - b["w"] / 2, b["y"] - b["h"] / 2, b["x"] + b["w"] / 2, b["y"] + b["h"] / 2
+        el = er = et = eb = ZONE_CAP
+        for a0, b0, a1, b1, oid in obst:
+            if oid == b["id"]:
+                continue
+            if b0 < y1 + ZONE_CAP and b1 > y0 - ZONE_CAP:          # level with the key (give or take a zone): limits left / right
+                if a1 <= x0: el = min(el, (x0 - a1) / 2)
+                if a0 >= x1: er = min(er, (a0 - x1) / 2)
+            if a0 < x1 + ZONE_CAP and a1 > x0 - ZONE_CAP:          # above or below it: limits up / down
+                if b1 <= y0: et = min(et, (y0 - b1) / 2)
+                if b0 >= y1: eb = min(eb, (b0 - y1) / 2)
+        zones[b["id"]] = (round(x0 - el, 2), round(y0 - et, 2), round(x1 - x0 + el + er, 2), round(y1 - y0 + et + eb, 2))
+    return zones
+
+
+def path_d(attrs): return re.search(r'\bd="([^"]+)"', attrs).group(1)
+def with_d(attrs, d): return re.sub(r'\bd="[^"]+"', lambda m: f'd="{d}"', attrs)
+
+
 def build_svg():
     tp, bp = C.raw_paths()
     ptr_idx = {k[5] for k in K.KNOBS} | {K.SELECTOR["ptr"]}
@@ -158,7 +210,8 @@ def build_svg():
     o.append('<g id="faces">')
     for b in K.BUTTONS:
         up, dn = face_colors(b["id"])
-        o.append(f'<rect class="face" data-face="{b["id"]}" style="--up:{up};--dn:{dn}" x="{f(b["x"] - b["w"] / 2)}" y="{f(b["y"] - b["h"] / 2)}" '
+        mv = " ts-move" if b["id"] == "track_select" else ""
+        o.append(f'<rect class="face{mv}" data-face="{b["id"]}" style="--up:{up};--dn:{dn}" x="{f(b["x"] - b["w"] / 2)}" y="{f(b["y"] - b["h"] / 2)}" '
                  f'width="{f(b["w"])}" height="{f(b["h"])}" rx="1.2"/>')
     for p_ in K.PADS:
         up, dn = face_colors(p_["id"])
@@ -172,9 +225,33 @@ def build_svg():
     o.append("</g>")
     faces = face_rects()
     ident = (1, 0, 0, 1, 0, 0)
-    o.append('<g id="art-top">' + "".join(art_path(recolor("t", pid, a), ident, faces) for pid, a in tp if pid not in skip and pid not in LOGO) + "</g>")
-    o.append('<g id="art-bottom" clip-path="url(#botvis)"><g transform="matrix(%s,0,0,%s,%s,%s)">' % (C.BOTTOM_SX, C.BOTTOM_SY, C.BOTTOM_TX, C.BOTTOM_TY)
-             + "".join(art_path(recolor("b", pid, a), (C.BOTTOM_SX, 0, 0, C.BOTTOM_SY, C.BOTTOM_TX, C.BOTTOM_TY), faces) for pid, a in bp) + "</g></g>")
+    badge = [(pid, a) for pid, a in tp if pid.startswith("rs7007")]
+    o.append('<g id="art-top">' + "".join(art_path(recolor("t", pid, a), ident, faces) for pid, a in tp
+                                          if pid not in skip and pid not in LOGO and not pid.startswith("rs7007")) + "</g>")
+    # the badge (full screen shrinks it into LOGO_AREA: full_css)
+    o.append('<g id="badge">' + "".join(f"<path {recolor('t', pid, a)}/>" for pid, a in badge) + "</g>")
+    # the bottom drawing; TRACK SELECT's artwork in a group of its own, which full screen moves with the key (full_css)
+    bm = (C.BOTTOM_SX, 0, 0, C.BOTTOM_SY, C.BOTTOM_TX, C.BOTTOM_TY)
+    mm = bm
+    stay, moved = [], []
+    for pid, a in bp:
+        a = recolor("b", pid, a)
+        if pid in TRACK_SELECT_ART:
+            moved.append(art_path(a, mm, faces))
+        elif pid == TRACK_SELECT_LABEL[0]:
+            bx0, by0, bx1, by1 = TRACK_SELECT_LABEL[1]
+            inside, outside = [], []
+            for sd in artbox.split_subpaths(path_d(a)):
+                x0, y0, x1, y1 = artbox.bbox(with_d(a, sd), bm)
+                (inside if x0 > bx0 and y0 > by0 and x1 < bx1 and y1 < by1 else outside).append(sd)
+            stay.append(f"<path {with_d(a, ' '.join(outside))}/>")
+            label = with_d(a, " ".join(inside)).replace(f'id="b_{pid}"', f'id="b_{pid}_ts"')
+            moved.append(f"<path {label}/>")
+        else:
+            stay.append(art_path(a, bm, faces))
+    mat = lambda m: f'<g transform="matrix({m[0]},0,0,{m[3]},{m[4]},{m[5]})">'
+    o.append('<g id="art-bottom" clip-path="url(#botvis)">' + mat(bm) + "".join(stay) + "</g>"
+             + '<g class="ts-move">' + mat(mm) + "".join(moved) + "</g></g></g>")
 
     # LCD window backing and the BPM display glass
     L = lcd_rect()
@@ -224,11 +301,23 @@ def build_svg():
     o.append(f'<g id="card" class="card"><rect x="{f(c["x"] + 6)}" y="{f(card_y)}" width="{f(c["w"] - 12)}" height="{f(card_h)}" rx="1"/>'
              f'<text x="{f(c["x"] + c["w"] / 2)}" y="{f(card_y + card_h / 2 + 0.9)}" text-anchor="middle">SmartMedia</text></g>')
 
+    # in full screen the card slot is gone (the toolbar's Card button takes its place): its print and slot are covered
+    o.append(f'<rect class="slot-cover" x="{f(c["x"] - 8)}" y="{f(c["y"] - 10)}" width="{f(c["w"] + 16)}" height="{f(vy + vh - c["y"] + 10)}"/>')
+    # tap zones: under the hit areas (which draw hover, focus and latching), so a touch between keys still finds one
+    # (one set for the hardware layout, one for full screen's)
+    for gid, full in (("zones", False), ("zones-full", True)):
+        zones = tap_zones(lcd_rect(), full)
+        o.append(f'<g id="{gid}">')
+        for b in K.BUTTONS:
+            x, y, w, h = zones[b["id"]]
+            o.append(f'<rect class="zone" data-kind="btn" data-id="{b["id"]}" data-code="{b["code"]}" x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}"/>')
+        o.append("</g>")
     # hit areas
     o.append('<g id="hit">')
     for b in K.BUTTONS:
         w, h = b["w"] + 2 * PAD, b["h"] + 2 * PAD
-        o.append(f'<rect class="hit btn" data-kind="btn" data-id="{b["id"]}" data-code="{b["code"]}" x="{f(b["x"] - w / 2)}" y="{f(b["y"] - h / 2)}" '
+        mv = " ts-move" if b["id"] == "track_select" else ""
+        o.append(f'<rect class="hit btn{mv}" data-kind="btn" data-id="{b["id"]}" data-code="{b["code"]}" x="{f(b["x"] - w / 2)}" y="{f(b["y"] - h / 2)}" '
                  f'width="{f(w)}" height="{f(h)}" rx="1.4"><title>{b["label"]}  [code 0x{b["code"]:02X}]</title></rect>')
     for k in K.knob_json():
         o.append(f'<circle class="hit knob" data-kind="knob" data-id="{k["id"]}" tabindex="0" cx="{k["x"]}" cy="{k["y"]}" r="{k["r"]}"><title>{k["label"]}</title></circle>')
@@ -259,15 +348,31 @@ def panel_json():
     return dict(
         view=[vx, vy, vw, vh],
         buttons=K.BUTTONS, knobs=K.knob_json(), selector=K.SELECTOR, encoders=K.ENCODERS, pads=K.PADS, leds=K.LEDS,
-        lcd=L, lcd_canvas=cv, card=K.CARD, seg=K.SEG_WINDOW, bar=list(BAR),
+        lcd=L, lcd_canvas=cv, card=K.CARD, seg=K.SEG_WINDOW, bar=list(BAR), handle=list(HANDLE), zones=tap_zones(L), zones_full=tap_zones(L, True),
+        track_select_full=list(TRACK_SELECT_AT),
         sw_names=K.SW_NAMES, led_names={str(k): v for k, v in K.LED_NAMES.items()},
         pot_min_deg=K.POT_MIN_DEG, pot_max_deg=K.POT_MAX_DEG,
         track_chars=K.TRACK_CHARS)
 
 
+def full_css():
+    """Full screen's two layout changes: TRACK SELECT beside MUTE/SOLO, the badge shrunk and centred in LOGO_AREA; and its tap zones."""
+    tp, _ = C.raw_paths()
+    bb = [artbox.bbox(a, (1, 0, 0, 1, 0, 0)) for pid, a in tp if pid.startswith("rs7007")]
+    lx0, ly0, ly1 = min(b[0] for b in bb), min(b[1] for b in bb), max(b[3] for b in bb)
+    lx1 = max(b[2] for b in bb)
+    k = LOGO_H / (ly1 - ly0)
+    ax0, ay0, ax1, ay1 = LOGO_AREA
+    nx, ny = (ax0 + ax1 - k * (lx1 - lx0)) / 2, (ay0 + ay1 - LOGO_H) / 2
+    return (f"body.full #panel .ts-move {{ transform: translate({f(TS_DX)}px, {f(TS_DY)}px); }}\n"
+            f"body.full #panel #badge {{ transform: translate({f(nx - k * lx0)}px, {f(ny - k * ly0)}px) scale({k:.5f}); }}\n"
+            "#panel #zones-full, body.full #panel #zones { display: none; }  body.full #panel #zones-full { display: inline; }")
+
+
 def css_colors():
     return (f"#panel #ptr-rec_vol line {{ stroke: {PTR_REC}; }}\n"
-            f":root {{ --panel: {BODY}; --red: {RED}; --lime: {LIME}; --yellow: {YELLOW}; --seg: {SEG_RED}; --lcd: {LCD_GREEN}; }}")
+            f":root {{ --panel: {BODY}; --red: {RED}; --lime: {LIME}; --yellow: {YELLOW}; --seg: {SEG_RED}; --lcd: {LCD_GREEN}; }}\n"
+            + full_css())
 
 
 def main():
@@ -283,6 +388,8 @@ def main():
     lcd_style = f'left:{pct(cv["x"], vx, vw)};top:{pct(cv["y"], vy, vh)};width:{cv["w"] / vw * 100:.4f}%;height:{cv["h"] / vh * 100:.4f}%'
     bx0, by0, bx1, by1 = BAR
     bar_style = f'left:{pct(bx0, vx, vw)};top:{pct(by0, vy, vh)};width:{(bx1 - bx0) / vw * 100:.4f}%;height:{(by1 - by0) / vh * 100:.4f}%'
+    hx, hy, hr = HANDLE
+    handle_style = f'left:{pct(hx - hr, vx, vw)};top:{pct(hy - hr, vy, vh)};width:{2 * hr / vw * 100:.4f}%;height:{2 * hr / vh * 100:.4f}%'
     html = (web / "template.html").read_text()
     html = (html.replace("/*CSS*/", (web / "panel.css").read_text())
                 .replace("<!--SVG-->", svg)
@@ -292,7 +399,8 @@ def main():
                 .replace("/*COLORS*/", css_colors())
                 .replace("{{ASPECT}}", f"{vw} / {vh}")
                 .replace("{{LCDSTYLE}}", lcd_style)
-                .replace("{{BARSTYLE}}", bar_style))
+                .replace("{{BARSTYLE}}", bar_style)
+                .replace("{{HANDLESTYLE}}", handle_style))
     (out / "rs7000_panel.html").write_text(html)
     print(f"wrote {out / 'rs7000_panel.html'} ({len(html) / 1024:.0f} KB), controls.json; {len(K.BUTTONS)} buttons, {len(K.KNOBS)} knobs, "
           f"{len(K.LEDS)} LEDs, {len(K.ENCODERS)} encoders, {len(K.PADS)} pads")

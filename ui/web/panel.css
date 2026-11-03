@@ -35,6 +35,29 @@ small, .small { color: var(--dim); font-size: 12px; font-weight: 400; }
 .status[data-state="live"] i { background: var(--ok); }
 .status[data-state="error"] i { background: #e5484d; }
 .bar-actions { order: 1; display: flex; gap: calc(3 * var(--u)); flex: none; align-items: center; }   /* buttons left, status right */
+/* full screen: the toolbar folds into #bar-handle (in the corner right of MASTER VOLUME) and opens over the top of the
+   panel; the card slot is covered and the toolbar's Card button takes its place */
+.bar-handle, #btn-card, #panel .slot-cover { display: none; }
+#panel .slot-cover { fill: var(--panel); }
+#panel .zone { fill: transparent; cursor: pointer; touch-action: none; }
+body.full #panel .slot-cover { display: inline; }
+body.full #card, body.full #panel .card-hit { display: none; }
+body.full #btn-card { display: inline-block; }
+body.full #btn-drawer { display: none; }   /* full screen never shows the hardware view (the drawer) */
+body.full .bar { display: none; }
+body.full.bar-open .bar { display: flex; top: calc(29 * 100% / 504) !important; left: auto !important; right: calc(40 * var(--u)) !important;
+  width: auto !important; height: calc(20 * var(--u)) !important; padding: 0 calc(4 * var(--u)); border-radius: calc(5 * var(--u));
+  background: #1f2125f2; box-shadow: 0 calc(2 * var(--u)) calc(10 * var(--u)) #0007; }
+body.full.bar-open .status { color: var(--ink); }
+body.full .bar-handle { display: block; position: absolute; z-index: 7; padding: 0; border-radius: 50%; background: #242935;
+  border: max(1px, calc(.5 * var(--u))) solid #000; color: var(--ink); }
+body.full .bar-handle svg { display: block; width: 46%; margin: auto; stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; }
+.bar-handle i { position: absolute; right: -6%; top: -6%; width: 30%; height: 30%; border-radius: 50%; background: var(--warn); }
+.bar-handle[data-state="live"] i { background: var(--ok); }
+.bar-handle[data-state="error"] i { background: #e5484d; }
+.bar-handle b { display: none; position: absolute; top: 108%; left: 50%; transform: translateX(-50%); font-size: calc(5 * var(--u));
+  color: #242935; white-space: nowrap; }
+body.naming .bar-handle b { display: block; }
 .pop-wrap { position: relative; }
 .pop { font-size: 14px; line-height: 1.4; position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 30; display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 10px 10px 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px #0008; }
@@ -204,7 +227,7 @@ select { font: inherit; color: inherit; background: #101113; border: 1px solid v
 
 /* full screen: no margins, the page in the panel's grey, the whole panel (toolbar included) scaled to the screen.
    fitPanel() sizes the column (the visible part) and the panel. */
-body.full { background: var(--panel); overflow: hidden; }
+html:has(body.full), body.full { background: var(--panel); overflow: hidden; }
 body.full .drawer, body.full .hint { display: none; }
 body.full .stage { display: block; padding: 0; }
 body.full .panel-col { overflow: hidden; margin: 0 auto; }

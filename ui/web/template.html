@@ -39,8 +39,12 @@
         <button id="btn-keys" type="button" aria-expanded="false">Keys</button>
         <button id="btn-drawer" type="button" aria-expanded="true">Hardware view</button>
         <button id="btn-full" type="button" aria-pressed="false" title="Full screen: only the panel, filling the screen (press again to leave)">Full screen</button>
+        <button id="btn-card" type="button" aria-pressed="false" title="The SmartMedia card: insert or eject it (in full screen the slot is not shown)">Card out</button>
       </div>
     </div>
+    <!-- full screen: the toolbar folds into this button (its dot = the connection status) -->
+    <button id="bar-handle" class="bar-handle" type="button" aria-expanded="false" aria-controls="bar" aria-label="Toolbar" style="{{HANDLESTYLE}}">
+      <svg viewBox="0 0 16 12" aria-hidden="true"><path d="M2 2h12M2 6h12M2 10h12"/></svg><i></i><b>ABC</b></button>
       <canvas id="lcd" width="1920" height="512" style="{{LCDSTYLE}}" aria-label="LCD, 240 by 64 pixels"></canvas>
       <div id="readout" class="readout" hidden></div>
     </div>
