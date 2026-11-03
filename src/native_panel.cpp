@@ -1010,7 +1010,9 @@ struct NativePanel::Gui {
             {"F8 - F12", "MEMORY 1 - 5"}, {"Backspace / Tab", "TRANSPOSE (CAPS when naming) / PATT CHAIN"},
             {"Shift / Ctrl", "SHIFT / TRACK SELECT (held)"}, {"[ ] \\", "RETURN TO ZERO, STOP, PLAY"}, {"; ' / =", "<< REWIND, >> FAST FORWARD / REC"},
             {", . `", "OCT DOWN, OCT UP, TAP"}, {"Space / Delete", "PAD 1 / PAD 2"},
-            {"Arrows", "encoder 1 (left/right), encoder 2 (up/down)"}, {"PgUp PgDn Home End", "encoder 3, encoder 4 (hold for key repeat)"}, {"", ""},
+            {"Arrows", "encoder 1 (left/right), encoder 2 (up/down)"}, {"PgUp PgDn Home End", "encoder 3, encoder 4 (hold for key repeat)"},
+            {"Alt+1 - Alt+=", "F1 - F12 (Alt+1-4 F1-F4, Alt+5 6 7 MUTE/SOLO STORE SCENE, Alt+8 9 0 - = MEMORY 1-5)"},
+            {"Alt+arrows / Alt+Space", "encoder 3 (up/down), encoder 4 (right/left) / PAD 2"}, {"", ""},
             {"Mouse", "click = press (hold to hold) | right-click or Alt+click latches a key"},
             {"", "knobs: drag up/down or scroll, Alt = fine, double-click = drawn position"},
             {"", "encoders: click = F1 - F4, drag any direction, press and hold to spin, scroll = 1 detent"},
@@ -1228,6 +1230,23 @@ struct NativePanel::Gui {
         default: return false;
         }
     }
+    // Alt stands in for the keys a laptop keyboard may not have (docs/PANEL_KEYS.md): Alt+1..= = F1..F12, Alt+arrows =
+    // encoders 3 and 4 (PgUp/PgDn, Home/End), Alt+Space = PAD 2.
+    static int alt_code(SDL_Scancode s) {
+        switch (s) {
+        case SDL_SCANCODE_1: return 0x38; case SDL_SCANCODE_2: return 0x39; case SDL_SCANCODE_3: return 0x3A; case SDL_SCANCODE_4: return 0x3B;
+        case SDL_SCANCODE_5: return 0x03; case SDL_SCANCODE_6: return 0x28; case SDL_SCANCODE_7: return 0x29; case SDL_SCANCODE_8: return 0x2A;
+        case SDL_SCANCODE_9: return 0x2B; case SDL_SCANCODE_0: return 0x20; case SDL_SCANCODE_MINUS: return 0x21; case SDL_SCANCODE_EQUALS: return 0x22;
+        default: return -1;
+        }
+    }
+    static bool alt_enc_key(SDL_Scancode s, int& k, int& d) {
+        switch (s) {
+        case SDL_SCANCODE_UP: k = 2; d = 1; return true; case SDL_SCANCODE_DOWN: k = 2; d = -1; return true;
+        case SDL_SCANCODE_RIGHT: k = 3; d = 1; return true; case SDL_SCANCODE_LEFT: k = 3; d = -1; return true;
+        default: return false;
+        }
+    }
     void key(const SDL_KeyboardEvent& e, bool down) {
         const SDL_Scancode s = e.keysym.scancode;
         const bool alt = e.keysym.mod & KMOD_ALT, gui = e.keysym.mod & KMOD_GUI;   // Ctrl is TRACK SELECT, not a modifier here
@@ -1235,19 +1254,20 @@ struct NativePanel::Gui {
         if (down && help && (s == SDL_SCANCODE_ESCAPE)) { help = false; dirty = true; return; }
         if (s == SDL_SCANCODE_ESCAPE && (pop || pop_drag >= 0)) { if (down) { pop = false; pop_drag = -1; dirty = true; } return; }   // closes the popup, not EXIT
         if (s == SDL_SCANCODE_SPACE || s == SDL_SCANCODE_DELETE) {
-            const int n = s == SDL_SCANCODE_SPACE ? 0 : 1;
-            if (down) { if (!e.repeat && !gui && !alt) pad_press(n, kKey + s, pad_vel); }
-            else pad_release(n, kKey + s);
+            const int n = s == SDL_SCANCODE_SPACE && !alt ? 0 : 1;
+            if (down) { if (!e.repeat && !gui) pad_press(n, kKey + s, pad_vel); }
+            else { pad_release(0, kKey + s); pad_release(1, kKey + s); }
             return;
         }
+        if (alt && alt_enc_key(s, k, d)) { if (down) enc_turn(k, d); return; }
         if (enc_key(s, k, d)) { if (down && !alt) enc_turn(k, d); return; }
         if (!down) {
             auto it = key_held.find(s);
             if (it != key_held.end()) { release(it->second, kKey + s); key_held.erase(it); }
             return;
         }
-        if (e.repeat || gui || alt || key_held.count(s)) return;
-        const int code = key_code(s, np.naming_.load());
+        if (e.repeat || gui || key_held.count(s)) return;
+        const int code = alt ? alt_code(s) : key_code(s, np.naming_.load());
         if (code < 0) return;
         key_held[s] = code; press(code, kKey + s);
     }

@@ -28,6 +28,17 @@ keys.
 | Space / Delete | PAD 1 / PAD 2 (velocity from the Pad velocity slider) |
 | ← → / ↑ ↓ / PgUp PgDn / Home End | encoders 1 – 4, one detent per press (key repeat works) |
 
+For keyboards without F-keys, PgUp/PgDn/Home/End or a forward Delete (a laptop, the iPad's Magic Keyboard), **Alt**
+(Option) stands in for them:
+
+| Key | RS7000 key |
+|---|---|
+| Alt+1 – Alt+4 | F1 – F4 |
+| Alt+5 Alt+6 Alt+7 | MUTE/SOLO, STORE, SCENE (F5 – F7) |
+| Alt+8 Alt+9 Alt+0 Alt+- Alt+= | MEMORY 1 – 5 (F8 – F12) |
+| Alt+↑ Alt+↓ / Alt+→ Alt+← | encoder 3 (PgUp PgDn) / encoder 4 (Home End) |
+| Alt+Space | PAD 2 (Delete) |
+
 Encoders have no x10 modifier any more: holding SHIFT on the RS7000 already gives steps of 10. Ctrl used to be that
 modifier (and the knobs' fine adjust); it is now TRACK SELECT, and the knobs' fine adjust is **Alt** (drag or wheel).
 
@@ -55,4 +66,9 @@ end to end: on JOB 26, typing A then K on the page gives "ak" in the name, and t
 A browser keeps a few Ctrl combinations for itself, so on the page these cannot be played with Ctrl as TRACK SELECT:
 Ctrl+N (TRACK 15), Ctrl+T (SECTION E) and Ctrl+Tab. Ctrl+W (SECTION B) would close the tab, so while Ctrl is held the
 page asks before the tab is closed. Some browsers also keep F11 (full screen) or F12 (developer tools). The panel
-window has none of these limits. Cmd (macOS) and Alt combinations are left to the browser.
+window has none of these limits. Cmd (macOS), and Alt with any other key, are left to the browser.
+
+On the iPad app the keys do not go through WebKit's own keyboard handling (which hands a page only some of them, with
+no key repeat and without the Alt and Cmd flags): the app takes each key press and gives the page a keyboard event,
+with key repeat of its own, at the focused element (`ios/app/main.mm`). A text field with the focus gets its keys the
+normal way.

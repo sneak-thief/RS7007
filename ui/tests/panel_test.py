@@ -163,6 +163,17 @@ with sync_playwright() as p:
     pg.keyboard.press("Digit4"); pg.keyboard.press("F2"); pg.keyboard.press("Space"); pg.wait_for_timeout(50)
     t = log_text(pg)
     check("sw 0x2C VOICE EDIT" in t and "sw 0x39 F2" in t and "pad 1 down vel 90" in t, "4 = VOICE EDIT, F2 = F2, Space = PAD 1 at the slider velocity (90)")
+    # Alt stands in for the F keys, PgUp/PgDn/Home/End and Delete (keyboards without them: the iPad's Magic Keyboard)
+    pg.keyboard.down("Alt")
+    keys_give(["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"], [0x38, 0x39, 0x3A, 0x3B, 0x03, 0x28], "Alt+1 - Alt+6 = F1 - F4, MUTE/SOLO, STORE")
+    keys_give(["Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal"], [0x29, 0x2A, 0x2B, 0x20, 0x21, 0x22], "Alt+7 - Alt+= = SCENE, MEMORY 1 - 5")
+    n0 = len(log_text(pg).splitlines())
+    for k in ["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft"]: pg.keyboard.press(k)
+    pg.keyboard.down("Space"); pg.wait_for_timeout(30)
+    pg.keyboard.up("Alt"); pg.keyboard.up("Space"); pg.wait_for_timeout(50)
+    t = [l.lstrip("> ").strip() for l in log_text(pg).splitlines()[n0:]]
+    check([l for l in t if l.startswith(("enc", "pad"))][:6] ==["enc 3 +1", "enc 3 -1", "enc 4 +1", "enc 4 -1", "pad 2 down vel 90", "pad 2 up"],
+          f"Alt+Up/Down = encoder 3, Alt+Right/Left = encoder 4, Alt+Space = PAD 2 (released after Alt) {t[-8:]}")
 
     print("card")
     cx, cy = center(pg, hit(pg, "card"))
