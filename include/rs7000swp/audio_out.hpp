@@ -12,6 +12,9 @@
 //   "wasapi"       Windows build only: shared-mode WASAPI on the default output device, event-driven, 44.1 kHz stereo
 //                  converted by Windows to the device's rate.  "wasapi:NAME" picks the first device whose name
 //                  contains NAME (case-insensitive).  Lowest latency of the outputs (no WSL / PulseAudio in the way).
+//   "coreaudio"    macOS build only: the default output device through an AUHAL output unit, 44.1 kHz stereo
+//                  converted by CoreAudio to the device's rate.  "coreaudio:NAME" picks the first output device whose
+//                  name contains NAME (case-insensitive).  Like WASAPI, the lowest-latency choice on its system.
 //   "null"         Consumes audio at the real-time rate and throws it away (tests, or pacing without sound).
 //
 // Output pairs (`pairs`, from --audio-outs): the stereo mix can go to more than one channel pair of a multi-channel
@@ -99,6 +102,9 @@ protected:
     // above ~15 ms the audio thread waits for the emulator instead of padding a short block with silence, so a brief
     // stall of the emulation thread does not become an audible gap.  0 = unknown (pad at once).
     virtual double buffered_seconds() { return 0; }
+    // How much the device must still hold for the audio thread to wait rather than pad (see buffered_seconds).  An
+    // output whose device queue is short (CoreAudio at a low --audio-latency) lowers it, or it would never wait.
+    double wait_threshold_ = 0.015;
     void start();                                          // derived open() calls this when the device is ready
     // The block as the device's frames: `lr` itself for plain stereo, else out_channels_ channels with the stereo in
     // the chosen pairs (a buffer kept by this object, valid until the next call).

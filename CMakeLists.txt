@@ -71,6 +71,9 @@ target_include_directories(swp30core PUBLIC third_party/s-mu2000/src PRIVATE thi
 
 find_package(Threads REQUIRED)
 add_library(rs7000swp src/swp30_port.cpp src/audio_out.cpp src/audio_in.cpp src/aieb2.cpp src/ssi.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")      # macOS (not iOS): the coreaudio output (src/audio_out.cpp)
+  target_link_libraries(rs7000swp PUBLIC "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation")
+endif()
 target_include_directories(rs7000swp PUBLIC include)
 target_link_libraries(rs7000swp PUBLIC rs7000lcd Threads::Threads ${CMAKE_DL_LIBS} PRIVATE swp30core)
 if(WIN32)
