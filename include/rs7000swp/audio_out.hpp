@@ -73,6 +73,9 @@ public:
     // `spec` as above.  `latency_ms` is the queue target (ring + device buffer).  Returns nullptr and fills *err if
     // the device cannot be opened.
     static std::unique_ptr<AudioOutput> open(const std::string& spec, unsigned latency_ms, std::string* err, unsigned pairs = 1);
+    // The outputs this build can open, as (spec, label) for a menu (the emulator setup): the default device and each
+    // named one where the system lists them (WASAPI; PulseAudio sinks when pactl is there; CoreAudio's default).
+    static std::vector<std::pair<std::string, std::string>> devices();
     // "1-2", "3-4", "1-2,3-4" ... (up to 7-8) -> the `pairs` bit mask.  Returns false (and *err) on anything else.
     static bool parse_outs(const std::string& text, unsigned* pairs, std::string* err);
     static unsigned channels_for(unsigned pairs);          // 2 x the highest pair

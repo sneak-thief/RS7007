@@ -9,26 +9,31 @@
 #   bash build_rs7000_windows.sh FILE.zip WINOUT [WSLOUT]     that zip
 #   --windows-only / --wsl-only (anywhere on the line)        build only one of the two
 #   --which                                                   only say which zip it would build, and stop
+#   --vst3                                                    also build the VST3 plug-in (README_VST3.md): WINOUT/RS7007.vst3
+#   --vst3-only                                               build only the VST3 plug-in
 #
-# Needs: sudo apt install mingw-w64 cmake ninja-build curl unzip       (Windows; SDL2 for its panel window is downloaded)
+# Needs: sudo apt install mingw-w64 cmake ninja-build curl unzip       (Windows; SDL2 for its panel window is downloaded;
+#                                                                       --vst3 also needs git, for JUCE)
 #        sudo apt install g++ cmake ninja-build libsdl2-dev libpulse0  (WSL; without libsdl2-dev no --panel-native window,
 #                                                                       libpulse0 is for --audio pulse / --audio-in pulse)
 # The WSL programs go to the Linux file system on purpose: programs run from /mnt/c are slow to start and lose their
 # execute permission on some setups.
 set -euo pipefail
 
-WIN=1 WSL=1 WHICH=0
+WIN=1 WSL=1 WHICH=0 VST3=0
 args=()
 for a in "$@"; do
     case $a in
         --windows-only) WSL=0 ;;
         --wsl-only) WIN=0 ;;
         --which) WHICH=1 ;;
-        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+        --vst3) VST3=1 ;;
+        --vst3-only) VST3=1 WIN=0 WSL=0 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) args+=("$a") ;;
     esac
 done
-if [ $WIN = 0 ] && [ $WSL = 0 ]; then echo "error: --windows-only and --wsl-only together build nothing" >&2; exit 1; fi
+if [ $WIN = 0 ] && [ $WSL = 0 ] && [ $VST3 = 0 ]; then echo "error: --windows-only and --wsl-only together build nothing" >&2; exit 1; fi
 
 D=${args[0]:-/mnt/c/Users/Admin/Downloads}
 OUT=${args[1]:-/mnt/c/RS7000}
@@ -73,12 +78,15 @@ fi
 missing=()
 command -v cmake >/dev/null || missing+=(cmake)
 command -v unzip >/dev/null || missing+=(unzip)
-if [ $WIN = 1 ]; then
+if [ $WIN = 1 ] || [ $VST3 = 1 ]; then
     command -v x86_64-w64-mingw32-g++ >/dev/null || missing+=(mingw-w64)
     command -v curl >/dev/null || missing+=(curl)
 fi
 if [ $WSL = 1 ]; then
     command -v g++ >/dev/null || missing+=(g++)
+fi
+if [ $VST3 = 1 ]; then
+    command -v git >/dev/null || missing+=(git)                 # (JUCE is fetched with git)
 fi
 if [ ${#missing[@]} -gt 0 ]; then
     echo "error: missing: ${missing[*]}; install with: sudo apt install ${missing[*]}" >&2
@@ -127,6 +135,19 @@ if [ $WIN = 1 ]; then
     cp rs7007-winbuild-out/rs7000_boot.exe rs7007-winbuild-out/smcard.exe rs7007-winbuild-out/scsidisk.exe "$OUT"/
     cp "$SRC"/ui/dist/rs7000_panel.html "$SRC"/README_WINDOWS.md "${docs[@]}" "$OUT"/
     done_msg+=("Windows: $OUT (rs7000_boot.exe, smcard.exe, scsidisk.exe, rs7000_panel.html)")
+fi
+
+# ---- the VST3 plug-in (MinGW-w64, JUCE 7 downloaded at configure time) -------------------------------------------
+if [ $VST3 = 1 ]; then
+    echo "=== VST3 plug-in"
+    jobs=$(nproc); [ "$jobs" -gt 4 ] && jobs=4                 # JUCE's big units need about 1.5 GB each to compile
+    cmake -S "$SRC" -B rs7007-vst3build-out "${gen[@]}" -DRS7007_PLUGIN=ON -DCMAKE_TOOLCHAIN_FILE="$PWD/$SRC/cmake/mingw-w64-x86_64.cmake" -DCMAKE_BUILD_TYPE=Release
+    cmake --build rs7007-vst3build-out -j"$jobs" --target RS7007_VST3
+    mkdir -p "$OUT"
+    rm -rf "${OUT:?}/RS7007.vst3"
+    cp -r rs7007-vst3build-out/plugin/RS7007_artefacts/Release/VST3/RS7007.vst3 "$OUT"/
+    cp "$SRC"/README_VST3.md "${docs[@]}" "$OUT"/
+    done_msg+=("VST3: $OUT/RS7007.vst3 (copy the folder to C:\\Program Files\\Common Files\\VST3, see README_VST3.md)")
 fi
 
 # ---- WSL (native Linux build) ----------------------------------------------------------------------------------

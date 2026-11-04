@@ -239,7 +239,7 @@ html, body {{ margin: 0; padding: 0; background: #000; }}
         faces = sorted(set(pg.evaluate("() => [...document.querySelectorAll('[data-face]')].map(e => e.dataset.face)")))
         for fid in faces:
             state("down", fid, f'[data-face="{fid}"], [data-faceart="{fid}"], [data-press="{fid}"]', "down", 1)
-        state("card", "card", "#card", "in", 1)
+        # (no card slot on the panel since 2026-11-04: the menu inserts and ejects the card)
 
         ids = sorted({s_[0] for st in states for s_ in st["set"]})
         flat = pg.evaluate(SERIALIZE_JS, [W, H, ctrl["view"], ids])
@@ -280,7 +280,7 @@ html, body {{ margin: 0; padding: 0; background: #000; }}
         "states": states,
         **geo,
         "knobs": ctrl["knobs"], "selector": ctrl["selector"], "encoders": ctrl["encoders"], "pads": ctrl["pads"],
-        "lcd": ctrl["lcd"], "lcd_canvas": ctrl["lcd_canvas"], "bar": ctrl["bar"], "pot_min_deg": ctrl["pot_min_deg"], "pot_max_deg": ctrl["pot_max_deg"],
+        "lcd": ctrl["lcd"], "lcd_canvas": ctrl["lcd_canvas"], "menu": ctrl["menu"], "pot_min_deg": ctrl["pot_min_deg"], "pot_max_deg": ctrl["pot_max_deg"],
         "buttons": [{"id": b_["id"], "label": b_["label"], "code": b_["code"]} for b_ in ctrl["buttons"]],
         "font": {"family": FONT_FAMILY},
         "knob_frames": 16,

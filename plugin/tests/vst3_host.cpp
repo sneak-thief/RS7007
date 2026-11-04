@@ -1,0 +1,119 @@
+// rs7007_vst3_host: loads RS7007.vst3 as a host would and plays it without a sound card (a test, README_VST3.md).
+//
+//   rs7007_vst3_host PLUGIN.vst3 OUT.wav [seconds=24] [rate=48000] [block=480] [wait=25]
+//
+// Waits `wait` seconds (wall time) while calling processBlock with silence-sized blocks so the plug-in can boot, then
+// renders `seconds` of audio to OUT.wav, sending notes on MIDI channel 1 from 10 s on, and prints the MIDI the plug-in
+// sent back (the RS7000's ECHO BACK sends MIDI IN to OUT A).  Then it saves the state, loads it into a second instance
+// and prints the sizes.
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include <chrono>
+#include <cstdio>
+#include <thread>
+
+int main(int argc, char** argv) {
+    if (argc < 3) { std::fprintf(stderr, "usage: rs7007_vst3_host PLUGIN.vst3 OUT.wav [seconds] [rate] [block] [wait]\n"); return 2; }
+    juce::ScopedJuceInitialiser_GUI init;
+    const double seconds = argc > 3 ? std::atof(argv[3]) : 24, rate = argc > 4 ? std::atof(argv[4]) : 48000;
+    const int block = argc > 5 ? std::atoi(argv[5]) : 480;
+    const double wait = argc > 6 ? std::atof(argv[6]) : 25;
+
+    juce::VST3PluginFormat fmt;
+    juce::OwnedArray<juce::PluginDescription> descs;
+    fmt.findAllTypesForFile(descs, juce::String(argv[1]));
+    if (descs.isEmpty()) { std::fprintf(stderr, "no plug-in found in %s\n", argv[1]); return 1; }
+    const auto& d = *descs[0];
+    std::printf("plug-in: %s by %s, %s, instrument %d, inputs %d outputs %d\n", d.name.toRawUTF8(), d.manufacturerName.toRawUTF8(),
+                d.pluginFormatName.toRawUTF8(), d.isInstrument ? 1 : 0, d.numInputChannels, d.numOutputChannels);
+    juce::String err;
+    std::unique_ptr<juce::AudioPluginInstance> p = fmt.createInstanceFromDescription(d, rate, block, err);
+    if (!p) { std::fprintf(stderr, "cannot create: %s\n", err.toRawUTF8()); return 1; }
+    p->enableAllBuses();
+    p->setPlayConfigDetails(0, 2, rate, block);
+    p->prepareToPlay(rate, block);
+    std::printf("accepts midi %d, produces midi %d, latency %d\n", p->acceptsMidi() ? 1 : 0, p->producesMidi() ? 1 : 0, p->getLatencySamples());
+
+    juce::AudioBuffer<float> buf(2, block);
+    juce::MidiBuffer midi;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto wall = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+    while (wall() < wait) {                                         // booting: the plug-in plays silence meanwhile
+        midi.clear();
+        p->processBlock(buf, midi);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+    }
+    juce::AudioBuffer<float> out(2, int(seconds * rate) + block);
+    const int total = int(seconds * rate);
+    int midi_out = 0;
+    std::string seen;
+    const double t_render = wall();
+    double peak = 0;
+    for (int pos = 0; pos < total; pos += block) {
+        midi.clear();
+        // notes from 10 s on: C3 E3 G3 C4, 0.5 s each, then a chord
+        for (int k = 0; k < 8; ++k) {
+            static const int notes[] = {48, 52, 55, 60, 48, 52, 55, 60};
+            const int on = int((10.0 + k * 0.6) * rate), off = on + int(0.45 * rate);
+            if (on >= pos && on < pos + block) midi.addEvent(juce::MidiMessage::noteOn(1, notes[k], uint8_t(100)), on - pos);
+            if (off >= pos && off < pos + block) midi.addEvent(juce::MidiMessage::noteOff(1, notes[k]), off - pos);
+        }
+        buf.clear();
+        p->processBlock(buf, midi);
+        for (const auto m : midi) {
+            ++midi_out;
+            if (seen.size() < 600) { seen += m.getMessage().getDescription().toStdString(); seen += " | "; }
+        }
+        for (int c = 0; c < 2; ++c) out.copyFrom(c, pos, buf, c, 0, std::min(block, total - pos));
+        peak = std::max(peak, double(buf.getMagnitude(0, block)));
+    }
+    const double took = wall() - t_render;
+    std::printf("rendered %.1f s in %.1f s (%.2fx real time), peak %.3f, MIDI out %d: %s\n", seconds, took, seconds / took, peak, midi_out, seen.c_str());
+
+    juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    if (auto* os = f.createOutputStream().release()) {
+        std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os, rate, 2, 16, {}, 0));
+        if (w) w->writeFromAudioSampleBuffer(out, 0, total);
+    }
+
+    if (argc > 7) {                                                 // a second instance next to the first, both playing
+        std::unique_ptr<juce::AudioPluginInstance> b = fmt.createInstanceFromDescription(d, rate, block, err);
+        b->setPlayConfigDetails(0, 2, rate, block);
+        b->prepareToPlay(rate, block);
+        juce::AudioBuffer<float> b2(2, block);
+        const double t1 = wall();
+        double pa = 0, pb = 0;
+        for (long n = 0; wall() - t1 < wait + 12; ++n) {
+            const double sec = double(n) * block / rate;
+            juce::MidiBuffer ma, mb;
+            if (wall() - t1 > wait + 8 && (n % 100) == 0) { ma.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0); mb.addEvent(juce::MidiMessage::noteOn(1, 67, uint8_t(100)), 0); }
+            if (wall() - t1 > wait + 8 && (n % 100) == 50) { ma.addEvent(juce::MidiMessage::noteOff(1, 60), 0); mb.addEvent(juce::MidiMessage::noteOff(1, 67), 0); }
+            buf.clear(); b2.clear();
+            p->processBlock(buf, ma); b->processBlock(b2, mb);
+            if (wall() - t1 > wait + 8) { pa = std::max(pa, double(buf.getMagnitude(0, block))); pb = std::max(pb, double(b2.getMagnitude(0, block))); }
+            (void)sec;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        std::printf("two instances: peaks %.3f %.3f\n", pa, pb);
+        b.reset();
+    }
+
+    juce::MemoryBlock state;
+    p->getStateInformation(state);
+    std::printf("state: %zu bytes\n", state.getSize());
+    f.withFileExtension("state").replaceWithData(state.getData(), state.getSize());
+    p->releaseResources();
+    std::unique_ptr<juce::AudioPluginInstance> q = fmt.createInstanceFromDescription(d, rate, block, err);
+    if (q) {
+        q->setStateInformation(state.getData(), int(state.getSize()));
+        juce::MemoryBlock s2;
+        q->getStateInformation(s2);
+        std::printf("second instance: state %zu bytes after loading\n", s2.getSize());
+    }
+    q.reset();
+    p.reset();
+    return 0;
+}

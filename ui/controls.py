@@ -91,9 +91,11 @@ add(btn("oct_up", "OCT UP", 0x31, 262.0, 324.3, 15.4, 11.0, bottom=True))
 for i, (nm, code, x) in enumerate((("STORE", 0x28, 320.1), ("SCENE", 0x29, 343.9), ("MEMORY 1", 0x2A, 367.7), ("MEMORY 2", 0x2B, 391.5),
                                    ("MEMORY 3", 0x20, 415.3), ("MEMORY 4", 0x21, 439.0), ("MEMORY 5", 0x22, 462.8), ("EXIT", 0x23, 486.6))):
     add(btn(nm.lower().replace(" ", ""), nm, code, x, 324.3, 15.4, 11.0, bottom=True))
-add(btn("transpose", "TRANSPOSE / CAPS", 0x02, 182.1, 366.5, 15.4, 11.0, bottom=True))
-add(btn("mute", "MUTE / SOLO", 0x03, 182.1, 401.9, 15.4, 11.0, led=0x80, bottom=True))
-add(btn("track_select", "TRACK SELECT", 0x04, 182.1, 425.0, 15.4, 11.0, bottom=True))
+# 2026-11-04 (the owner's redrawn panel): TRANSPOSE / CAPS moved up beside OCT UP, MUTE / SOLO up to where TRANSPOSE was
+# (left of the SECTION keys), TRACK SELECT up to where MUTE / SOLO was (left of the TRACK keys).
+add(btn("transpose", "TRANSPOSE / CAPS", 0x02, 290.3, 324.4, 15.4, 11.0, bottom=True))
+add(btn("mute", "MUTE / SOLO", 0x03, 182.1, 366.9, 15.4, 11.0, led=0x80, bottom=True))
+add(btn("track_select", "TRACK SELECT", 0x04, 182.1, 409.0, 15.4, 11.0, bottom=True))
 # sections A..J and TAP (20.1 x 23.8 keys)
 for n, x, code, led in (("A", 246.8, 0x05, 0x70), ("B", 271.8, 0x06, 0x71), ("C", 296.8, 0x07, 0x72), ("D", 347.5, 0x18, 0x73),
                         ("E", 372.5, 0x19, 0x74), ("F", 422.5, 0x1A, 0x75), ("G", 447.6, 0x1B, 0x76), ("H", 472.7, 0x1C, 0x77),
@@ -208,7 +210,7 @@ for k, x in enumerate((117.2, 171.5, 225.8, 280.1)): led(0x90 + k, x, 456.9, R_B
 led(0x94, 225.2, 271.2, 2.12, True); led(0x95, 324.2, 271.2, 2.12, True)
 led(0x83, 173.5, 314.2, 2.1, True); led(0x84, 197.2, 314.2, 2.1, True)
 led(0x86, 335.6, 304.9, 2.1, True); led(0x85, 335.6, 314.2, 2.1, True)
-led(0x80, 173.5, 391.8, 2.12, True)
+led(0x80, 173.5, 356.8, 2.12, True)          # (moved with MUTE / SOLO, 2026-11-04)
 for i, x in enumerate((246.9, 271.9, 297.0, 347.2, 372.4, 422.5, 447.6, 472.8)): led(0x70 + i, x, 342.2, 2.12, True)
 led(0x20, 522.9, 342.2, 2.12, True); led(0x21, 548.0, 342.2, 2.12, True)
 for i, x in enumerate((209.2, 234.2, 259.4, 284.5, 309.6, 334.6, 359.8, 384.9)): led(i, x, 384.6, 2.1, True)
@@ -221,9 +223,10 @@ _w1 = B(478.1, 297.5)
 SEG_WINDOW = dict(x=round(_w0[0], 2), y=round(_w0[1], 2), w=round(_w1[0] - _w0[0], 2), h=round(_w1[1] - _w0[1], 2))
 
 LCD = dict(x=113.2, y=325.6, w=190.1, h=55.2)                # the white window in the top drawing (path #310)
-_c0 = B(200.0, 437.9)                                         # the SmartMedia slot (bottom path55), under the CARD label
-_c1 = B(254.1, 444.0)
-CARD = dict(x=round(_c0[0], 2), y=round(_c0[1], 2), w=round(_c1[0] - _c0[0], 2), h=round(_c1[1] - _c0[1], 2))
+# The SmartMedia slot is not on the panel any more (2026-11-04): the menu's Card item inserts and ejects the card.
+CARD = None
+# The menu button: the drawn icon left of the MASTER EFFECT bar (top path45-7).
+MENU = dict(x=78.44, y=227.2, w=7.97, h=8.52)
 
 # Knob / pot helpers for the page ------------------------------------------------------------------------------
 

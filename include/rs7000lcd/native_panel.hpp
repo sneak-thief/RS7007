@@ -69,11 +69,17 @@ public:
     std::function<void(const std::vector<uint8_t>&)> on_midi_in;
     std::function<void(unsigned code, bool down)> on_switch;  // every panel key the window presses or releases
     void proll_message(const std::string& json);
+    // The emulator setup (the menu's ROM files, audio output, MIDI ports; emu_setup.hpp): the emulator thread hands the
+    // window {"t":"setup",...} (setup_info) and the result of an Apply (setup_result); the window's Apply comes back as
+    // on_setup({"t":"setup_apply",...}).
+    void setup_info(const std::string& json);
+    void setup_result(const std::string& json);
+    std::function<void(const std::string&)> on_setup;
     bool proll_on() const { return proll_on_.load(); }
 
     std::string settings_file = "rs7000_panel.ini";          // window size, volume knobs, pickup, effect type, LCD look
 
-    struct Event { enum Kind { Sw, Pot, Enc, Pad, Card, Pickup, Restore, Limiter, Info, Proll, ProllEdit, Midi } kind; int a = 0, b = 0, c = 0; std::string s = {}; };   // Info: s is logged; ProllEdit: s = JSON; Midi: s = bytes
+    struct Event { enum Kind { Sw, Pot, Enc, Pad, Card, Pickup, Restore, Limiter, Info, Proll, ProllEdit, Midi, Setup } kind; int a = 0, b = 0, c = 0; std::string s = {}; };   // Info: s is logged; ProllEdit: s = JSON; Midi: s = bytes
 
 private:
     struct Gui;
@@ -93,6 +99,8 @@ private:
     std::mutex mutex_;
     std::vector<Event> events_;                               // window -> emulator
     std::vector<std::string> proll_in_;                       // emulator -> window: piano roll messages
+    std::string setup_info_, setup_result_;                   // emulator -> window: the setup and the last Apply's result
+    uint32_t setup_seq_ = 0;
     uint16_t leds_[Panel::kLedGroups] = {};                   // emulator -> window
     bool card_ = false;
     std::vector<uint8_t> lcd_bits_;                           // 240 x 64, 1 = dark

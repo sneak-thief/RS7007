@@ -27,6 +27,13 @@ def led_on(pg, id): return pg.evaluate("(i) => document.getElementById('led-' + 
 def log_text(pg): return pg.evaluate("() => window.RS7000Panel.logText()")     # the page keeps the log without showing it
 
 
+def mclick(pg, sel):
+    """Click a menu item: the menu (the icon left of MASTER EFFECT) is opened first if it is closed."""
+    if pg.evaluate("() => document.getElementById('bar').hidden"):
+        pg.mouse.click(*center(pg, hit(pg, "menu"))); pg.wait_for_timeout(40)
+    pg.click(sel)
+
+
 with sync_playwright() as p:
     b = p.chromium.launch()
     pg = b.new_page(viewport={"width": 1700, "height": 1300})
@@ -185,10 +192,18 @@ with sync_playwright() as p:
     check([l for l in t if l.startswith(("enc", "pad"))][:6] ==["enc 3 +1", "enc 3 -1", "enc 4 +1", "enc 4 -1", "pad 2 down vel 90", "pad 2 up"],
           f"Alt+Up/Down = encoder 3, Alt+Right/Left = encoder 4, Alt+Space = PAD 2 (released after Alt) {t[-8:]}")
 
-    print("card")
-    cx, cy = center(pg, hit(pg, "card"))
-    pg.mouse.click(cx, cy); pg.wait_for_timeout(50)
-    check(pg.evaluate("() => document.getElementById('card').classList.contains('in')") and "card inserted" in log_text(pg), "click inserts the card")
+    print("menu, card")
+    check(pg.evaluate("() => !document.querySelector('#panel .hit[data-id=\"card\"]') && !document.getElementById('card')"), "no card slot on the panel")
+    check(pg.evaluate("() => document.getElementById('bar').hidden"), "the menu is closed at first")
+    pg.mouse.click(*center(pg, hit(pg, "menu"))); pg.wait_for_timeout(50)
+    mb = pg.evaluate("""() => { const s = document.getElementById('panel'), m = s.getScreenCTM().inverse(), pt = s.createSVGPoint();
+        const r = document.getElementById('bar').getBoundingClientRect(); pt.x = r.left; pt.y = r.top; const q = pt.matrixTransform(m);
+        return [!document.getElementById('bar').hidden, q.x, q.y]; }""")
+    check(mb[0] and abs(mb[1] - 78.44) < 1 and 235 < mb[2] < 240, f"the icon left of MASTER EFFECT opens the menu under it {mb}")
+    pg.click("#btn-card"); pg.wait_for_timeout(50)
+    check(pg.evaluate("() => document.getElementById('btn-card').textContent") == "Card in" and "card inserted" in log_text(pg), "the menu's Card item inserts the card")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(30)
+    check(pg.evaluate("() => document.getElementById('bar').hidden"), "Esc closes the menu")
 
     print("LED test + shots")
     check(pg.evaluate("() => !document.getElementById('btn-ledtest')"), "no LED test button")
@@ -224,9 +239,10 @@ with sync_playwright() as p:
     print("LCD contrast")
     bar = pg.evaluate("() => [...document.querySelectorAll('.bar-actions button')].filter(b => !b.closest('.pop')).map(b => b.id)")
     check(bar.index("btn-contrast") == bar.index("btn-pickup") + 1 and bar.index("btn-limiter") == bar.index("btn-contrast") + 1
-          and bar.index("btn-keys") == bar.index("btn-limiter") + 1, f"MIDI CC Pickup, LCD Contrast, Limiter, Keys in that order {bar}")
+          and bar.index("btn-card") == bar.index("btn-limiter") + 1 and bar.index("btn-keys") == bar.index("btn-card") + 1,
+          f"MIDI CC Pickup, LCD Contrast, Limiter, Card, Keys in that order {bar}")
     check(pg.evaluate("() => document.getElementById('contrast-pop').hidden"), "the slider is hidden at first")
-    pg.click("#btn-contrast"); pg.wait_for_timeout(80)
+    mclick(pg, "#btn-contrast"); pg.wait_for_timeout(80)
     vis = pg.evaluate("() => { const p = document.getElementById('contrast-pop'), r = document.getElementById('contrast').getBoundingClientRect(); return [!p.hidden, r.height > r.width * 3]; }")
     check(vis == [True, True], f"clicking it shows a vertical slider {vis}")
     px = lambda: pg.evaluate("() => { const d = document.getElementById('lcd').getContext('2d').getImageData(0, 0, 1920, 512).data; return [d[(1 * 1920 + 1) * 4], d[(1 * 1920 + 1) * 4 + 1], d[(10 * 1920 + 1) * 4 + 1]]; }")
@@ -240,7 +256,7 @@ with sync_playwright() as p:
     check(pg.evaluate("() => localStorage.getItem('rs7000.lcdContrast')") == "80", "the contrast is remembered")
     pg.evaluate("() => window.RS7000Panel.lcdContrast(50)")
     # Hue (round the colour circle at the same lightness, white at the top) and INV
-    pg.click("#btn-contrast"); pg.wait_for_timeout(80)
+    mclick(pg, "#btn-contrast"); pg.wait_for_timeout(80)
     rgb3 = lambda y: pg.evaluate("(y) => { const d = document.getElementById('lcd').getContext('2d').getImageData(1, y, 1, 1).data; return [d[0], d[1], d[2]]; }", y)
     lum = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
     base = rgb3(10)
@@ -266,16 +282,16 @@ with sync_playwright() as p:
     check("btn-pickup" in bar and "btn-ledtest" not in bar and "btn-reset" not in bar, f"MIDI CC Pickup button; no LED test or Reset knobs button {bar}")
     check(pg.evaluate("() => document.getElementById('btn-pickup').textContent") == "MIDI CC Pickup", "button label")
     check(any(m.get("t") == "pickup" and m.get("on") is False for m in got), "pickup state sent on connect")
-    n = len(got); pg.click("#btn-pickup"); pg.wait_for_timeout(50)
+    n = len(got); mclick(pg, "#btn-pickup"); pg.wait_for_timeout(50)
     check([m for m in got[n:] if m.get("t") == "pickup"] == [{"t": "pickup", "on": True}] and pg.get_attribute("#btn-pickup", "aria-pressed") == "true", "clicking it turns pickup on in the emulator")
     # Limiter: right of LCD Contrast, "Limiter Off" / "Limiter On", sent on connect and on each click, remembered
     lim_label = lambda: pg.evaluate("() => document.getElementById('btn-limiter').textContent")
     check(lim_label() == "Limiter Off" and any(m.get("t") == "limiter" and m.get("on") is False for m in got), "Limiter Off at first, its state sent on connect")
-    n = len(got); pg.click("#btn-limiter"); pg.wait_for_timeout(50)
+    n = len(got); mclick(pg, "#btn-limiter"); pg.wait_for_timeout(50)
     check(lim_label() == "Limiter On" and pg.get_attribute("#btn-limiter", "aria-pressed") == "true"
           and [m for m in got[n:] if m.get("t") == "limiter"] == [{"t": "limiter", "on": True}], "clicking it: Limiter On, sent to the emulator")
     check(pg.evaluate("() => localStorage.getItem('rs7000.limiter')") == "1" and "limiter on" in log_text(pg), "remembered, and logged")
-    n = len(got); pg.click("#btn-limiter"); pg.wait_for_timeout(50)
+    n = len(got); mclick(pg, "#btn-limiter"); pg.wait_for_timeout(50)
     check(lim_label() == "Limiter Off" and [m for m in got[n:] if m.get("t") == "limiter"] == [{"t": "limiter", "on": False}], "and off again")
     pg.click("#midi-enable"); pg.wait_for_timeout(100)
     check(pg.evaluate("() => [...document.querySelectorAll('#midi-in option')].map(o => o.value)") == ["", "Ctl"], "MIDI IN lists the browser's inputs")
@@ -300,7 +316,7 @@ with sync_playwright() as p:
         d = [ts[i] - ts[0] for i in range(4)]
         ok = abs(d[1] - 0.64) < 0.01 and abs(d[2] - 10.0) < 0.01 and d[3] > d[2] and mt["latency"] == 30 and mt["off"] == off1
     check(ok, f"timed MIDI: time stamps keep the emulated spacing ({ts}, {mt})")
-    pg.click("#btn-pickup"); pg.wait_for_timeout(30)
+    mclick(pg, "#btn-pickup"); pg.wait_for_timeout(30)
     pg.reload(); pg.wait_for_timeout(300)
     check(pg.evaluate("() => document.getElementById('midi-in').value") == "Ctl" and pg.get_attribute("#btn-pickup", "aria-pressed") == "false", "port choice and pickup state remembered")
     if shots: pg.screenshot(path=str(shots / "connected.png"), full_page=True)
@@ -313,31 +329,19 @@ with sync_playwright() as p:
     fillof = lambda sel: cs("() => getComputedStyle(document.querySelector('%s')).fill" % sel)
     strokeof = lambda sel: cs("() => getComputedStyle(document.querySelector('%s')).stroke" % sel)
     check(cs("() => !document.getElementById('t_path121') && !document.getElementById('t_path127') && !document.getElementById('t_path132')"), "no Yamaha emblem or word")
-    check(fillof("#t_path45") == rgb("#242935") and fillof("#b_path56") == rgb("#242935"), "printing (MASTER EFFECT bar, card-slot line) #242935")
-    check(strokeof("#t_path37") == rgb("#000000") and strokeof("#t_path39") == rgb("#000000") and fillof("#b_path55") == rgb("#000000"), "case outline and card slot stay black")
+    check(fillof("#t_path45") == rgb("#242935") and fillof("#t_path45-7") == rgb("#242935"), "printing (MASTER EFFECT bar, the menu icon) #242935")
+    check(cs("() => !document.getElementById('t_path37') && !document.getElementById('b_path413') && !document.getElementById('b_path414')"), "no case outline lines (they only line the drawings up)")
     check(fillof("#panel .lcd-box") == rgb("#242935"), "box round the LCD #242935")
     check(fillof("#t_path133") == rgb("#62686F") and fillof("#t_path220") == rgb("#62686F") and fillof("#t_path177") == rgb("#62686F"), "the bars inside the LCD box #62686F")
-    card_h = cs("() => +document.querySelector('#card rect').getAttribute('height')")
-    card_y = cs("() => +document.querySelector('#card rect').getAttribute('y')")
-    c = cs("() => window.PANEL.card")
-    check(abs(c["y"] - 689.52) < 0.05 and abs(card_h - (c["h"] + 7) * 2 / 3) < 0.02 and abs(card_y + card_h - (c["y"] - 1.5 + c["h"] + 7)) < 0.02,
-          f"SmartMedia card in the slot under the CARD label ({card_y}, {card_h})")
     vb = cs("() => { const v = document.getElementById('panel').viewBox.baseVal; return [v.y, v.height]; }")
-    check(abs(vb[0] + vb[1] - 702.5) < 0.1, f"the panel ends just below the case edge (y {vb[0] + vb[1]})")
-    # the toolbar sits inside the panel, in the strip above MASTER EFFECT, left of the RS7007 badge
-    tb = pg2.evaluate("""() => { const s = document.getElementById('panel'), m = s.getScreenCTM().inverse(), pt = s.createSVGPoint();
-        const u = (x, y) => { pt.x = x; pt.y = y; const q = pt.matrixTransform(m); return [q.x, q.y]; };
-        const r = [...document.querySelectorAll('#bar button, #bar .status')].filter(e => e.offsetParent).map(e => e.getBoundingClientRect());
-        const a = u(Math.min(...r.map(q => q.left)), Math.min(...r.map(q => q.top))), b = u(Math.max(...r.map(q => q.right)), Math.max(...r.map(q => q.bottom)));
-        return [a[0], a[1], b[0], b[1], !!document.querySelector('header'), document.getElementById('bar').closest('#wrap') !== null]; }""")
-    check(tb[0] >= 66 and tb[1] >= 203 and tb[2] <= 616 and tb[3] <= 227 and not tb[4] and tb[5],
-          f"toolbar inside the panel above MASTER EFFECT, no page header ({[round(v, 1) for v in tb[:4]]})")
-    lr = pg2.evaluate("""() => { const s = document.getElementById('panel'), m = s.getScreenCTM().inverse(), pt = s.createSVGPoint();
-        const u = (x) => { pt.x = x; pt.y = 0; return pt.matrixTransform(m).x; };
-        const b = document.querySelector('#bar .bar-actions button').getBoundingClientRect(), st = document.getElementById('status').getBoundingClientRect();
-        return [u(b.left), u(st.left), u(st.right), document.getElementById('status-text').textContent]; }""")
-    check(abs(lr[0] - 78.46) < 0.6 and lr[1] > 500 and lr[2] <= 614.5 and lr[3] == "Disconnected",
-          f"buttons start at the MASTER EFFECT bar's left edge, the status (Disconnected) is at the right end ({[round(v, 1) if isinstance(v, float) else v for v in lr]})")
+    check(abs(vb[0] - 211.15) < 0.1 and abs(vb[0] + vb[1] - 693.1) < 0.1, f"the panel runs from just above to just below the case edge (y {vb[0]}..{vb[0] + vb[1]})")
+    # the moved keys (2026-11-04): TRANSPOSE beside OCT UP, MUTE/SOLO left of SECTION, TRACK SELECT left of TRACK
+    pos = pg2.evaluate("""() => Object.fromEntries(window.PANEL.buttons.filter(b => ['transpose', 'mute', 'track_select', 'oct_up', 'sec_a', 'track1'].includes(b.id)).map(b => [b.id, [b.x, b.y, b.h]]))""")
+    check(pos["transpose"][0] > pos["oct_up"][0] and abs(pos["transpose"][1] - pos["oct_up"][1]) < 0.2, f"TRANSPOSE beside OCT UP {pos['transpose']}")
+    check(pos["mute"][0] < pos["sec_a"][0] and abs(pos["mute"][1] - pos["sec_a"][1]) < pos["sec_a"][2] / 2, f"MUTE/SOLO left of the SECTION keys {pos['mute']}")
+    check(pos["track_select"][0] < pos["track1"][0] and abs(pos["track_select"][1] - pos["track1"][1]) < pos["track1"][2] / 2, f"TRACK SELECT left of the TRACK keys {pos['track_select']}")
+    mute_led = pg2.evaluate("() => window.PANEL.leds.find(l => l.id === 0x80)")
+    check(abs(mute_led["y"] - (pos["mute"][1] - 11)) < 1.5, f"the MUTE LED moved with MUTE/SOLO ({mute_led['y']})")
     lb = pg2.evaluate("() => { const f = document.querySelector('#panel .lcd-back').getBoundingClientRect(), c = document.getElementById('lcd').getBoundingClientRect(); return [f.left, f.top, f.right, f.bottom, c.left, c.top, c.right, c.bottom]; }")
     check(lb[4] - lb[0] >= 1.5 and lb[2] - lb[6] >= 1.5 and lb[5] - lb[1] >= 1.5 and lb[3] - lb[7] >= 1.5, f"pixel grid sits at least 1.5 px inside the LCD outline {[round(v, 1) for v in lb]}")
     check(cs("() => getComputedStyle(document.querySelector('#panel .lcd-back')).stroke") == rgb("#000000"), "LCD outline black")
@@ -407,11 +411,11 @@ with sync_playwright() as p:
 
     print("touch: tap zones, full screen on an iPad mini")
     pg5 = b.new_page(viewport={"width": 1133, "height": 744}); pg5.goto(PAGE.as_uri()); pg5.wait_for_timeout(300)
-    pg5.click("#btn-full"); pg5.wait_for_timeout(200)
+    mclick(pg5, "#btn-full"); pg5.wait_for_timeout(200)
     z = pg5.evaluate("""() => { const r = (id) => document.querySelector(`#panel .hit[data-id="${id}"]`).getBoundingClientRect();
         const a = r('memory1'), c = r('memory2'), x = (a.right + c.left) / 2 - 1, y = a.top + a.height / 2;
         const e = document.elementFromPoint(x, y), s = document.getElementById('panel'), w = s.getBoundingClientRect().width / s.viewBox.baseVal.width;
-        const zs = [...document.querySelectorAll('#panel #zones-full .zone')].map((q) => { const b = q.getBoundingClientRect(); return Math.min(b.width, b.height); });
+        const zs = [...document.querySelectorAll('#panel #zones .zone[data-kind="btn"]')].map((q) => { const b = q.getBoundingClientRect(); return Math.min(b.width, b.height); });
         return [e.getAttribute('class'), e.dataset.id, zs.length, Math.min(...zs), w]; }""")
     check(z[0] == "zone" and z[1] == "memory1", f"a tap between MEMORY 1 and 2 lands in MEMORY 1's tap zone ({z[:2]})")
     check(z[2] == 78 and z[3] >= 41, f"78 tap zones, the smallest {z[3]:.1f} pt on an iPad mini (scale {z[4]:.3f})")
@@ -420,27 +424,15 @@ with sync_playwright() as p:
         c = document.querySelector('#panel .hit[data-id="memory2"]').getBoundingClientRect(); return [(a.right + c.left) / 2 - 1, a.top + a.height / 2]; }"""))
     pg5.wait_for_timeout(60)
     check("sw 0x2A MEMORY 1 down" in "\n".join(log_text(pg5).splitlines()[n0:]), "... and presses MEMORY 1")
-    vis = pg5.evaluate("() => ['#bar', '#bar-handle', '#card', '#btn-card', '#btn-drawer'].map((q) => getComputedStyle(document.querySelector(q)).display)")
-    check(vis[0] == "none" and vis[1] == "block" and vis[2] == "none" and vis[4] == "none",
-          f"full screen: the toolbar folds into its button, the card slot and the Hardware view button are gone ({vis})")
-    pg5.click("#bar-handle"); pg5.wait_for_timeout(60)
-    check(pg5.evaluate("() => getComputedStyle(document.getElementById('bar')).display") == "flex", "the button opens the toolbar")
-    pg5.click("#btn-card"); pg5.wait_for_timeout(60)
-    check(pg5.evaluate("() => document.getElementById('btn-card').textContent") == "Card in" and "card inserted" in log_text(pg5), "the toolbar's Card button inserts the card")
-    pg5.mouse.click(400, 300); pg5.wait_for_timeout(60)
-    check(pg5.evaluate("() => getComputedStyle(document.getElementById('bar')).display") == "none", "a tap elsewhere folds the toolbar again")
-    where = """() => { const s = document.getElementById('panel'), m = s.getScreenCTM().inverse(), pt = s.createSVGPoint();
-        const u = (el) => { const r = el.getBoundingClientRect(); pt.x = r.left + r.width / 2; pt.y = r.top + r.height / 2; const q = pt.matrixTransform(m); return [Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10]; };
-        return [u(document.querySelector('#panel .hit[data-id="track_select"]')), u(document.querySelector('#panel .face[data-face="track_select"]')),
-                u(document.querySelector('#panel .ts-move path')), u(document.getElementById('badge'))]; }"""
-    full_at = pg5.evaluate(where)
-    check(pg5.evaluate("() => getComputedStyle(document.getElementById('t_rs7007_path261')).display") == "none", "full screen: the badge without its small print")
-    check(abs(full_at[0][0] - 83) < 0.3 and abs(full_at[0][1] - 649.5) < 0.3 and abs(full_at[1][0] - 83) < 0.3, f"full screen: TRACK SELECT sits left of MUTE/SOLO ({full_at[:2]})")
-    pg5.click("#bar-handle"); pg5.click("#btn-full"); pg5.wait_for_timeout(200)
-    hw_at = pg5.evaluate(where)
-    check(abs(hw_at[0][0] - 108.4) < 0.3 and abs(hw_at[0][1] - 675.2) < 0.3, f"... and under it, as on the hardware, outside full screen ({hw_at[0]})")
-    small = pg5.evaluate("() => getComputedStyle(document.getElementById('t_rs7007_path261')).display")
-    check(abs(full_at[3][0] - hw_at[3][0] - 1.5) < .6 and small != "none", f"the badge keeps its place and size; its small print shows outside full screen ({hw_at[3]}, {full_at[3]}, {small})")
+    vis = pg5.evaluate("() => [document.getElementById('bar').hidden, getComputedStyle(document.getElementById('btn-drawer')).display]")
+    check(vis[0], "full screen: the menu is closed")
+    pg5.mouse.click(*center(pg5, hit(pg5, "menu"))); pg5.wait_for_timeout(60)
+    vis = pg5.evaluate("() => [document.getElementById('bar').hidden, getComputedStyle(document.getElementById('btn-drawer')).display]")
+    check(not vis[0] and vis[1] == "none", f"full screen: the same icon opens the menu, without Hardware view {vis}")
+    pg5.mouse.click(600, 400); pg5.wait_for_timeout(60)
+    check(pg5.evaluate("() => document.getElementById('bar').hidden"), "a tap elsewhere closes it")
+    mclick(pg5, "#btn-full"); pg5.wait_for_timeout(200)
+    check(not pg5.evaluate("() => document.body.classList.contains('full')"), "the menu's Full screen leaves full screen")
 
     b.close()
 

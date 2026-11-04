@@ -27,6 +27,9 @@ public:
 
     bool open_input(const std::string& want, std::string* err);
     bool open_output(unsigned port, const std::string& want, std::string* err);   // port 0 = OUT A, 1 = OUT B
+    // Close a port again (the emulator setup switches ports while the emulator runs; open_* after close_* reopens).
+    void close_input();
+    void close_output(unsigned port);
 
     std::vector<uint8_t> take_input();              // emulation thread: bytes received since the last call
     void send(unsigned port, uint8_t byte);          // a byte the OS sent on OUT A (0) / OUT B (1)

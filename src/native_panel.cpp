@@ -48,6 +48,7 @@
 #include "native_piano_roll.hpp"
 
 #include "rs7000lcd/panel_bridge.hpp"     // Json
+#include "rs7000lcd/file_dialog.hpp"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -154,7 +155,8 @@ struct NativePanel::Gui {
     // ---- geometry (panel units = the SVG viewBox) ----
     double vx = 0, vy = 0, vw = 0, vh = 0, S = 3; int W = 0, H = 0;   // W x H: the reference size (S px per unit)
     // the toolbar's strip in the panel (index "bar": x0, y0, x1, y1), above MASTER EFFECT / SAMPLING, as on the page
-    double tb_x0 = 70, tb_y0 = 206.5, tb_x1 = 614, tb_y1 = 224.5;
+    // the menu icon, left of the MASTER EFFECT bar (index "menu": x, y, w, h); the menu opens under it
+    double mn_x = 78.44, mn_y = 227.2, mn_w = 7.97, mn_h = 8.52;
     // ---- the artwork, drawn from the SVG at the window's pixel size (ui/native_assets.py) ----
     std::unique_ptr<lunasvg::Document> doc;
     struct Set { std::string id, attr, on, off; };
@@ -189,7 +191,7 @@ struct NativePanel::Gui {
     float font_em = 1;                                // (ascent - descent) / units per em: stbtt sizes by height
     struct Face { SDL_Texture* tex = nullptr; stbtt_bakedchar ch[96]; int tw = 0, th = 0; float ascent = 0; };
     std::map<int, Face> faces;
-    enum Kind { Btn, Knob, Enc, Sel, Pad, Card };
+    enum Kind { Btn, Knob, Enc, Sel, Pad, Card, Menu };
     struct Hit { Kind kind; std::string id, title; int code = -1, k = -1, n = -1; bool circle = false; double cx = 0, cy = 0, r = 0, x = 0, y = 0, w = 0, h = 0; };
     std::vector<Hit> hits;
     struct Ptr { double cx, cy, ang, x1, y1, x2, y2; };
@@ -231,7 +233,7 @@ struct NativePanel::Gui {
     bool pop = false; int pop_drag = -1, pop_hover = -1;   // the LCD Contrast popup; 0 contrast, 1 hue, 2 INV, 3 reset
     std::string status;
     std::string readout; double ro_x = 0, ro_y = 0; uint64_t ro_until = 0;
-    int hover = -1, bar_hover = -1, bar_down = -1;
+    int hover = -1;
     struct Drag {
         int hit = -1; Kind kind = Btn; int button = 0; float x = 0, y = 0, x0 = 0, y0 = 0; double v0 = 0, acc = 0;
         int k = 0, dir = 1; bool spun = false, moved = false, rel = false; uint64_t hold_start = 0, next_tick = 0;
@@ -440,7 +442,7 @@ struct NativePanel::Gui {
         for (const Json& h : j.get("hits")->arr) {
             Hit x;
             const std::string k = str(h.get("kind"));
-            x.kind = k == "btn" ? Btn : k == "knob" ? Knob : k == "enc" ? Enc : k == "sel" ? Sel : k == "pad" ? Pad : Card;
+            x.kind = k == "btn" ? Btn : k == "knob" ? Knob : k == "enc" ? Enc : k == "sel" ? Sel : k == "pad" ? Pad : k == "menu" ? Menu : Card;
             x.id = str(h.get("id")); x.title = str(h.get("title"));
             x.code = int(num(h.get("code"), -1)); x.k = int(num(h.get("k"), -1)); x.n = int(num(h.get("n"), -1));
             x.circle = str(h.get("shape")) == "circle";
@@ -475,8 +477,8 @@ struct NativePanel::Gui {
             const int n = int(num(p.get("n")));
             if (n == 0 || n == 1) pads[n] = PadDef{num(p.get("x")), num(p.get("y")), num(p.get("w")), num(p.get("h"))};
         }
-        if (const Json* t = j.get("bar"); t && t->type == Json::Type::Array && t->arr.size() == 4) {
-            tb_x0 = num(&t->arr[0]); tb_y0 = num(&t->arr[1]); tb_x1 = num(&t->arr[2]); tb_y1 = num(&t->arr[3]);
+        if (const Json* m = j.get("menu"); m && m->type == Json::Type::Object) {
+            mn_x = num(m->get("x"), mn_x); mn_y = num(m->get("y"), mn_y); mn_w = num(m->get("w"), mn_w); mn_h = num(m->get("h"), mn_h);
         }
         const Json* l = j.get("lcd_canvas");
         lcd_x = num(l->get("x")); lcd_y = num(l->get("y")); lcd_w = num(l->get("w")); lcd_h = num(l->get("h"));
@@ -741,94 +743,263 @@ struct NativePanel::Gui {
         rrect(x + 1, y + 1, w - 2, h - 2, std::max(0.f, r - 1), fill_c);
     }
 
-    // ---- toolbar: the page's buttons, in the panel's empty strip above MASTER EFFECT / SAMPLING (index "bar"), sized
-    // with the panel as on the page (web/panel.css .bar), from the left edge of the MASTER EFFECT bar.  No connection
-    // status: the emulator runs in this program.
-    // The page's Sound and Hardware view buttons are for the browser (its sound, its MIDI ports and connection); this
-    // window plays through the emulator and has neither.  Piano Roll opens its own window (native_piano_roll.inl).
-    enum BarId { kProll, kPickup, kContrast, kAbc, kLimiter, kKeys };
-    struct BarBtn { int id; std::string label; float x, w, y = 0, h = 0; };
-    std::vector<BarBtn> bar_btns;
+    // ---- the menu: the drawn icon left of MASTER EFFECT opens it (hit kind "menu"), as on the page (web/template.html
+    // #bar).  The page's Sound, Hardware view and Full screen are for the browser; this window plays through the
+    // emulator.  Piano Roll opens its own window (native_piano_roll.inl); Emulator setup opens the setup dialog.
+    enum MenuId { kProll, kPickup, kContrast, kLimiter, kCard, kKeys, kSetup };
+    struct MenuItem { int id; std::string label; float x, y, w, h; };
+    std::vector<MenuItem> menu_items;
+    bool menu_open = false;
     std::string bar_logged;
-    float bar_btn_h() const { return std::round(su(13.5)); }
-    float bar_btn_y() const { return std::round(sy((tb_y0 + tb_y1) / 2) - bar_btn_h() / 2); }
-    float bar_font() const { return std::max(7.f, su(6.3)); }
-    void layout_bar() {
-        bar_btns.clear();
-        const float size = bar_font(), pad = su(4.6);
-        std::vector<std::pair<int, std::string>> items{{kProll, "Piano Roll"}, {kPickup, "MIDI CC Pickup"}, {kContrast, "LCD Contrast"}};
-        if (np.naming_.load()) items.push_back({kAbc, "ABC keys"});
-        items.push_back({kLimiter, np.limiter_.load() ? "Limiter On" : "Limiter Off"});
-        items.push_back({kKeys, "Keys"});
-        float x = sx(tb_x0);
-        const float y = bar_btn_y(), h = bar_btn_h();
-        for (const auto& it : items) {
-            const float fs = it.first == kAbc ? std::max(6.f, su(5.6)) : size;
-            const float w = std::round(text_width(it.second, fs) + 2 * (it.first == kAbc ? su(3.6) : pad));
-            bar_btns.push_back({it.first, it.second, std::round(x), w, y, h});
-            x += w + su(3);
+    float menu_font() const { return 14 * ui; }
+    std::string menu_label(int id) const {
+        switch (id) {
+        case kProll: return "Piano Roll"; case kPickup: return "MIDI CC Pickup"; case kContrast: return "LCD Contrast";
+        case kLimiter: return "Limiter"; case kCard: return card_in ? "Card in (eject)" : "Card out (insert)"; case kKeys: return "Keys";
+        default: return "Emulator setup...";
         }
-        if (np.log) {                                     // where the buttons are, for tests (--panel-log)
-            std::string l = "toolbar:";
-            for (const BarBtn& b : bar_btns) l += " " + b.label + " @" + std::to_string(int(b.x + b.w / 2)) + "," + std::to_string(int(b.y + b.h / 2));
+    }
+    void layout_menu() {
+        menu_items.clear();
+        std::vector<int> ids{kProll, kPickup, kContrast, kLimiter, kCard, kKeys};
+        if (!setup_json.empty()) ids.push_back(kSetup);
+        float w = 0;
+        for (int id : ids) w = std::max(w, text_width(menu_label(id), menu_font()));
+        w = std::round(w + 2 * 12 * ui + 28 * ui);
+        const float h = std::round(32 * ui), x = std::round(sx(mn_x)) + 6 * ui;
+        float y = std::round(sy(mn_y + mn_h + 1.5)) + 6 * ui;
+        for (int id : ids) { menu_items.push_back({id, menu_label(id), x, y, w, h}); y += h + 2 * ui; }
+        if (np.log) {                                     // where the items are, for tests (--panel-log)
+            std::string l = "menu:";
+            for (const MenuItem& m : menu_items) l += " " + m.label + " @" + std::to_string(int(m.x + m.w / 2)) + "," + std::to_string(int(m.y + m.h / 2));
             if (l != bar_logged) { bar_logged = l; np.push({Event::Info, 0, 0, 0, l}); }
         }
     }
-    int bar_hit(float x, float y) const {
-        for (size_t i = 0; i < bar_btns.size(); ++i) {
-            const BarBtn& b = bar_btns[i];
-            if (b.id != kAbc && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return int(i);
+    int menu_hit(float x, float y) const {
+        if (!menu_open) return -1;
+        for (size_t i = 0; i < menu_items.size(); ++i) {
+            const MenuItem& m = menu_items[i];
+            if (x >= m.x && x < m.x + m.w && y >= m.y && y < m.y + m.h) return int(i);
         }
         return -1;
     }
-    bool bar_pressed(int i) const {
-        const int id = bar_btns[size_t(i)].id;
-        return (id == kProll && pr.enabled) || (id == kPickup && np.pickup_.load()) || (id == kContrast && pop) || (id == kKeys && help) || (id == kLimiter && np.limiter_.load());
+    bool menu_box(float x, float y) const {               // inside the menu's box (between items too)
+        if (!menu_open || menu_items.empty()) return false;
+        const MenuItem& a = menu_items.front(); const MenuItem& b = menu_items.back();
+        return x >= a.x - 6 * ui && x < a.x + a.w + 6 * ui && y >= a.y - 6 * ui && y < b.y + b.h + 6 * ui;
     }
-    void bar_click(int i) {
-        const int id = bar_btns[size_t(i)].id;
-        if (id == kProll) pr.set_enabled(!pr.enabled);
+    bool menu_checked(int id) const {
+        return (id == kProll && pr.enabled) || (id == kPickup && np.pickup_.load()) || (id == kContrast && pop) || (id == kKeys && help) ||
+               (id == kLimiter && np.limiter_.load()) || (id == kCard && card_in);
+    }
+    void menu_click(int i) {
+        const int id = menu_items[size_t(i)].id;
+        if (id == kProll) { pr.set_enabled(!pr.enabled); menu_open = false; }
         else if (id == kPickup) { const bool on = !np.pickup_.load(); np.pickup_ = on; np.push({Event::Pickup, on ? 1 : 0}); }
         else if (id == kContrast) { pop = !pop; pop_drag = -1; }
-        else if (id == kKeys) help = !help;
+        else if (id == kKeys) { help = !help; menu_open = false; }
         else if (id == kLimiter) { const bool on = !np.limiter_.load(); np.limiter_ = on; np.push({Event::Limiter, on ? 1 : 0}); }
+        else if (id == kCard) np.push({Event::Card, card_in ? 0 : 1});
+        else if (id == kSetup) { setup_open(); menu_open = false; }
         dirty = true;
     }
-    void draw_bar() {
-        layout_bar();
-        const SDL_Color ink{0xe8, 0xe9, 0xec, 255};
-        const float mid = sy((tb_y0 + tb_y1) / 2);
-        const float r = su(2.6), bw = std::max(1.f, std::round(su(0.45)));
-        for (size_t i = 0; i < bar_btns.size(); ++i) {
-            const BarBtn& b = bar_btns[i];
-            if (b.id == kAbc) {                           // a naming page: the letter keys are alphabetical
-                const float fs = std::max(6.f, su(5.6)), hh = fs + 2 * su(2.4);
-                rrect(b.x, mid - hh / 2, b.w, hh, su(2), SDL_Color{0xff, 0x9d, 0x1a, 255});
-                text(b.x + su(3.6), mid - fs * 0.62f, b.label, fs, SDL_Color{0x11, 0x11, 0x11, 255});
-                continue;
-            }
-            const bool on = bar_pressed(int(i)) || bar_down == int(i);
-            const SDL_Color line = on ? SDL_Color{0xff, 0x9d, 0x1a, 255} : bar_hover == int(i) ? SDL_Color{0x5a, 0x5f, 0x69, 255} : SDL_Color{0x34, 0x37, 0x3d, 255};
-            rrect(b.x, b.y, b.w, b.h, r, line);
-            rrect(b.x + bw, b.y + bw, b.w - 2 * bw, b.h - 2 * bw, std::max(0.f, r - bw), on ? SDL_Color{0x2b, 0x2e, 0x34, 255} : SDL_Color{0x1f, 0x21, 0x25, 255});
-            text(b.x + su(4.6), mid - bar_font() * 0.62f, b.label, bar_font(), ink);
+    void draw_menu() {
+        // a naming page: the letter keys are alphabetical; "ABC" beside the icon
+        if (np.naming_.load()) {
+            const float fs = std::max(6.f, su(5.4)), x = sx(mn_x + mn_w + 1.6), y = sy(mn_y + .3), h = su(mn_h - .6);
+            const float w = std::round(text_width("ABC", fs) + 2 * su(2.4));
+            rrect(x, y, w, h, su(1.5), SDL_Color{0xff, 0x9d, 0x1a, 255});
+            text(x + su(2.4), y + (h - fs * 1.15f) / 2, "ABC", fs, SDL_Color{0x11, 0x11, 0x11, 255});
         }
+        if (menu_open) fill(sx(mn_x - 1.5), sy(mn_y - 1.5), su(mn_w + 3), su(mn_h + 3), SDL_Color{0xff, 0x9d, 0x1a, 0x55});
+        layout_menu();
+        if (!menu_open) return;
+        const MenuItem& a = menu_items.front(); const MenuItem& b = menu_items.back();
+        const float bx = a.x - 6 * ui, by = a.y - 6 * ui, bw = a.w + 12 * ui, bh = b.y + b.h - a.y + 12 * ui;
+        rrect(bx + 2 * ui, by + 8 * ui, bw, bh, 10 * ui, SDL_Color{0, 0, 0, 0x60});
+        rbutton(bx, by, bw, bh, SDL_Color{0x1f, 0x21, 0x25, 0xf5}, SDL_Color{0x34, 0x37, 0x3d, 255}, 10 * ui);
+        const SDL_Color ink{0xe8, 0xe9, 0xec, 255}, acc{0xff, 0x9d, 0x1a, 255};
+        for (size_t i = 0; i < menu_items.size(); ++i) {
+            const MenuItem& m = menu_items[i];
+            const bool on = menu_checked(m.id);
+            if (int(i) == menu_hover || on) rrect(m.x, m.y, m.w, m.h, 6 * ui, SDL_Color{0x2b, 0x2e, 0x34, 255});
+            if (on) {
+                const float cx = m.x + m.w - 18 * ui, cy = m.y + m.h / 2;
+                line(cx - 5 * ui, cy, cx - 1.5f * ui, cy + 3.5f * ui, std::max(1.5f, 2 * ui), acc);
+                line(cx - 1.5f * ui, cy + 3.5f * ui, cx + 5 * ui, cy - 4 * ui, std::max(1.5f, 2 * ui), acc);
+            }
+            text(m.x + 12 * ui, m.y + (m.h - menu_font() * 1.2f) / 2, m.label, menu_font(), ink);
+        }
+    }
+    int menu_hover = -1;
+
+    // ---- the emulator setup dialog: rs7000_boot's ROM files, audio output and MIDI ports (emu_setup.hpp).  The
+    // emulator thread hands over {"t":"setup",...} (pull); Apply goes back as {"t":"setup_apply",...} (Event::Setup).
+    std::string setup_json;                               // the last {"t":"setup"} (empty: not offered)
+    struct Opt { std::string value, label; };
+    struct SetupView {
+        bool open = false;
+        std::string flash, style, wave, audio, midi[3];
+        bool wave_le = false;
+        std::vector<Opt> audio_opts, midi_in_opts, midi_out_opts;
+        std::string note; bool note_err = false;
+        int drop = -1;                                    // the open list: 0 audio, 1 MIDI IN, 2 OUT A, 3 OUT B
+        int hover = -1;
+    } su_;
+    struct SuHit { int id; float x, y, w, h; };          // ids: 0..2 browse ROM, 3..4 clear style/le, 10..13 lists, 20 apply, 21 close, 100+ list entries
+    std::vector<SuHit> su_hits;
+    void setup_parse(const std::string& js, SetupView& v) {
+        Json j;
+        if (!Json::parse(js, &j)) return;
+        v.flash = str(j.get("flash")); v.style = str(j.get("style")); v.wave = str(j.get("wave"));
+        v.wave_le = j.get("wave_le") && j.get("wave_le")->b;
+        auto opts = [](const Json* o, std::vector<Opt>& out, std::string& cur) {
+            out.clear();
+            if (!o) return;
+            cur = str(o->get("cur"));
+            if (const Json* a = o->get("opts"); a && a->type == Json::Type::Array)
+                for (const Json& e : a->arr) out.push_back({str(e.get("value")), e.get("label") ? str(e.get("label")) : str(e.get("value"))});
+        };
+        opts(j.get("audio"), v.audio_opts, v.audio);
+        if (const Json* m = j.get("midi")) {
+            opts(m->get("in"), v.midi_in_opts, v.midi[0]);
+            opts(m->get("a"), v.midi_out_opts, v.midi[1]);
+            std::vector<Opt> tmp; opts(m->get("b"), tmp, v.midi[2]);
+        }
+    }
+    void setup_open() { if (setup_json.empty()) return; const std::string n = su_.note; setup_parse(setup_json, su_); su_.open = true; su_.drop = -1; su_.note.clear(); (void)n; dirty = true; }
+    std::string setup_request() const {
+        auto q = [](const std::string& v) { std::string o = "\""; for (char c : v) { if (c == '"' || c == '\\') o += '\\'; o += c; } return o + "\""; };
+        return "{\"t\":\"setup_apply\",\"flash\":" + q(su_.flash) + ",\"style\":" + q(su_.style) + ",\"wave\":" + q(su_.wave) +
+               ",\"wave_le\":" + (su_.wave_le ? "true" : "false") + ",\"audio\":" + q(su_.audio) + ",\"midi_in\":" + q(su_.midi[0]) +
+               ",\"midi_a\":" + q(su_.midi[1]) + ",\"midi_b\":" + q(su_.midi[2]) + "}";
+    }
+    std::string elide(const std::string& t, float size, float w) {
+        if (text_width(t, size) <= w) return t;
+        for (size_t k = 1; k < t.size(); ++k) { std::string e = "..." + t.substr(k); if (text_width(e, size) <= w) return e; }
+        return "...";
+    }
+    const std::vector<Opt>& su_opts(int d) const { return d == 0 ? su_.audio_opts : d == 1 ? su_.midi_in_opts : su_.midi_out_opts; }
+    std::string& su_val(int d) { return d == 0 ? su_.audio : su_.midi[d - 1]; }
+    std::string su_label(int d) {
+        const std::string& v = su_val(d);
+        if (v.empty()) return "(none)";
+        for (const Opt& o : su_opts(d)) if (o.value == v) return o.label;
+        return v;
+    }
+    void draw_setup(float ow, float oh) {
+        su_hits.clear();
+        const float fs = 13 * ui, rh = 30 * ui, pad = 18 * ui, lw = 150 * ui;
+        const float bw = std::min(ow - 20 * ui, 760 * ui), bh = 14 * rh;
+        const float x = std::round((ow - bw) / 2), y = std::round(std::max(10 * ui, (oh - bh) / 2));
+        fill(0, 0, ow, oh, SDL_Color{0, 0, 0, 0x90});
+        rbutton(x, y, bw, bh, SDL_Color{0x1f, 0x21, 0x25, 255}, SDL_Color{0x34, 0x37, 0x3d, 255}, 12 * ui);
+        const SDL_Color ink{0xe8, 0xe9, 0xec, 255}, dim{0x9a, 0x9e, 0xa7, 255}, field{0x10, 0x11, 0x13, 255}, ln{0x34, 0x37, 0x3d, 255};
+        float yy = y + pad;
+        text(x + pad, yy, "Emulator setup", 17 * ui, ink); yy += rh;
+        text(x + pad, yy, "ROM files", 14 * ui, ink);
+        text(x + pad + 90 * ui, yy + 2 * ui, "changing them restarts the emulator (the SRAM and the card are saved first)", 11.5f * ui, dim); yy += rh;
+        const float fx = x + pad + lw, fw = bw - 2 * pad - lw;
+        auto button = [&](int id, float bx, float by, float w, const std::string& t) {
+            rbutton(bx, by, w, rh - 6 * ui, su_.hover == id ? SDL_Color{0x2b, 0x2e, 0x34, 255} : SDL_Color{0x1f, 0x21, 0x25, 255}, ln, 6 * ui);
+            text(bx + (w - text_width(t, fs)) / 2, by + (rh - 6 * ui - fs * 1.2f) / 2, t, fs, ink);
+            su_hits.push_back({id, bx, by, w, rh - 6 * ui});
+        };
+        const char* rl[3] = {"Flash (4 MB)", "Style ROM (optional)", "Wave ROM (16 MB)"};
+        std::string* rv[3] = {&su_.flash, &su_.style, &su_.wave};
+        for (int r = 0; r < 3; ++r) {
+            text(x + pad, yy + 4 * ui, rl[r], fs, dim);
+            const float bwid = 90 * ui, cw = r == 1 ? 64 * ui : 0;
+            const float pw = fw - bwid - 6 * ui - (cw ? cw + 6 * ui : 0);
+            rbutton(fx, yy, pw, rh - 6 * ui, field, ln, 6 * ui);
+            text(fx + 8 * ui, yy + (rh - 6 * ui - fs * 1.2f) / 2, rv[r]->empty() ? "(none)" : elide(*rv[r], fs, pw - 16 * ui), fs, rv[r]->empty() ? dim : ink);
+            button(r, fx + pw + 6 * ui, yy, bwid, "Browse...");
+            if (r == 1) button(3, fx + pw + 12 * ui + bwid, yy, cw, "Clear");
+            yy += rh;
+        }
+        // little-endian
+        {
+            const float bs = 14 * ui, bx = fx, by = yy + 4 * ui;
+            if (su_.wave_le) rrect(bx, by, bs, bs, 3 * ui, SDL_Color{0xff, 0x9d, 0x1a, 255});
+            else rbutton(bx, by, bs, bs, field, SDL_Color{0x76, 0x7a, 0x82, 255}, 3 * ui);
+            text(bx + bs + 8 * ui, yy + 2 * ui, "the wave image is little-endian (--swp-wave-le)", fs, dim);
+            su_hits.push_back({4, bx, by - 2 * ui, fw, bs + 4 * ui});
+            yy += rh;
+        }
+        yy += 6 * ui;
+        text(x + pad, yy, "Audio and MIDI", 14 * ui, ink);
+        text(x + pad + 120 * ui, yy + 2 * ui, "applied at once", 11.5f * ui, dim); yy += rh;
+        const char* ll[4] = {"Audio output", "MIDI IN from", "MIDI OUT A to", "MIDI OUT B to"};
+        float list_y[4];
+        for (int d = 0; d < 4; ++d) {
+            text(x + pad, yy + 4 * ui, ll[d], fs, dim);
+            rbutton(fx, yy, fw, rh - 6 * ui, su_.hover == 10 + d ? SDL_Color{0x18, 0x19, 0x1c, 255} : field, su_.drop == d ? SDL_Color{0xff, 0x9d, 0x1a, 255} : ln, 6 * ui);
+            text(fx + 8 * ui, yy + (rh - 6 * ui - fs * 1.2f) / 2, elide(su_label(d), fs, fw - 40 * ui), fs, ink);
+            const float ax = fx + fw - 18 * ui, ay = yy + (rh - 6 * ui) / 2;
+            line(ax - 4 * ui, ay - 2 * ui, ax, ay + 2 * ui, std::max(1.f, 1.5f * ui), dim); line(ax, ay + 2 * ui, ax + 4 * ui, ay - 2 * ui, std::max(1.f, 1.5f * ui), dim);
+            su_hits.push_back({10 + d, fx, yy, fw, rh - 6 * ui});
+            list_y[d] = yy + rh - 4 * ui;
+            yy += rh;
+        }
+        yy += 4 * ui;
+        text(x + pad, yy, elide(su_.note, fs, bw - 2 * pad), fs, su_.note_err ? SDL_Color{0xe5, 0x48, 0x4d, 255} : dim);
+        const float by = y + bh - pad - (rh - 6 * ui);
+        button(21, x + bw - pad - 90 * ui, by, 90 * ui, "Close");
+        button(20, x + bw - pad - 190 * ui, by, 90 * ui, "Apply");
+        // the open list, over everything
+        if (su_.drop >= 0) {
+            std::vector<Opt> opts{{"", "(none)"}};
+            for (const Opt& o : su_opts(su_.drop)) opts.push_back(o);
+            const float ih = 26 * ui, lh = std::min(float(opts.size()) * ih + 8 * ui, oh - list_y[su_.drop] - 8 * ui);
+            rbutton(fx, list_y[su_.drop], fw, lh, SDL_Color{0x1f, 0x21, 0x25, 255}, SDL_Color{0xff, 0x9d, 0x1a, 255}, 6 * ui);
+            for (size_t k = 0; k < opts.size(); ++k) {
+                const float iy = list_y[su_.drop] + 4 * ui + float(k) * ih;
+                if (iy + ih > list_y[su_.drop] + lh) break;
+                if (su_.hover == 100 + int(k)) rrect(fx + 4 * ui, iy, fw - 8 * ui, ih, 4 * ui, SDL_Color{0x2b, 0x2e, 0x34, 255});
+                text(fx + 12 * ui, iy + (ih - fs * 1.2f) / 2, elide(opts[k].label, fs, fw - 24 * ui), fs, opts[k].value == su_val(su_.drop) ? SDL_Color{0xff, 0x9d, 0x1a, 255} : ink);
+                su_hits.push_back({100 + int(k), fx, iy, fw, ih});
+            }
+        }
+    }
+    int setup_hit(float x, float y) const {
+        int best = -1;                                    // the open list's entries are on top (added last)
+        for (const SuHit& h : su_hits) if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) best = h.id;
+        return best;
+    }
+    void setup_click(int id) {
+        if (su_.drop >= 0 && id >= 100) {
+            const int k = id - 100;
+            su_val(su_.drop) = k == 0 ? std::string() : su_opts(su_.drop)[size_t(k - 1)].value;
+            su_.drop = -1; dirty = true; return;
+        }
+        su_.drop = -1;
+        if (id >= 0 && id <= 2) {
+            std::string* v = id == 0 ? &su_.flash : id == 1 ? &su_.style : &su_.wave;
+            std::string out, err;
+            static const char* titles[3] = {"Flash image (IC37 + IC79)", "Style ROM (IC93)", "Wave ROM image"};
+            if (pick_file(titles[id], *v, &out, &err)) *v = out;
+            else if (!err.empty()) { su_.note = err; su_.note_err = true; }
+        } else if (id == 3) su_.style.clear();
+        else if (id == 4) su_.wave_le = !su_.wave_le;
+        else if (id >= 10 && id <= 13) su_.drop = id - 10;
+        else if (id == 20) { su_.note = "Applying..."; su_.note_err = false; np.push({Event::Setup, 0, 0, 0, setup_request()}); }
+        else if (id == 21) su_.open = false;
+        dirty = true;
     }
 
     // ---- the LCD Contrast popup (the page's #contrast-pop): Contrast and Hue sliders, INV, reset ----
     struct PopGeo { float x, y, w, h, col[2], sl_top, sl_h, inv_x, inv_y, inv_w, inv_h, rs_x, rs_y, rs_w, rs_h; };
     PopGeo pop_geo() {
         PopGeo g{};
-        const BarBtn* b = nullptr;
-        for (const BarBtn& t : bar_btns) if (t.id == kContrast) b = &t;
+        const MenuItem* b = nullptr;
+        for (const MenuItem& t : menu_items) if (t.id == kContrast) b = &t;
         const float cw = 46 * ui, gap = 14 * ui, pad = 10 * ui;
         g.w = std::round(2 * cw + gap + 2 * pad);
         g.sl_h = std::round(160 * ui);
         g.h = std::round(pad + 16 * ui + 8 * ui + g.sl_h + 8 * ui + 14 * ui + 8 * ui + 18 * ui + 8 * ui + 20 * ui + 8 * ui);
         int ow = 0, oh = 0; SDL_GetRendererOutputSize(ren, &ow, &oh);
-        const float bx = b ? b->x + b->w / 2 : float(ow) / 2;
-        g.x = std::round(std::clamp(bx - g.w / 2, 4.f, float(ow) - g.w - 4));
-        g.y = std::round(b ? b->y + b->h + 6 * ui : bar_btn_y() + bar_btn_h() + 6 * ui);
+        g.x = std::round(std::clamp(b ? b->x + b->w + 18 * ui : float(ow) / 2 - g.w / 2, 4.f, float(ow) - g.w - 4));   // right of the menu
+        g.y = std::round(std::clamp(b ? b->y - 6 * ui : sy(mn_y + mn_h), 4.f, std::max(4.f, float(oh) - g.h - 4)));
         g.col[0] = g.x + pad + cw / 2; g.col[1] = g.x + pad + cw + gap + cw / 2;
         g.sl_top = g.y + pad + 16 * ui + 8 * ui;
         const float row = g.sl_top + g.sl_h + 8 * ui + 14 * ui + 8 * ui;
@@ -1034,9 +1205,10 @@ struct NativePanel::Gui {
             frame(x, y, tw + 2 * pad, size + 2 * pad, 1, SDL_Color{0xff, 0x9d, 0x1a, 0xaa});
             text(x + pad, y + pad - size * 0.12f, readout, size, SDL_Color{255, 255, 255, 255});
         }
-        draw_bar();
+        draw_menu();
         if (pop) draw_pop();
         if (help) draw_help(float(ow), float(oh));
+        if (su_.open) draw_setup(float(ow), float(oh));
         SDL_RenderPresent(ren);
         dirty = false;
 
@@ -1093,6 +1265,10 @@ struct NativePanel::Gui {
     void mouse_down(const SDL_MouseButtonEvent& e) {
         const SDL_Keymod mod = SDL_GetModState();
         const bool alt = mod & KMOD_ALT;
+        if (su_.open) {
+            if (e.button == SDL_BUTTON_LEFT) { const int id = setup_hit(float(e.x), float(e.y)); if (id >= 0) setup_click(id); else if (su_.drop >= 0) { su_.drop = -1; dirty = true; } }
+            return;
+        }
         if (help) { help = false; dirty = true; return; }
         if (pop) {
             const int part = pop_part(float(e.x), float(e.y));
@@ -1106,10 +1282,16 @@ struct NativePanel::Gui {
                 dirty = true;
                 return;
             }
-            const int b = bar_hit(float(e.x), float(e.y));
-            if (b < 0 || bar_btns[size_t(b)].id != kContrast) { pop = false; dirty = true; }   // a click outside closes it (and still counts)
+            const int b = menu_hit(float(e.x), float(e.y));
+            if (b < 0 || menu_items[size_t(b)].id != kContrast) { pop = false; dirty = true; }   // a click outside closes it (and still counts)
         }
-        if (const int b = bar_hit(float(e.x), float(e.y)); b >= 0) { bar_down = b; dirty = true; return; }
+        if (menu_open) {
+            if (const int b = menu_hit(float(e.x), float(e.y)); b >= 0) { if (e.button == SDL_BUTTON_LEFT) menu_click(b); return; }
+            if (menu_box(float(e.x), float(e.y))) return;
+            const int i = hit_at(float(e.x), float(e.y));
+            menu_open = false; dirty = true;                     // a click elsewhere closes the menu (and still counts)
+            if (i >= 0 && hits[size_t(i)].kind == Menu) return;
+        }
         const int i = hit_at(float(e.x), float(e.y));
         if (i < 0 || drag.hit >= 0) return;
         const Hit& h = hits[size_t(i)];
@@ -1149,6 +1331,7 @@ struct NativePanel::Gui {
             break;
         }
         case Card: np.push({Event::Card, card_in ? 0 : 1}); drag.hit = -1; break;
+        case Menu: menu_open = !menu_open; if (!menu_open) pop = false; drag.hit = -1; break;
         }
         dirty = true;
     }
@@ -1156,8 +1339,9 @@ struct NativePanel::Gui {
         if (pop_drag >= 0) { pop_slide(pop_drag, float(e.y)); return; }
         if (pop) { const int p = pop_part(float(e.x), float(e.y)); if (p != pop_hover) { pop_hover = p; dirty = true; } if (p >= -1) return; }
         if (drag.hit < 0) {
-            const int h = hit_at(float(e.x), float(e.y)), b = bar_hit(float(e.x), float(e.y));
-            if (h != hover || b != bar_hover) { hover = h; bar_hover = b; set_cursor(h); dirty = true; }
+            if (su_.open) { const int h = setup_hit(float(e.x), float(e.y)); if (h != su_.hover) { su_.hover = h; dirty = true; } return; }
+            const int h = hit_at(float(e.x), float(e.y)), b = menu_hit(float(e.x), float(e.y));
+            if (h != hover || b != menu_hover) { hover = h; menu_hover = b; set_cursor(b >= 0 ? -1 : h); dirty = true; }
             return;
         }
         const Hit& h = hits[size_t(drag.hit)];
@@ -1191,7 +1375,6 @@ struct NativePanel::Gui {
     }
     void mouse_up(const SDL_MouseButtonEvent& e) {
         if (pop_drag >= 0) { if (e.button == SDL_BUTTON_LEFT) { pop_drag = -1; log_look(); dirty = true; } return; }
-        if (bar_down >= 0) { if (bar_hit(float(e.x), float(e.y)) == bar_down) bar_click(bar_down); bar_down = -1; dirty = true; return; }
         if (drag.hit < 0 || e.button != drag.button) return;
         const Hit& h = hits[size_t(drag.hit)];
         if (drag.kind == Btn) release(h.code, kMouse);
@@ -1204,6 +1387,7 @@ struct NativePanel::Gui {
         dirty = true;
     }
     void wheel(const SDL_MouseWheelEvent& e) {
+        if (su_.open) return;
         int mx = 0, my = 0;
         SDL_GetMouseState(&mx, &my);
         if (pop) {
@@ -1289,6 +1473,11 @@ struct NativePanel::Gui {
     }
     void key(const SDL_KeyboardEvent& e, bool down) {
         const SDL_Scancode s = e.keysym.scancode;
+        if (su_.open) {                                   // the setup dialog takes the keys (Esc closes its list, then it)
+            if (down && s == SDL_SCANCODE_ESCAPE) { if (su_.drop >= 0) su_.drop = -1; else su_.open = false; dirty = true; }
+            return;
+        }
+        if (menu_open && s == SDL_SCANCODE_ESCAPE) { if (down) { menu_open = false; pop = false; pop_drag = -1; dirty = true; } return; }
         const bool alt = e.keysym.mod & KMOD_ALT, gui = e.keysym.mod & KMOD_GUI;   // Ctrl is TRACK SELECT, not a modifier here
         int k = 0, d = 0;
         if (down && help && (s == SDL_SCANCODE_ESCAPE)) { help = false; dirty = true; return; }
@@ -1324,6 +1513,7 @@ struct NativePanel::Gui {
     }
 
     // ================================================================================== state from the emulator
+    uint32_t setup_seq_seen = 0; std::string setup_new, setup_res; bool setup_changed = false;
     void pull() {
         std::vector<std::pair<unsigned, uint8_t>> moves;
         std::vector<std::string> proll;
@@ -1338,8 +1528,22 @@ struct NativePanel::Gui {
             if (np.pots_valid_) { std::memcpy(pots, np.pots_, sizeof pots); first = true; np.pots_valid_ = false; }
             if (status != np.status_) { status = np.status_; dirty = true; }
             proll.swap(np.proll_in_);
+            if (np.setup_seq_ != setup_seq_seen) { setup_seq_seen = np.setup_seq_; setup_new = np.setup_info_; setup_res = np.setup_result_; np.setup_result_.clear(); setup_changed = true; }
         }
         for (const std::string& m : proll) { Json j; if (Json::parse(m, &j)) pr.receive(j); }
+        if (setup_changed) {
+            setup_changed = false;
+            if (!setup_new.empty()) {
+                if (su_.open && setup_res.empty()) { SetupView t; setup_parse(setup_new, t); su_.audio_opts = t.audio_opts; su_.midi_in_opts = t.midi_in_opts; su_.midi_out_opts = t.midi_out_opts; }
+                else if (su_.open) setup_parse(setup_new, su_);    // after an Apply: show what runs now
+                setup_json = setup_new;
+            }
+            if (!setup_res.empty()) {
+                Json j;
+                if (Json::parse(setup_res, &j)) { su_.note = str(j.get("note")); su_.note_err = !(j.get("ok") && j.get("ok")->b); }
+            }
+            dirty = true;
+        }
         if (lcd_new) { update_lcd(); dirty = true; }
         if (first)                                    // the emulator's knob positions when the window opened
             for (size_t i = 0; i < knobs.size(); ++i) {
@@ -1453,7 +1657,7 @@ struct NativePanel::Gui {
                     case SDL_WINDOWEVENT:
                         if (e.window.event == SDL_WINDOWEVENT_CLOSE) np.quit_ = true;   // (with the Piano Roll open there is no SDL_QUIT)
                         if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) release_all_input();
-                        if (e.window.event == SDL_WINDOWEVENT_LEAVE && drag.hit < 0) { hover = -1; bar_hover = -1; }
+                        if (e.window.event == SDL_WINDOWEVENT_LEAVE && drag.hit < 0) { hover = -1; menu_hover = -1; }
                         dirty = true;
                         break;
                     default: break;
@@ -1499,6 +1703,16 @@ void NativePanel::proll_message(const std::string& json) {
     std::lock_guard<std::mutex> g(mutex_);
     if (proll_in_.size() > 256) proll_in_.erase(proll_in_.begin());     // (nobody reads them: the window is closed)
     proll_in_.push_back(json);
+}
+
+void NativePanel::setup_info(const std::string& json) {
+    std::lock_guard<std::mutex> g(mutex_);
+    setup_info_ = json; ++setup_seq_;
+}
+
+void NativePanel::setup_result(const std::string& json) {
+    std::lock_guard<std::mutex> g(mutex_);
+    setup_result_ = json; ++setup_seq_;
 }
 
 void NativePanel::send_pot(unsigned slot, uint8_t raw) {
@@ -1616,6 +1830,7 @@ void NativePanel::service() {
         case Event::Info: if (log) log(e.s); break;
         case Event::Proll: if (on_proll) on_proll(e.a != 0); std::snprintf(b, sizeof b, "piano roll %s", e.a ? "on" : "off"); break;
         case Event::ProllEdit: if (on_proll_edit) on_proll_edit(e.s); std::snprintf(b, sizeof b, "piano roll edit (%zu bytes)", e.s.size()); break;
+        case Event::Setup: if (on_setup) on_setup(e.s); std::snprintf(b, sizeof b, "setup apply"); break;
         case Event::Midi: if (on_midi_in) on_midi_in(std::vector<uint8_t>(e.s.begin(), e.s.end())); std::snprintf(b, sizeof b, "midi in %zu bytes", e.s.size()); break;
         case Event::Restore: if (on_mfx_restore) on_mfx_restore(unsigned(e.a), uint8_t(e.b)); std::snprintf(b, sizeof b, "restore pot %d = %d", e.a, e.b); break;
         }

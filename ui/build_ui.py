@@ -54,37 +54,22 @@ LED_YELLOW = ({0x7B, 0x7C}                                   # PLAY FX SELECT
               | set(range(0x9A, 0xA0)))                       # FILTER TYPE
 # paths of the drawing (compose.py ids, "t" = top drawing, "b" = bottom drawing)
 LOGO = {f"path{n}" for n in range(121, 133)}                 # the Yamaha emblem (121-126) and the word YAMAHA (127-132): left out
-CASE_OUTLINE = {("t", "path37"), ("t", "path39"), ("t", "path41"), ("t", "path42"),     # outer edge, inner border (+ the LCD box's
-                ("b", "path57"), ("b", "path413"), ("b", "path414"),                    # outer edge), the step across the middle
-                ("b", "path55")}                                                        # and the SmartMedia slot: stay black
+CASE_OUTLINE = {("t", "path37"), ("t", "path41"), ("t", "path42"),                     # outer edge, the step across the middle:
+                ("b", "path57"), ("b", "path413"), ("b", "path414")}                    # stay black
 # Full screen hides the case's outline lines (these paths): there the panel's surface runs to the screen's edges.
-CASE_EDGE = {("t", "path37"), ("t", "path39-border"), ("b", "path413"), ("b", "path414")}
+CASE_EDGE = {("t", "path37"), ("b", "path413"), ("b", "path414")}
+# The case's outline lines are not drawn (2026-11-04, as in Charles's full screen, now in every view): the owner keeps
+# them in the drawings only to line the top and bottom drawings up.  The panel's surface runs to the edges.
 SIDE_EXT = 400.0           # how far the panel's surface runs on past the drawing on each side (full screen shows it)
 LCD_BAR_PATHS = {f"path{n}" for n in range(133, 221)}         # 8 bars x 11 lines
 LCD_BOX_D = "M 58.256,573.152 H 254.11 V 485.081 H 58.256 Z"  # the box's outer edge (the last part of top path39), drawing units
 CAP_R = 11.0          # pot / selector cap radius in the drawing (stroked rings of 22.0 and 18.9)
 LCD_SCALE = 1.33      # the whole LCD (backing + 240 x 64 canvas) is enlarged about its centre
-# The toolbar (web/template.html #bar): the empty strip above the MASTER EFFECT / SAMPLING bars (they start at y 227.2),
-# panel units x0, y0, x1, y1.  The buttons start at x0, the left edge of the MASTER EFFECT bar (top path45, x 78.46);
-# the connection status ends at x1, left of the RS7007 badge's small print (x 619).
-BAR = (78.46, 206.5, 614.0, 224.5)
-# Full screen (body.full) folds the toolbar into a round button in the empty corner right of MASTER VOLUME: centre and
-# radius, panel units.
-HANDLE = (699.0, 230.05, 6.2)            # level with the middle of the RS7007 lettering (y 224.4 .. 235.7), right of it
-# Full screen departs from the hardware layout in two places, so that it can leave out more of the panel's height: TRACK
-# SELECT moves from under MUTE/SOLO to its left, in the empty margin (the key, its label and the lines round the label),
-# and the RS7007 badge loses its small print (LOGO_SMALL_PRINT).  Both are
-# drawn where the hardware has them and moved by CSS (body.full, full_css() below), so the normal view stays the
-# hardware's; controls.json keeps the hardware positions.
-TRACK_SELECT_AT = (83.0, 649.5)                                 # centre in full screen, panel units
-TRACK_SELECT_ART = {"path142", "path143", "path348", "path349"}  # bottom drawing: label lines, key outline and face
-TRACK_SELECT_LABEL = ("path187", (95, 682, 121, 696))           # its lettering is part of this path: the subpaths in this box
-# The badge in full screen: the RS7007 lettering at its own size and place (in line with the MASTER EFFECT / SAMPLING
-# bars), without the small print above it (MUSIC PRODUCTION STUDIO / Integrated Sampling Sequencer).
-LOGO_SMALL_PRINT = ("t_rs7007_path260", "t_rs7007_path261")
-LOGO_SHIFT = 1.5           # and a little to the right, away from the SAMPLING bar's end
-_ts = next(b for b in K.BUTTONS if b["id"] == "track_select")
-TS_DX, TS_DY = TRACK_SELECT_AT[0] - _ts["x"], TRACK_SELECT_AT[1] - _ts["y"]
+# The menu (web/template.html #bar, the native window's and the plug-in's menu): it opens under the drawn icon left of
+# the MASTER EFFECT bar (controls.MENU), in every view.  (Until 2026-11-04 the toolbar sat in a strip above the bars and
+# folded into a round button in full screen; the owner's redrawn panel has neither the strip nor the card slot.)
+# The badge in full screen: a little to the right, away from the SAMPLING bar's end.
+LOGO_SHIFT = 1.5
 LCD_PAD = 1.2         # the green backing and its 1 px outline extend this far (drawing units) beyond the pixel grid on the left and right
 
 
@@ -137,7 +122,7 @@ def face_rects():
 
 def recolor(src, pid, attrs):
     """Black printing -> SILK (the case outline and the card slot stay black); the LCD's bars -> LCD_BARS."""
-    if (src, pid) in CASE_EDGE:                              # full screen draws the case's edge as a rim instead
+    if (src, pid) in CASE_EDGE:                              # (left out: build_svg skips them)
         return 'class="case-line" ' + attrs
     if (src, pid) in CASE_OUTLINE:
         return attrs
@@ -159,19 +144,19 @@ def art_path(attrs, outer, faces):
     return f"<path {attrs}/>"
 
 
-def tap_zones(lcd, full=False):
+def tap_zones(lcd):
     """Each key's tap zone: the key grown on every side by half the gap to the nearest control in that direction (keys,
     knobs with their scales, the selector, encoders, pads, the LCD, the BPM display, the card slot), at most ZONE_CAP.
     The drawn keys are about 17 x 12 panel units, 26 apart: a touch only has to land in the key's share of that space.
     -> {id: (x, y, w, h)}"""
-    buttons = [dict(b, x=TRACK_SELECT_AT[0], y=TRACK_SELECT_AT[1]) if full and b["id"] == "track_select" else b for b in K.BUTTONS]
+    buttons = K.BUTTONS
     obst = [(b["x"] - b["w"] / 2, b["y"] - b["h"] / 2, b["x"] + b["w"] / 2, b["y"] + b["h"] / 2, b["id"]) for b in buttons]
     obst += [(k["x"] - k["r"] - 4, k["y"] - k["r"] - 4, k["x"] + k["r"] + 4, k["y"] + k["r"] + 4, k["id"]) for k in K.knob_json()]
     sel = K.SELECTOR
     obst.append((sel["x"] - 18, sel["y"] - 18, sel["x"] + 18, sel["y"] + 18, sel["id"]))
     obst += [(e["x"] - e["r"] - 2, e["y"] - e["r"] - 2, e["x"] + e["r"] + 2, e["y"] + e["r"] + 2, e["id"]) for e in K.ENCODERS]
     obst += [(p["x"] - p["w"] / 2, p["y"] - p["h"] / 2, p["x"] + p["w"] / 2, p["y"] + p["h"] / 2, p["id"]) for p in K.PADS]
-    for nm, r, m in (("lcd", lcd, 6), ("seg", K.SEG_WINDOW, 0), ("card", K.CARD, 0)):
+    for nm, r, m in (("lcd", lcd, 6), ("seg", K.SEG_WINDOW, 0)):
         obst.append((r["x"] - m, r["y"] - m, r["x"] + r["w"] + m, r["y"] + r["h"] + m, nm))
     zones = {}
     for b in buttons:
@@ -319,8 +304,7 @@ def build_svg():
              '<stop offset=".25" stop-color="#000" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>'
              '<linearGradient id="sat-face-down-dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".16"/>'
              '<stop offset=".25" stop-color="#000" stop-opacity=".03"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>')
-    # the grooves run on past the case for full screen (SIDE_EXT); elsewhere they stop at its inner border
-    o.append(f'<clipPath id="case-clip"><rect x="64.6" y="{vy}" width="{f(702.0 - 64.6)}" height="{vh}"/></clipPath>')
+    # (the grooves run on to the panel's edges, SIDE_EXT, in every view: there is no case outline to stop at)
     o.append("</defs>")
     # the panel's surface runs on past the drawing at the sides: full screen lets the SVG overflow to the screen's edges
     o.append(f'<rect class="body" x="{vx - SIDE_EXT}" y="{vy}" width="{vw + 2 * SIDE_EXT}" height="{vh}"/>')
@@ -336,7 +320,7 @@ def build_svg():
     # window's renderer has none); data-press: they take .down / .held
     o.append('<g id="key-shadows" pointer-events="none">')
     for b in list(K.BUTTONS) + list(K.PADS):
-        mv = " ts-move" if b["id"] == "track_select" else ""
+        mv = ""
         rx = 3 if b["id"].startswith("pad") else 1.2
         x, y, w, h = b["x"] - b["w"] / 2, b["y"] - b["h"] / 2, b["w"], b["h"]
         o.append(f'<g class="kshadow{mv}" data-press="{b["id"]}">' + "".join(
@@ -346,7 +330,7 @@ def build_svg():
     o.append('<g id="faces">')
     for b in K.BUTTONS:
         up, dn = face_colors(b["id"])
-        mv = " ts-move" if b["id"] == "track_select" else ""
+        mv = ""
         o.append(f'<rect class="face{mv}" data-face="{b["id"]}" style="--up:{up};--dn:{dn}" x="{f(b["x"] - b["w"] / 2)}" y="{f(b["y"] - b["h"] / 2)}" '
                  f'width="{f(b["w"])}" height="{f(b["h"])}" rx="1.2"/>')
     for p_ in K.PADS:
@@ -372,7 +356,8 @@ def build_svg():
         split += [(pid, with_d(a, " ".join(lcd))), ("path39-border", with_d(a, " ".join(sd for sd in subs if sd not in lcd)))]
     tp = split
     o.append('<g id="art-top">' + "".join(art_path(recolor("t", pid, a), ident, faces) for pid, a in tp
-                                          if pid not in skip and pid not in LOGO and pid not in in_body and not pid.startswith("rs7007")) + "</g>")
+                                          if pid not in skip and pid not in LOGO and pid not in in_body and not pid.startswith("rs7007")
+                                          and ("t", pid) not in CASE_EDGE) + "</g>")
     # knobs, the effect selector and the encoder tops: a picture each (KNOB_STRIP), in place of the drawing's two rings;
     # panel.js shows the frame for the knob's angle (#kb-<id>).  The black cap under it (a little inside the picture's
     # edge, so no dark fringe shows) is the knob's footprint.
@@ -390,27 +375,13 @@ def build_svg():
     mm = bm
     stay, moved = [], []
     for pid, a in bp:
-        if pid == STEP_ART or pid in BPM_FRAME_ART:           # drawn as moulded shapes instead (below)
+        if pid == STEP_ART or pid in BPM_FRAME_ART or ("b", pid) in CASE_EDGE:   # moulded shapes instead (below); no outline
             continue
-        a = recolor("b", pid, a)
-        if pid in TRACK_SELECT_ART:
-            moved.append(art_path(a, mm, faces))
-        elif pid == TRACK_SELECT_LABEL[0]:
-            bx0, by0, bx1, by1 = TRACK_SELECT_LABEL[1]
-            inside, outside = [], []
-            for sd in artbox.split_subpaths(path_d(a)):
-                x0, y0, x1, y1 = artbox.bbox(with_d(a, sd), bm)
-                (inside if x0 > bx0 and y0 > by0 and x1 < bx1 and y1 < by1 else outside).append(sd)
-            stay.append(f"<path {with_d(a, ' '.join(outside))}/>")
-            label = with_d(a, " ".join(inside)).replace(f'id="b_{pid}"', f'id="b_{pid}_ts"')
-            moved.append(f"<path {label}/>")
-        else:
-            stay.append(art_path(a, bm, faces))
+        stay.append(art_path(recolor("b", pid, a), bm, faces))
     mat = lambda m: f'<g transform="matrix({m[0]},0,0,{m[3]},{m[4]},{m[5]})">'
     # the middle line's course: bottom path57, a line at y 486.4 on the left, up the diagonal, 450.3 on the right
     (lx, ly), (dx0, _), (dx1, ry) = STEP_EDGE[0], STEP_EDGE[1], STEP_EDGE[2]
-    o.append('<g id="art-bottom" clip-path="url(#botvis)">' + mat(bm) + "".join(stay) + "</g>"
-             + '<g class="ts-move">' + mat(mm) + "".join(moved) + "</g></g></g>")
+    o.append('<g id="art-bottom" clip-path="url(#botvis)">' + mat(bm) + "".join(stay) + "</g></g>")
     # The line across the middle is a V-groove moulded into the panel (as photos of the unit show), not a step: its upper
     # wall in shade, its lower wall catching the light, a crisp dark line along each edge.  Bends rounded.
     gw = GROOVE_W
@@ -446,7 +417,7 @@ def build_svg():
     # key faces: the domed light over the face and its art (data-press: pressed keys swap it for a shaded top)
     o.append('<g id="key-gloss" pointer-events="none">')
     for b in list(K.BUTTONS) + list(K.PADS):
-        mv = " ts-move" if b["id"] == "track_select" else ""
+        mv = ""
         dark = face_colors(b["id"]) != FACE_WHITE
         rx = 3 if b["id"].startswith("pad") else 1.2
         o.append(f'<rect class="kgloss{" dark" if dark else ""}{mv}" data-press="{b["id"]}" x="{f(b["x"] - b["w"] / 2)}" y="{f(b["y"] - b["h"] / 2)}" '
@@ -504,30 +475,21 @@ def build_svg():
         o.append(f'<g class="encmark" id="encm-{e["k"]}" data-cx="{e["x"]}" data-cy="{e["y"]}"><line x1="{e["x"]}" y1="{f(e["y"] - 12.2)}" x2="{e["x"]}" y2="{f(e["y"] - 15.4)}"/>'
                  f'<circle cx="{e["x"]}" cy="{f(e["y"] - 13.8)}" r=".55"/></g>')
     o.append("</g>")
-    # SmartMedia card in the slot
-    c = K.CARD
-    card_h = (c["h"] + 7) * 2 / 3                       # a third shorter than before, taken off the top: the bottom edge stays where it was
-    card_y = c["y"] - 1.5 + (c["h"] + 7) - card_h
-    o.append(f'<g id="card" class="card"><rect x="{f(c["x"] + 6)}" y="{f(card_y)}" width="{f(c["w"] - 12)}" height="{f(card_h)}" rx="1"/>'
-             f'<text x="{f(c["x"] + c["w"] / 2)}" y="{f(card_y + card_h / 2 + 0.9)}" text-anchor="middle">SmartMedia</text></g>')
-
-    # in full screen the card slot is gone (the toolbar's Card button takes its place): its print and slot are covered
-    sc = f'x="{f(c["x"] - 8)}" y="{f(c["y"] - 10)}" width="{f(c["w"] + 16)}" height="{f(vy + vh - c["y"] + 10)}"'
-    o.append(f'<clipPath id="slot-clip"><rect {sc}/></clipPath><g class="slot-cover" clip-path="url(#slot-clip)"><rect {sc}/><use href="#surface"/></g>')
     # tap zones: under the hit areas (which draw hover, focus and latching), so a touch between keys still finds one
-    # (one set for the hardware layout, one for full screen's)
-    for gid, full in (("zones", False), ("zones-full", True)):
-        zones = tap_zones(lcd_rect(), full)
-        o.append(f'<g id="{gid}">')
-        for b in K.BUTTONS:
-            x, y, w, h = zones[b["id"]]
-            o.append(f'<rect class="zone" data-kind="btn" data-id="{b["id"]}" data-code="{b["code"]}" x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}"/>')
-        o.append("</g>")
+    zones = tap_zones(lcd_rect())
+    o.append('<g id="zones">')
+    for b in K.BUTTONS:
+        x, y, w, h = zones[b["id"]]
+        o.append(f'<rect class="zone" data-kind="btn" data-id="{b["id"]}" data-code="{b["code"]}" x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}"/>')
+    # the menu icon's tap zone: about 30 x 29 panel units round the small icon (a finger-sized target on an iPad), clear
+    # of EFFECT ON/OFF and the first MASTER EFFECT knob
+    o.append('<rect class="zone menu-zone" data-kind="menu" data-id="menu" x="66" y="214" width="30" height="29"/>')
+    o.append("</g>")
     # hit areas
     o.append('<g id="hit">')
     for b in K.BUTTONS:
         w, h = b["w"] + 2 * PAD, b["h"] + 2 * PAD
-        mv = " ts-move" if b["id"] == "track_select" else ""
+        mv = ""
         o.append(f'<rect class="hit btn{mv}" data-kind="btn" data-id="{b["id"]}" data-code="{b["code"]}" x="{f(b["x"] - w / 2)}" y="{f(b["y"] - h / 2)}" '
                  f'width="{f(w)}" height="{f(h)}" rx="1.4"><title>{b["label"]}  [code 0x{b["code"]:02X}]</title></rect>')
     for k in K.knob_json():
@@ -538,8 +500,9 @@ def build_svg():
     for p in K.PADS:
         o.append(f'<rect class="hit pad" data-kind="pad" data-id="{p["id"]}" data-n="{p["n"]}" x="{f(p["x"] - p["w"] / 2)}" y="{f(p["y"] - p["h"] / 2)}" '
                  f'width="{f(p["w"])}" height="{f(p["h"])}" rx="2"><title>{p["label"]}</title></rect>')
-    o.append(f'<rect class="hit card-hit" data-kind="card" data-id="card" x="{f(c["x"] - 6)}" y="{f(c["y"] - 12)}" width="{f(c["w"] + 12)}" height="{f(c["h"] + 22)}" rx="2">'
-             f'<title>SmartMedia slot (click to insert / eject)</title></rect>')
+    m = K.MENU                                   # the menu icon (a little larger to hit)
+    o.append(f'<rect class="hit menu-hit" data-kind="menu" data-id="menu" x="{f(m["x"] - 1.5)}" y="{f(m["y"] - 1.5)}" width="{f(m["w"] + 3)}" '
+             f'height="{f(m["h"] + 3)}" rx="1"><title>Menu</title></rect>')
     o.append("</g></svg>")
     return "\n".join(o)
 
@@ -559,24 +522,15 @@ def panel_json():
     return dict(
         view=[vx, vy, vw, vh],
         buttons=K.BUTTONS, knobs=K.knob_json(), selector=K.SELECTOR, encoders=K.ENCODERS, pads=K.PADS, leds=K.LEDS,
-        lcd=L, lcd_canvas=cv, card=K.CARD, seg=K.SEG_WINDOW, bar=list(BAR), handle=list(HANDLE), zones=tap_zones(L), zones_full=tap_zones(L, True),
-        track_select_full=list(TRACK_SELECT_AT),
+        lcd=L, lcd_canvas=cv, seg=K.SEG_WINDOW, menu=K.MENU, zones=tap_zones(L),
         sw_names=K.SW_NAMES, led_names={str(k): v for k, v in K.LED_NAMES.items()},
         pot_min_deg=K.POT_MIN_DEG, pot_max_deg=K.POT_MAX_DEG,
         track_chars=K.TRACK_CHARS)
 
 
 def full_css():
-    """Full screen's two layout changes: TRACK SELECT beside MUTE/SOLO, the badge without its small print; and
-    its tap zones."""
-    t = lambda dx, dy: f"transform: translate({f(TS_DX + dx)}px, {f(TS_DY + dy)}px);"
-    return (f"body.full #panel .ts-move {{ {t(0, 0)} }}\n"
-            f"body.full #panel .kshadow.ts-move {{ {t(.5, 1.4)} }}  body.full #panel .kshadow.ts-move.down, body.full #panel .kshadow.ts-move.held {{ {t(.2, .5)} }}\n"
-            f"body.full #panel .face.ts-move.down, body.full #panel .face.ts-move.held, body.full #panel .kgloss.ts-move.down, "
-            f"body.full #panel .kgloss.ts-move.held {{ {t(0, .35)} }}\n"
-            f"body.full #panel #badge {{ transform: translate({f(LOGO_SHIFT)}px, 0); }}\n"
-            + "".join(f"body.full #panel #{i} {{ display: none; }}\n" for i in LOGO_SMALL_PRINT) +
-            "#panel #zones-full, body.full #panel #zones { display: none; }  body.full #panel #zones-full { display: inline; }")
+    """Full screen's badge: a little to the right, away from the SAMPLING bar's end."""
+    return f"body.full #panel #badge {{ transform: translate({f(LOGO_SHIFT)}px, 0); }}\n"
 
 
 def css_colors():
@@ -596,10 +550,10 @@ def main():
     cv = data["lcd_canvas"]
     pct = lambda v, o, t: f"{(v - o) / t * 100:.4f}%"
     lcd_style = f'left:{pct(cv["x"], vx, vw)};top:{pct(cv["y"], vy, vh)};width:{cv["w"] / vw * 100:.4f}%;height:{cv["h"] / vh * 100:.4f}%'
-    bx0, by0, bx1, by1 = BAR
-    bar_style = f'left:{pct(bx0, vx, vw)};top:{pct(by0, vy, vh)};width:{(bx1 - bx0) / vw * 100:.4f}%;height:{(by1 - by0) / vh * 100:.4f}%'
-    hx, hy, hr = HANDLE
-    handle_style = f'left:{pct(hx - hr, vx, vw)};top:{pct(hy - hr, vy, vh)};width:{2 * hr / vw * 100:.4f}%;height:{2 * hr / vh * 100:.4f}%'
+    m = K.MENU                                   # the menu opens under its icon
+    menu_style = f'left:{pct(m["x"], vx, vw)};top:{pct(m["y"] + m["h"] + 1.5, vy, vh)}'
+    dot_style = f'left:{pct(m["x"] + m["w"] - 1.6, vx, vw)};top:{pct(m["y"] - 1.4, vy, vh)};width:{3.0 / vw * 100:.4f}%'
+    abc_style = f'left:{pct(m["x"] + m["w"] + 1.6, vx, vw)};top:{pct(m["y"] + .3, vy, vh)};height:{(m["h"] - .6) / vh * 100:.4f}%'
     html = (web / "template.html").read_text()
     html = (html.replace("/*CSS*/", (web / "panel.css").read_text())
                 .replace("<!--SVG-->", svg)
@@ -609,8 +563,9 @@ def main():
                 .replace("/*COLORS*/", css_colors())
                 .replace("{{ASPECT}}", f"{vw} / {vh}")
                 .replace("{{LCDSTYLE}}", lcd_style)
-                .replace("{{BARSTYLE}}", bar_style)
-                .replace("{{HANDLESTYLE}}", handle_style))
+                .replace("{{MENUSTYLE}}", menu_style)
+                .replace("{{ABCSTYLE}}", abc_style)
+                .replace("{{MENUDOTSTYLE}}", dot_style))
     (out / "rs7000_panel.html").write_text(html)
     print(f"wrote {out / 'rs7000_panel.html'} ({len(html) / 1024:.0f} KB), controls.json; {len(K.BUTTONS)} buttons, {len(K.KNOBS)} knobs, "
           f"{len(K.LEDS)} LEDs, {len(K.ENCODERS)} encoders, {len(K.PADS)} pads")

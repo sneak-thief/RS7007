@@ -19,13 +19,13 @@ rs7000_boot.exe real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave
 | Encoders | Drag in any direction: once you drag, the mouse pointer is held so it never hits the screen edge, and faster = more steps. **Press and hold** without moving to spin: right half up, left half down, speeding up. Scroll = one step. **Click** = the F key above it. For steps of 10, hold SHIFT, as on the unit. |
 | Effect type selector | Click a position, drag round, or scroll. |
 | Pads | The click height sets the velocity: bottom = soft, top = hard. Space / Delete play them at velocity 100. |
-| SmartMedia slot | Click to insert or eject (insert needs `--card`). |
-| Keyboard | The same map as the browser panel (`docs/PANEL_KEYS.md`): Q-P = SECTION A-J, A-L and Z-M = TRACK 1-16, Shift = SHIFT, Ctrl = TRACK SELECT, `[` `]` `\` = RETURN TO ZERO / STOP / PLAY, arrows, PgUp / PgDn / Home / End for the encoders. **Keys** in the toolbar lists them all. |
+| Keyboard | The same map as the browser panel (`docs/PANEL_KEYS.md`): Q-P = SECTION A-J, A-L and Z-M = TRACK 1-16, Shift = SHIFT, Ctrl = TRACK SELECT, `[` `]` `\` = RETURN TO ZERO / STOP / PLAY, arrows, PgUp / PgDn / Home / End for the encoders. **Keys** in the menu lists them all; Alt stands in for missing F / PgUp / Home keys. |
 
-Toolbar: the same as the browser page's, inside the panel in the empty strip above MASTER EFFECT and SAMPLING (since 2026-11-02; it used to be a bar above the panel), so the panel uses the whole window.
+The menu (2026-11-04): the drawn icon left of the MASTER EFFECT bar opens it, as on the page: Piano Roll, MIDI CC
+Pickup, LCD Contrast, Limiter, Card (insert / eject, needs `--card`: the redrawn panel has no card slot), Keys and
+**Emulator setup...**. A click elsewhere or Esc closes it. A naming page shows **ABC** beside the icon. There is no
+connection status (the emulator runs in this program).
 
-* The buttons start at the left edge of the MASTER EFFECT bar. There is no connection status (the emulator runs in this
-  program); the MIDI ports in use are printed in the console at start.
 * **Piano Roll** turns on the piano roll editor. Press **EDIT** on the RS7000 to edit the current track's events and it
   opens in a window of its own, beside the panel (see "Piano Roll" below).
 * **MIDI CC Pickup** turns on soft takeover for the knob CCs coming in on MIDI IN (README_MIDI.md).
@@ -62,9 +62,9 @@ another screen. It talks to the emulator with the page's messages, so everything
 edits are written into the pattern memory, heard on the next pass while the pattern plays, kept when you save, and a
 preset phrase opens read only.
 
-* **Opening:** turn **Piano Roll** on in the toolbar, then press **EDIT** (Enter) on the RS7000 in pattern mode. The
+* **Opening:** turn **Piano Roll** on in the menu, then press **EDIT** (Enter) on the RS7000 in pattern mode. The
   window follows the current track, section and pattern.
-* **Closing:** the window's close box turns the toolbar button off; turning it on again brings the window straight
+* **Closing:** the window's close box turns the menu item off; turning it on again brings the window straight
   back on the same phrase. Closing the panel window ends the run as before, the Piano Roll open or not.
 * **The window:** the title names the pattern, section, track, phrase and length. Move and size it like any window;
   drag the bar between the notes and the controller lanes to share the height. Scroll bars, or the wheel (Shift =
@@ -113,7 +113,7 @@ window size and on high-DPI screens. Before, it scaled one 1956 × 1629 picture.
   * **lunasvg** (MIT, `third_party/lunasvg`, with its rasteriser plutovg) draws the panel, everything dark and up, at the window's size. It takes 50–200 ms, done once the size has stayed the same for 120 ms; while the window is being resized, the last drawing is scaled.
   * **A second thread with its own copy of the document** draws each state's box with its changes. It keeps the pixels that differ from the dark panel, about 9 ms each. A state the window needs before then is drawn first; until it is ready, that LED or key shows its dark look for a moment.
   * **On top:** the LCD (its 240 × 64 dot grid, area-averaged at the window's pixel size), and the knob pointers and encoder marks as smooth lines.
-  * **Text:** toolbar, readouts and help come from the font through stb_truetype at the size asked for.
+  * **Text:** the menu, readouts and help come from the font through stb_truetype at the size asked for.
   * **Placement:** the panel is placed on whole pixels and drawn 1:1.
 * **Compared with Chromium,** lunasvg's drawing at 1956 × 1629 differs by more than 48 levels in 0.07 % of the pixels: anti-aliasing on thin lines.
 * **After changing the panel artwork** (`ui/build_ui.py`), run `python3 ui/native_assets.py`. `--png DIR` also saves the baked SVG and Chromium's picture, to compare.
@@ -126,7 +126,27 @@ Tested in a virtual X display on Linux, and the Windows build under Wine. Driven
 * keys, latching, knob drags;
 * encoder scroll, drag and hold;
 * pad velocity, the keyboard, the effect selector;
-* the card slot, the toolbar;
+* the menu and the emulator setup;
 * closing the window.
 
 The MIDI ports were tested on Linux with a pipe in place of a device. The Windows MIDI ports and real hardware are not tested yet.
+
+## Emulator setup
+
+The menu's **Emulator setup...** (the window and the browser page served by rs7000_boot) shows and changes:
+
+* **ROM files:** the flash image, the style ROM (optional) and the wave ROM, and whether the wave image is
+  little-endian (`--swp-wave-le`). **Browse...** opens the system's file dialog (Windows; macOS through osascript;
+  Linux through zenity or kdialog, else use the page's Browse). **Apply** with new ROM files saves the SRAM, the flash
+  and the card as at Ctrl+C and starts rs7000_boot again with the same command line (the window opens again, a page
+  connects again by itself).
+* **Audio output:** the devices the system lists (WASAPI devices on Windows, PulseAudio sinks on Linux, CoreAudio's
+  default on macOS), no device, or another spec (`--audio` syntax). Switched at once.
+* **MIDI IN / OUT A / OUT B:** the computer's MIDI ports (`--midi-list`). Switched at once.
+
+The choices are written to `rs7007_setup.ini` in the folder rs7000_boot runs in (next to `rs7000_panel.ini`); only what
+actually opened is kept, so a device that failed is not tried at the next start. A key in that file wins over the same
+option on the command line (the flash path, `--style-rom`, `--swp-wave-image`, `--swp-wave-le`, `--audio`,
+`--midi-in-port`, `--midi-out-a-port`, `--midi-out-b-port`): the menu was used last. Delete a line (or the file) to let
+the command line decide again, or start with `--no-setup-file`. With the file, `rs7000_boot --cold --panel-native` needs
+no ROM paths at all.

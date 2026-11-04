@@ -169,6 +169,7 @@
 #include "rs7000lcd/midi_pickup.hpp"
 #include "rs7000lcd/native_panel.hpp"
 #include "rs7000lcd/midi_ports.hpp"
+#include "rs7000lcd/emu_setup.hpp"
 #include "rs7000swp/aieb2.hpp"
 #include "rs7000swp/ssi.hpp"
 #include "rs7000lcd/fast_io.hpp"
@@ -239,6 +240,7 @@ static std::vector<uint8_t> slurp(const std::string& p) {
 }
 
 static volatile std::sig_atomic_t g_stop = 0;
+static bool g_restart = false;                               // the menu changed the ROM files: start again once saved
 static void on_signal(int) { g_stop = 1; }
 
 static int boot_main(int argc, char** argv) {
@@ -1007,6 +1009,97 @@ static int boot_main(int argc, char** argv) {
     rs7000lcd::MfxRestore mfx_restore([&panel](unsigned s) { return panel.pot(s); }, [&panel](unsigned s, uint8_t v) { panel.set_pot(s, v); });
     panel_bridge.on_mfx_restore = [&](unsigned s, uint8_t v) { mfx_restore.request(s, v, cpu.instructions()); };
     if (native) native->on_mfx_restore = [&](unsigned s, uint8_t v) { mfx_restore.request(s, v, cpu.instructions()); };
+    // ---- emulator setup: the menu's ROM files, audio output and MIDI ports (rs7007_setup.ini, emu_setup.hpp) ------------
+    // The page ({"t":"setup",...} on connect, {"t":"setup_apply"} / {"t":"ls"} back) and the panel window (the same
+    // JSON) both come here, on this thread.  MIDI ports switch at once, the audio output at the top of the next chunk
+    // (setup_audio), new ROM files save everything and restart the program (g_restart).
+    rs7000lcd::EmuSetup setup_now;
+    auto set_item = [](rs7000lcd::EmuSetup::Item& it, const std::string& v) { it.value = v; it.set = true; };
+    set_item(setup_now.flash, argv[1]); set_item(setup_now.style, style_rom); set_item(setup_now.wave, swp_wave_image);
+    set_item(setup_now.wave_le, swp_wave_le ? "1" : "0"); set_item(setup_now.audio, audio_dev_spec);
+    set_item(setup_now.midi_in, midi_ports.input_name()); set_item(setup_now.midi_out_a, midi_ports.output_name(0));
+    set_item(setup_now.midi_out_b, midi_ports.output_name(1));
+    struct { bool pending = false; std::string spec; } setup_audio;
+    rs7000lcd::EmuSetup setup_file;                          // what the file gets: only what actually opened
+    auto save_setup_file = [&] {
+        if (!setup_file.save(rs7000lcd::EmuSetup::default_path())) { std::fprintf(stderr, "setup: cannot write %s\n", rs7000lcd::EmuSetup::default_path()); return false; }
+        return true;
+    };
+    auto setup_message = [&] {
+        rs7000lcd::EmuSetup::Choices c;
+        c.audio = rs7000swp::AudioOutput::devices();
+        c.midi_in = rs7000lcd::MidiPorts::list_inputs();
+        c.midi_out = rs7000lcd::MidiPorts::list_outputs();
+        const char* h = std::getenv("COMPUTERNAME");
+        if (!h) h = std::getenv("HOSTNAME");
+        c.host = h ? h : "";
+        return setup_now.message(c);
+    };
+    // -> {"t":"setup_result","ok":B,"restart":B,"note":TEXT}
+    auto setup_apply = [&](const std::string& text) -> std::string {
+        Json j;
+        if (!Json::parse(text, &j)) return "{\"t\":\"setup_result\",\"ok\":false,\"note\":\"bad request\"}";
+        rs7000lcd::EmuSetup want = rs7000lcd::EmuSetup::from_json(j);
+        auto result = [](bool ok, bool restart, const std::string& note) {
+            return std::string("{\"t\":\"setup_result\",\"ok\":") + (ok ? "true" : "false") + ",\"restart\":" + (restart ? "true" : "false") +
+                   ",\"note\":\"" + rs7000lcd::EmuSetup::json_escape(note) + "\"}";
+        };
+        auto is_file = [](const std::string& f) { std::error_code ec; return std::filesystem::is_regular_file(f, ec); };
+        if (want.flash.value.empty() || !is_file(want.flash.value)) return result(false, false, "The flash file was not found: " + want.flash.value);
+        if (!want.style.value.empty() && !is_file(want.style.value)) return result(false, false, "The style ROM file was not found: " + want.style.value);
+        if (want.wave.value.empty() || !is_file(want.wave.value)) return result(false, false, "The wave ROM file was not found: " + want.wave.value);
+        std::string note;
+        // MIDI ports: reopen the ones that changed
+        auto midi_set = [&](int port, const std::string& name, rs7000lcd::EmuSetup::Item& now) {
+            if (name == now.value) return;
+            std::string err;
+            if (port < 0) { midi_ports.close_input(); if (!name.empty() && !midi_ports.open_input(name, &err)) note += "MIDI IN: " + err + ". "; }
+            else { midi_ports.close_output(unsigned(port)); if (!name.empty() && !midi_ports.open_output(unsigned(port), name, &err)) note += std::string("MIDI OUT ") + char('A' + port) + ": " + err + ". "; }
+            now.value = port < 0 ? midi_ports.input_name() : midi_ports.output_name(unsigned(port));
+            std::printf("setup: MIDI %s -> %s\n", port < 0 ? "IN" : port ? "OUT B" : "OUT A", now.value.empty() ? "-" : now.value.c_str());
+        };
+        midi_set(-1, want.midi_in.value, setup_now.midi_in);
+        midi_set(0, want.midi_out_a.value, setup_now.midi_out_a);
+        midi_set(1, want.midi_out_b.value, setup_now.midi_out_b);
+        if (want.audio.value != setup_now.audio.value) { setup_audio.pending = true; setup_audio.spec = want.audio.value; }
+        const bool restart = want.flash.value != setup_now.flash.value || want.style.value != setup_now.style.value ||
+                             want.wave.value != setup_now.wave.value || (want.wave_le.value == "1") != (setup_now.wave_le.value == "1");
+        // the file gets everything, so it decides next time: the ROM files as chosen, the ports that opened, the audio
+        // output once it has opened (setup_audio, below)
+        setup_file = setup_now;
+        setup_file.flash = want.flash; setup_file.style = want.style; setup_file.wave = want.wave; setup_file.wave_le = want.wave_le;
+        if (!save_setup_file()) note += std::string("Could not write ") + rs7000lcd::EmuSetup::default_path() + ". ";
+        if (setup_audio.pending && !restart) note += "Opening the audio output... ";
+        if (restart) {
+            std::printf("setup: new ROM files; saving and restarting\n"); std::fflush(stdout);
+            g_restart = true; g_stop = 1;
+            return result(true, true, note + "Restarting with the new ROM files...");
+        }
+        return result(note.empty(), false, note.empty() ? std::string("Applied.") : note);
+    };
+    if (panel_on) {
+        panel_bridge.setup_message = setup_message;
+        panel_bridge.on_setup = [&](const Json& j, int client) {
+            const Json* t = j.get("t");
+            if (t && t->str == "ls") { const Json* d = j.get("dir"); panel_bridge.send_to(client, rs7000lcd::EmuSetup::list_dir(d && d->type == Json::Type::String ? d->str : std::string())); return; }
+            std::string text = "{\"t\":\"setup_apply\"";
+            for (const auto& kv : j.obj)
+                if (kv.second.type == Json::Type::String) text += ",\"" + kv.first + "\":\"" + rs7000lcd::EmuSetup::json_escape(kv.second.str) + "\"";
+                else if (kv.second.type == Json::Type::Bool) text += ",\"" + kv.first + "\":" + (kv.second.b ? "true" : "false");
+            text += "}";
+            panel_bridge.send_to(client, setup_apply(text));
+            panel_bridge.send_text(setup_message());
+            if (native) native->setup_info(setup_message());
+        };
+    }
+    if (native) {
+        native->setup_info(setup_message());
+        native->on_setup = [&](const std::string& json) {
+            native->setup_result(setup_apply(json));
+            native->setup_info(setup_message());
+            if (panel_on) panel_bridge.send_text(setup_message());
+        };
+    }
     // MIDI CC pickup (soft takeover) for MIDI from the page and --midi
     rs7000lcd::MidiPickup midi_pickup([ram = bus.memory("sdram")](uint32_t a) { const uint32_t o = a & 0x00FFFFFF; return o < ram->size() ? (*ram)[o] : uint8_t(0); });
     midi_pickup.set_enabled(midi_pickup_opt);
@@ -1206,7 +1299,32 @@ static int boot_main(int argc, char** argv) {
         std::printf("run: no instruction budget, Ctrl-C ends the run (and saves)\n");
     }
     while (done < max_insn) {
-        if (g_stop) { std::printf("interrupted: saving\n"); break; }
+        if (g_stop) { std::printf(g_restart ? "restart: saving\n" : "interrupted: saving\n"); break; }
+        if (setup_audio.pending) {                              // the menu chose another audio output
+            setup_audio.pending = false;
+            for (auto& o : audio_also) o->close(false);
+            audio_also.clear();
+            if (audio_dev) { audio_dev->close(false); audio_dev.reset(); }
+            audio_dev_warned = false;
+            std::string err;
+            if (!setup_audio.spec.empty()) {
+                audio_dev = rs7000swp::AudioOutput::open(setup_audio.spec, audio_latency_ms, &err, audio_pairs);
+                if (audio_dev) std::printf("setup: audio %s\n", audio_dev->description().c_str());
+                else std::fprintf(stderr, "setup: audio: %s\n", err.c_str());
+            } else std::printf("setup: no audio device\n");
+            set_item(setup_now.audio, audio_dev ? setup_audio.spec : std::string());
+            std::string res;
+            if (audio_dev || setup_audio.spec.empty()) {
+                if (!setup_file.flash.set) setup_file = setup_now;
+                setup_file.audio = setup_now.audio;
+                save_setup_file();
+                res = "{\"t\":\"setup_result\",\"ok\":true,\"note\":\"" + rs7000lcd::EmuSetup::json_escape(audio_dev ? "Audio: " + audio_dev->description() : std::string("No audio output.")) + "\"}";
+            } else res = "{\"t\":\"setup_result\",\"ok\":false,\"note\":\"" + rs7000lcd::EmuSetup::json_escape("Audio: " + err) + "\"}";
+            if (panel_on) { panel_bridge.send_text(res); panel_bridge.send_text(setup_message()); }
+            if (native) { native->setup_result(res); native->setup_info(setup_message()); }
+            if (audio_dev && max_insn != UINT64_MAX && !max_given) max_insn = UINT64_MAX;
+            std::fflush(stdout);
+        }
         if (save_every && done - last_save >= save_every) { persist("periodic"); last_save = done; }
         if (card_at_set && have_card && cpu.instructions() >= card_at) { card_at_set = false; panel.set_card(true); std::printf("card inserted at insn %llu\n", (unsigned long long)cpu.instructions()); }
         for (auto it = console_in.begin(); it != console_in.end();) {
@@ -1530,7 +1648,8 @@ static int boot_main(int argc, char** argv) {
     }
     const char* names[] = {"none", "instruction budget", "sleep", "trapa", "illegal", "breakpoint", "halt"};
     std::printf("stopped: %s after %llu instructions\n  %s\n  pc=%08X pr=%08X sp=%08X\n",
-                g_stop && (why == StopReason::None || why == StopReason::MaxInstructions) ? "interrupted (Ctrl-C)"
+                g_restart ? "stopped to restart with the new ROM files"
+                : g_stop && (why == StopReason::None || why == StopReason::MaxInstructions) ? "interrupted (Ctrl-C)"
                                                                                        : names[int(why == StopReason::None ? StopReason::MaxInstructions : why)],
                 (unsigned long long)cpu.instructions(), cpu.stop_message().c_str(),
                 cpu.state().pc, cpu.state().pr, cpu.state().r[15]);
@@ -1725,9 +1844,29 @@ static int boot_main(int argc, char** argv) {
 
 // The panel window (--panel-native) needs the main thread on macOS: the program then runs on a thread of its own
 // (rs7000lcd::run_with_window_thread; elsewhere it runs here as before).
+// rs7007_setup.ini (the menu's ROM files, audio output and MIDI ports, emu_setup.hpp) is applied to the arguments
+// first, unless --no-setup-file.  When the menu changes the ROM files, the program saves and starts again.
 int main(int argc, char** argv) {
-    for (int i = 1; i < argc; ++i)
-        if (!std::strcmp(argv[i], "--panel-native") || !std::strcmp(argv[i], "--window"))
-            return rs7000lcd::run_with_window_thread(boot_main, argc, argv);
-    return boot_main(argc, argv);
+    std::vector<std::string> args(argv, argv + argc);
+    bool use_file = true;
+    for (auto it = args.begin(); it != args.end();)
+        if (*it == "--no-setup-file") { use_file = false; it = args.erase(it); } else ++it;
+    rs7000lcd::EmuSetup st;
+    if (use_file && st.load(rs7000lcd::EmuSetup::default_path())) {
+        args = st.apply_to_args(args);
+        std::printf("setup: %s applied (--no-setup-file ignores it)\n", rs7000lcd::EmuSetup::default_path());
+    }
+    std::vector<char*> av;
+    for (auto& a : args) av.push_back(&a[0]);
+    av.push_back(nullptr);
+    const int ac = int(args.size());
+    int rc = 0;
+    bool window = false;
+    for (int i = 1; i < ac; ++i) if (!std::strcmp(av[size_t(i)], "--panel-native") || !std::strcmp(av[size_t(i)], "--window")) window = true;
+    rc = window ? rs7000lcd::run_with_window_thread(boot_main, ac, av.data()) : boot_main(ac, av.data());
+    if (g_restart) {
+        std::fflush(stdout);
+        if (!rs7000lcd::EmuSetup::restart_program(argv)) std::fprintf(stderr, "setup: could not restart; start rs7000_boot again\n");
+    }
+    return rc;
 }

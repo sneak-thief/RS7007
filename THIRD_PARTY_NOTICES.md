@@ -142,6 +142,12 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 zlib license, Copyright (C) 1997-2024 Sam Lantinga. https://www.libsdl.org/license.php
 
+## JUCE (VST3 plug-in only; fetched at configure time, not included)
+
+`plugin/` (README_VST3.md) builds with JUCE 7.0.12 (https://github.com/juce-framework/JUCE), licensed under the GNU
+GPLv3 or a commercial JUCE licence (JUCE 8: AGPLv3 or commercial). It includes the Steinberg VST3 SDK 3.7 (GPLv3 or
+Steinberg's licence). Only the plug-in binary links JUCE; no other program in this repository does.
+
 ## Not included
 
 Yamaha's firmware, wave ROM and style data are not part of this project. Users supply their own dumps.

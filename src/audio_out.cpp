@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <thread>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -712,6 +713,39 @@ private:
 };
 #endif
 }  // namespace
+
+std::vector<std::pair<std::string, std::string>> AudioOutput::devices() {
+    std::vector<std::pair<std::string, std::string>> out;
+#ifdef RS7K_WASAPI
+    out.push_back({"wasapi", "Default output (WASAPI)"});
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator* en = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&en)))) {
+        for (auto& d : render_devices(en)) { out.push_back({"wasapi:" + d.first, d.first}); d.second->Release(); }
+        en->Release();
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+#endif
+#ifdef RS7K_COREAUDIO
+    out.push_back({"coreaudio", "Default output (CoreAudio)"});
+#endif
+#if defined(RS7K_POSIX) && !defined(__APPLE__)
+    {
+    out.push_back({"pulse", "Default output (PulseAudio)"});
+    if (FILE* p = popen("pactl list short sinks 2>/dev/null", "r")) {            // index, name, driver, ...
+        char line[512];
+        while (std::fgets(line, sizeof line, p)) {
+            std::istringstream ss(line);
+            std::string idx, name;
+            if (ss >> idx >> name) out.push_back({"pulse:" + name, name});
+        }
+        pclose(p);
+    }
+    }
+#endif
+    out.push_back({"null", "No device (paced by the wall clock)"});
+    return out;
+}
 
 std::unique_ptr<AudioOutput> AudioOutput::open(const std::string& spec, unsigned latency_ms, std::string* err, unsigned pairs) {
     latency_ms = std::max(20u, std::min(2000u, latency_ms));

@@ -21,46 +21,36 @@ input[type=text] { background: #101113; border: 1px solid var(--line); border-ra
 small, .small { color: var(--dim); font-size: 12px; font-weight: 400; }
 .check { display: flex; gap: 7px; align-items: center; margin: 8px 0 4px; color: var(--dim); font-size: 13px; }
 
-/* The toolbar lives in the panel's empty strip above MASTER EFFECT / SAMPLING (position from build_ui.py, BAR) and
-   scales with the panel: --u is one panel unit (the SVG viewBox is 652 units wide). */
+/* The menu opens under the drawn icon left of MASTER EFFECT (position from build_ui.py, controls.MENU), in every view.
+   --u is one panel unit (the SVG viewBox is 652 units wide); the menu itself is at a fixed, readable size. */
 .panel-wrap { container-type: inline-size; --u: calc(100cqw / 652); }
-.bar { position: absolute; z-index: 6; display: flex; align-items: center; gap: calc(6 * var(--u)); justify-content: flex-start; font-size: calc(6.3 * var(--u)); line-height: 1; }
-.bar button { font-size: inherit; line-height: 1; height: calc(13.5 * var(--u)); padding: 0 calc(4.6 * var(--u)); border-radius: calc(2.6 * var(--u));
-  border-width: max(1px, calc(.45 * var(--u))); background: #1f2125e6; color: var(--ink); white-space: nowrap; }
-.bar button:hover { border-color: #5a5f69; }
-.bar button[aria-pressed="true"], #btn-contrast[aria-expanded="true"] { background: #2b2e34; border-color: var(--accent); }
-.status { order: 2; margin-left: auto; display: flex; align-items: center; gap: calc(3.2 * var(--u)); color: #242935; font-size: calc(5.6 * var(--u)); min-width: 0; flex: 0 1 auto; }
+.menu { position: absolute; z-index: 8; min-width: 210px; padding: 6px; background: #1f2125f5; border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 10px 30px #0009; font-size: 14px; line-height: 1.2; }
+.menu[hidden] { display: none; }
+.bar-actions { display: flex; flex-direction: column; gap: 3px; }
+.menu button { width: 100%; text-align: left; padding: 8px 12px; border-radius: 6px; border-color: transparent; background: transparent; white-space: nowrap; }
+.menu button:hover { background: #2b2e34; border-color: transparent; }
+.menu button[aria-pressed="true"], #btn-contrast[aria-expanded="true"], #btn-setup[aria-expanded="true"] { background: #2b2e34; border-color: var(--accent); }
+.menu button[aria-pressed="true"]::after { content: "\2713"; float: right; color: var(--accent); margin-left: 12px; }
+.menu button[hidden] { display: none; }
+.status { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 12px; padding: 4px 12px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.status i { flex: none; width: calc(4.4 * var(--u)); height: calc(4.4 * var(--u)); border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 calc(1.2 * var(--u)) #00000022; }
-.status[data-state="live"] i { background: var(--ok); }
-.status[data-state="error"] i { background: #e5484d; }
-.bar-actions { order: 1; display: flex; gap: calc(3 * var(--u)); flex: none; align-items: center; }   /* buttons left, status right */
-/* full screen: the toolbar folds into #bar-handle (in the corner right of MASTER VOLUME) and opens over the top of the
-   panel; the card slot is covered and the toolbar's Card button takes its place */
-.bar-handle, #btn-card, #panel .slot-cover { display: none; }
-#panel .slot-cover { fill: var(--panel); }
-#panel .zone { fill: transparent; cursor: pointer; touch-action: none; }
-body.full #panel .slot-cover { display: inline; }
-body.full #card, body.full #panel .card-hit { display: none; }
-body.full #btn-card { display: inline-block; }
+.status i, .menu-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
+.status[data-state="live"] i, .menu-dot[data-state="live"] { background: var(--ok); }
+.status[data-state="error"] i, .menu-dot[data-state="error"] { background: #e5484d; }
+/* the connection on the icon: a dot at its corner (not in the iPad app, which is always connected) */
+.menu-dot { position: absolute; z-index: 7; width: auto; height: auto; aspect-ratio: 1; pointer-events: none; box-shadow: 0 0 0 1px #0005; }
+body.in-app .status, body.in-app .menu-dot, body.in-app #btn-setup { display: none; }
 body.full #btn-drawer { display: none; }   /* full screen never shows the hardware view (the drawer) */
-body.full .bar { display: none; }
-body.full.bar-open .bar { display: flex; top: calc(29 * 100% / 504) !important; left: auto !important; right: calc(40 * var(--u)) !important;
-  width: auto !important; height: calc(20 * var(--u)) !important; padding: 0 calc(4 * var(--u)); border-radius: calc(5 * var(--u));
-  background: #1f2125f2; box-shadow: 0 calc(2 * var(--u)) calc(10 * var(--u)) #0007; }
-body.full.bar-open .status { color: var(--ink); }
-body.full .bar-handle { display: block; position: absolute; z-index: 7; padding: 0; border-radius: 50%; background: #242935;
-  border: max(1px, calc(.5 * var(--u))) solid #000; color: var(--ink); }
-body.full .bar-handle svg { display: block; width: 46%; margin: auto; stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; }
-.bar-handle i { position: absolute; right: -6%; top: -6%; width: 30%; height: 30%; border-radius: 50%; background: var(--warn); }
-.bar-handle[data-state="live"] i { background: var(--ok); }
-body.in-app .bar-handle i { display: none; }
-.bar-handle[data-state="error"] i { background: #e5484d; }
-.bar-handle b { display: none; position: absolute; top: 108%; left: 50%; transform: translateX(-50%); font-size: calc(5 * var(--u));
-  color: #242935; white-space: nowrap; }
-body.naming .bar-handle b { display: block; }
+#panel .hit.menu-hit { cursor: pointer; }
+#panel .hit.menu-hit:hover, body.menu-open #panel .hit.menu-hit { fill: #ff9d1a55; }
+/* a naming page: the letter keys are alphabetical; shown beside the icon */
+.keys-mode { position: absolute; z-index: 7; display: flex; align-items: center; padding: 0 calc(2.4 * var(--u)); border-radius: calc(1.5 * var(--u));
+  background: var(--accent); color: #111; font-size: calc(5.4 * var(--u)); font-weight: 700; pointer-events: none; }
+.keys-mode[hidden] { display: none; }
+#panel .zone { fill: transparent; cursor: pointer; touch-action: none; }
 .pop-wrap { position: relative; }
-.pop { font-size: 14px; line-height: 1.4; position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 30; display: flex; flex-direction: column; align-items: center; gap: 8px;
+.pop { font-size: 14px; line-height: 1.4; position: absolute; top: 0; left: calc(100% + 12px); z-index: 30; display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 10px 10px 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px #0008; }
 .pop[hidden] { display: none; }
 .pop output { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -123,14 +113,10 @@ html, body { touch-action: manipulation; overscroll-behavior: none; -webkit-user
 #panel .encmark line { stroke: #444; stroke-width: 1.1; stroke-linecap: round; }
 #panel .encmark circle { fill: #c33; }
 #panel .encmark { pointer-events: none; }
-#panel .card { display: none; pointer-events: none; }
-#panel .card rect { fill: #8fa0b3; stroke: #1b2430; stroke-width: .35; }
-#panel .card text { font: 2.6px system-ui, sans-serif; fill: #1b2430; }
-#panel .card.in { display: block; }
 
 /* hit areas */
 #panel .hit { fill: transparent; stroke: transparent; stroke-width: .6; cursor: pointer; outline: none; touch-action: none; }
-#panel .hit.btn:hover, #panel .hit.pad:hover, #panel .hit.card-hit:hover { fill: #ffb43a22; }
+#panel .hit.btn:hover, #panel .hit.pad:hover { fill: #ffb43a22; }
 #panel .hit.knob { cursor: ns-resize; }
 #panel .hit.enc { cursor: move; }
 #panel .hit.knob:hover, #panel .hit.enc:hover { stroke: #ff9d1a88; }
@@ -241,8 +227,6 @@ select { font: inherit; color: inherit; background: #101113; border: 1px solid v
 html:has(body.full), body.full { background: var(--panel); overflow: hidden; }
 /* full screen: the panel's surface runs to the screen's edges (the SVG overflows its box; build_ui.py SIDE_EXT), without
    the case's outline lines; a soft light along the left edge and shade along the right, as the case's edges turn away */
-body.full #panel .case-line { display: none; }
-#panel #step-edge, #panel #rail { clip-path: url(#case-clip); }
 body.full #panel #step-edge, body.full #panel #rail { clip-path: none; }
 body.full #panel, body.full .panel-col, body.full .panel-wrap { overflow: visible !important; }
 body.full::before, body.full::after { content: ""; position: fixed; top: 0; bottom: 0; width: 6px; z-index: 5; pointer-events: none; }
@@ -252,3 +236,26 @@ body.full .drawer, body.full .hint { display: none; }
 body.full .stage { display: block; padding: 0; }
 body.full .panel-col { margin: 0 auto; display: flow-root; }   /* (keeps the panel's negative top margin inside it) */
 body.full .panel-wrap { border-radius: 0; box-shadow: none; max-width: none; }
+
+/* Emulator setup (rs7000_boot's ROM files, audio output and MIDI ports) */
+.setup-box { max-width: 720px; }
+.setup-box section { margin: 10px 0 14px; }
+.setup-box h4 { margin: 0 0 8px; font-size: 14px; }
+.setup-grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; align-items: center; font-size: 13px; }
+.setup-grid label small { display: block; }
+.path-row { display: flex; gap: 6px; min-width: 0; }
+.path-row input[type=text] { flex: 1; }
+.setup-box select { background: #101113; border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; color: var(--ink); min-width: 0; max-width: 100%; }
+.setup-box .chk { display: flex; gap: 6px; align-items: center; color: var(--dim); }
+.setup-box button { margin-top: 0; }
+.setup-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.browser { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: #101113; max-height: 240px; overflow: auto; }
+.browser[hidden] { display: none; }
+.browser-path { position: sticky; top: 0; background: #16171a; padding: 6px 10px; font-size: 12px; color: var(--dim); border-bottom: 1px solid var(--line); word-break: break-all; }
+.browser ul { list-style: none; margin: 0; padding: 4px 0; }
+.browser li { padding: 4px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.browser li:hover { background: #2b2e34; }
+.browser li.dir::before { content: "\1F4C1  "; }
+.browser li small { float: right; margin-left: 12px; }
+#setup-note { min-height: 1.4em; }
+#setup-note.err { color: #e5484d; }

@@ -279,6 +279,7 @@ void PanelBridge::service() {
             ws_.send_text(id, leds_message());
             ws_.send_text(id, pots_message());
             ws_.send_text(id, naming_message());
+            if (setup_message) ws_.send_text(id, setup_message());
             stats_.led_msgs++;
             push_lcd(true, id);
         }
@@ -429,6 +430,9 @@ void PanelBridge::handle_message(const std::string& text) {
             say("piano roll %s (%u page(s) want it)", f ? "on" : "off", unsigned(proll_clients_.size()));
         } else if (flag("on", &f)) { stats_.proll++; if (on_proll) on_proll(f); say("piano roll %s", f ? "on" : "off"); }
         else stats_.bad++;
+    } else if (k == "setup_apply" || k == "ls") {
+        if (on_setup) on_setup(j, cur_client_);
+        say("%s", k.c_str());
     } else if (k == "proll_close") {
         stats_.proll++;
         if (on_proll_close) on_proll_close();

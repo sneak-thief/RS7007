@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(rs7007 CXX)
 
+# The VST3 plug-in (plugin/, JUCE; README_VST3.md).  Off by default: it downloads JUCE unless RS7007_JUCE_DIR is set.
+option(RS7007_PLUGIN "Build the VST3 plug-in (plugin/, JUCE)" OFF)
+if(RS7007_PLUGIN)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)                        # the libraries go into a shared module
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -10,7 +16,7 @@ endif()
 
 add_library(rs7000lcd
   src/sed1335.cpp src/virtual_lcd.cpp src/png_writer.cpp src/rs7000_lcd.cpp src/trace.cpp
-  src/sh3_bus.cpp src/rs7000_lcd_port.cpp src/sh3_cpu.cpp src/sh3_sys.cpp src/sh3_intc.cpp src/sh3_scif.cpp src/sh3_sci.cpp src/flash.cpp src/panel.cpp src/ws_server.cpp src/panel_bridge.cpp src/knob_sync.cpp src/midi_pickup.cpp src/midi_ports.cpp src/sh3_periph.cpp src/sh3_jit.cpp src/scsi.cpp src/fast_io.cpp src/piano_roll.cpp)
+  src/sh3_bus.cpp src/rs7000_lcd_port.cpp src/sh3_cpu.cpp src/sh3_sys.cpp src/sh3_intc.cpp src/sh3_scif.cpp src/sh3_sci.cpp src/flash.cpp src/panel.cpp src/ws_server.cpp src/panel_bridge.cpp src/knob_sync.cpp src/midi_pickup.cpp src/midi_ports.cpp src/sh3_periph.cpp src/sh3_jit.cpp src/scsi.cpp src/fast_io.cpp src/piano_roll.cpp src/emu_setup.cpp)
 target_include_directories(rs7000lcd PUBLIC include)
 if(WIN32)
   target_link_libraries(rs7000lcd PUBLIC ws2_32 winmm)           # Winsock (panel WebSocket server), WinMM (MIDI ports)
@@ -101,31 +107,36 @@ target_link_libraries(rs7000machine PUBLIC rs7000lcd rs7000sm rs7000swp)
 add_executable(machine_render tools/machine_render.cpp)
 target_link_libraries(machine_render rs7000machine)
 
+# lunasvg + plutovg (MIT, third_party/lunasvg): draws the panel's SVG at the window's size (the SDL window and the
+# plug-in).  Built only when something links it.
+enable_language(C)                                               # (plutovg is C)
+file(GLOB PLUTOVG_SRC third_party/lunasvg/plutovg/source/*.c)
+file(GLOB LUNASVG_SRC third_party/lunasvg/source/*.cpp)
+add_library(rs7000svg STATIC EXCLUDE_FROM_ALL ${PLUTOVG_SRC} ${LUNASVG_SRC})
+target_compile_definitions(rs7000svg PUBLIC LUNASVG_BUILD_STATIC PLUTOVG_BUILD_STATIC)
+target_include_directories(rs7000svg PUBLIC third_party/lunasvg/include third_party/lunasvg/plutovg/include
+                           PRIVATE third_party/lunasvg/source third_party/lunasvg/plutovg/source)
+set_target_properties(rs7000svg PROPERTIES C_STANDARD 11 CXX_STANDARD 17 POSITION_INDEPENDENT_CODE ON)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(rs7000svg PRIVATE -w)                   # third-party code: no warnings of ours
+endif()
+if(NOT WIN32)
+  target_link_libraries(rs7000svg PRIVATE m)
+endif()
+
 # ---- native front panel (SDL2): rs7000_boot --panel-native.  Built when SDL2 is found (Linux: libsdl2-dev; Windows
 # cross build: -DSDL2_DIR=<SDL2-devel-mingw>/x86_64-w64-mingw32/lib/cmake/SDL2, linked statically).
 option(RS7000_NATIVE_PANEL "Build the SDL2 front panel window (--panel-native)" ON)
 if(RS7000_NATIVE_PANEL)
   find_package(SDL2 CONFIG QUIET)
   if(SDL2_FOUND)
-    # lunasvg + plutovg (MIT, third_party/lunasvg): draws the panel's SVG at the window's size
-    enable_language(C)                                           # (plutovg is C)
-    file(GLOB PLUTOVG_SRC third_party/lunasvg/plutovg/source/*.c)
-    file(GLOB LUNASVG_SRC third_party/lunasvg/source/*.cpp)
-    add_library(rs7000svg STATIC ${PLUTOVG_SRC} ${LUNASVG_SRC})
-    target_compile_definitions(rs7000svg PUBLIC LUNASVG_BUILD_STATIC PLUTOVG_BUILD_STATIC)
-    target_include_directories(rs7000svg PUBLIC third_party/lunasvg/include third_party/lunasvg/plutovg/include
-                               PRIVATE third_party/lunasvg/source third_party/lunasvg/plutovg/source)
-    set_target_properties(rs7000svg PROPERTIES C_STANDARD 11 CXX_STANDARD 17 POSITION_INDEPENDENT_CODE ON)
-    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-      target_compile_options(rs7000svg PRIVATE -w)                 # third-party code: no warnings of ours
-    endif()
-    if(NOT WIN32)
-      target_link_libraries(rs7000svg PRIVATE m)
-    endif()
-    add_library(rs7000native src/native_panel.cpp src/native_panel_assets.cpp)
+    add_library(rs7000native src/native_panel.cpp src/native_panel_assets.cpp src/file_dialog.cpp)
     target_include_directories(rs7000native PRIVATE third_party/stb)
     target_link_libraries(rs7000native PRIVATE rs7000svg)
     target_link_libraries(rs7000native PUBLIC rs7000lcd)
+    if(WIN32)
+      target_link_libraries(rs7000native PRIVATE comdlg32)               # the emulator setup's file dialog
+    endif()
     if(WIN32 AND TARGET SDL2::SDL2-static)
       target_link_libraries(rs7000native PRIVATE SDL2::SDL2-static)
     else()
@@ -206,3 +217,7 @@ add_test(NAME midi_pickup_tests COMMAND midi_pickup_tests)
 add_executable(midi_ports_tests tests/midi_ports_tests.cpp)
 target_link_libraries(midi_ports_tests rs7000lcd)
 add_test(NAME midi_ports_tests COMMAND midi_ports_tests)
+
+if(RS7007_PLUGIN)
+  add_subdirectory(plugin)
+endif()

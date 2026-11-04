@@ -58,6 +58,12 @@ public:
     std::function<void(const std::vector<uint8_t>&)> on_midi_in;
     std::function<void(bool)> on_pickup;
     std::function<void(bool)> on_limiter;                  // {"t":"limiter","on":B}: the page's Limiter button (docs/LIMITER.md)
+    // ---- emulator setup (the page's menu: ROM files, audio output, MIDI ports; README_NATIVE_PANEL.md) ----------
+    // setup_message() (when set) is sent to every page that connects ({"t":"setup",...}).  {"t":"setup_apply",...} and
+    // {"t":"ls","dir":D} go to on_setup with the sender's client id; reply with send_to().
+    std::function<std::string()> setup_message;
+    std::function<void(const Json&, int client)> on_setup;
+    bool send_to(int client, const std::string& m) { return ws_.send_text(client, m); }
     void midi_out(unsigned port, uint8_t b, double emu_ns = -1);
     // Each batch of MIDI OUT bytes as it is sent to the pages: port, bytes, emulated time of the last one (timing log).
     std::function<void(unsigned port, size_t n, double emu_ns)> on_midi_sent;

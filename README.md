@@ -105,6 +105,7 @@ ctest --test-dir build              # 21 test programs
 
 Windows: see [README_WINDOWS.md](README_WINDOWS.md) (MinGW-w64 cross-build from WSL, or MSYS2).
 iPad: see [README_IOS.md](README_IOS.md) (Xcode, from `ios/app`).
+VST3 plug-in (Windows): see [README_VST3.md](README_VST3.md) (JUCE, MinGW-w64 from WSL).
 
 ## Run
 
@@ -115,6 +116,9 @@ The panel in its own window, with sound, a card folder, and the SRAM kept in a f
 ./build/rs7000_boot real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave.bin \
     --panel-native --audio pulse --card SmartMedia --card-mb 128 --card-writeback --sram-file sram.bin
 ```
+
+The ROM files, the audio output and the MIDI ports can also be chosen in the panel's menu (**Emulator setup**,
+README_NATIVE_PANEL.md); they are kept in `rs7007_setup.ini`, so the next start needs no paths.
 
 The same with the browser panel: replace `--panel-native` with
 `--panel-port 8765 --panel-html rs7007/ui/dist/rs7000_panel.html`, then open `http://127.0.0.1:8765/`.

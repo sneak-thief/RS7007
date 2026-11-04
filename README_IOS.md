@@ -10,7 +10,7 @@ the browser version.
   * The RS7000 runs inside the iPad's audio callback (`AVAudioEngine`, 44.1 kHz): the callback renders exactly the
     samples iPadOS asks for, so the only delay is the I/O buffer (128 frames, about 3 ms, when iPadOS grants it).
   * The front panel is the browser panel (`ui/dist/rs7000_panel.html`), bundled into the app, served on 127.0.0.1
-    and shown in a web view. Touch, the toolbar, the Piano Roll and a hardware keyboard work as in a browser
+    and shown in a web view. Touch, the menu (the icon left of MASTER EFFECT, as in every version), the Piano Roll and a hardware keyboard work as in a browser
     (`docs/PANEL_KEYS.md`); on a Magic Keyboard, which has no F keys, PgUp/PgDn/Home/End or forward Delete, Option
     stands in for them (Option+1 – Option+= = F1 – F12, Option+arrows = encoders 3 and 4, Option+Space = PAD 2).
   * **MIDI:** every CoreMIDI source (USB and Bluetooth MIDI devices, other apps) is connected to the RS7000's MIDI IN,

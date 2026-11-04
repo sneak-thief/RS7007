@@ -9,7 +9,9 @@ SRC = Path(__file__).parent / "src"
 # Frame of the whole unit (unified panel units): x 60.49..705.99, y 200.65..700.62.  The bottom edge moved up from
 # 739.67 when the owner's drawings were redrawn (2026-11-02): the SmartMedia slot now sits right under the CARD label
 # and the strip below the track row is gone.
-VIEW = (58.0, 198.5, 652.0, 504.0)          # x, y, w, h of the composite viewBox (a little margin round the frame)
+VIEW = (58.0, 211.15, 652.0, 481.95)        # x, y, w, h of the composite viewBox (a little margin round the frame)
+# (2026-11-04: the frame is y 213.31..691.22; the strip above MASTER EFFECT that held the toolbar and the card slot's
+# strip at the bottom are gone, the toolbar is the menu behind the icon left of MASTER EFFECT.)
 
 # Bottom drawing -> top drawing coordinates.  x scale from the frame width, y scale and offset from the F-button row
 # (top 468.1, bottom 238.7) and the bottom frame edge as it was before 2026-11-02 (top 739.67, bottom 483.0; the

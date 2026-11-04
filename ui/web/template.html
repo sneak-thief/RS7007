@@ -14,8 +14,8 @@
   <section class="panel-col">
     <div class="panel-wrap" id="wrap" style="aspect-ratio:{{ASPECT}}">
 <!--SVG-->
-<!-- the toolbar sits in the panel's empty strip above MASTER EFFECT / SAMPLING -->
-    <div class="bar panel-bar" id="bar" style="{{BARSTYLE}}">
+<!-- the menu: opens under the drawn icon left of MASTER EFFECT (its hit area is in the SVG, data-kind="menu") -->
+    <div class="menu" id="bar" style="{{MENUSTYLE}}" role="menu" aria-label="Menu" hidden>
       <div class="status" id="status" data-state="demo" title="No emulator attached: the panel runs its own demo"><i></i><span id="status-text">Disconnected</span></div>
       <div class="bar-actions">
         <button id="btn-sound" type="button" aria-pressed="false" title="Play the emulator's sound in this browser (needs an emulator connection)">Sound off</button>
@@ -34,17 +34,16 @@
             <button id="contrast-reset" type="button" class="mini" title="Back to the normal contrast, colour and polarity">reset</button>
           </div>
         </div>
-        <span id="keys-mode" class="keys-mode" hidden title="The RS7000 shows a page where a name is typed: the letter keys are alphabetical (A&ndash;J = SECTION A&ndash;J, K&ndash;Z = TRACK 1&ndash;16) until you leave it">ABC keys</span>
         <button id="btn-limiter" type="button" aria-pressed="false" title="True-peak brickwall limiter on the emulator's main output (speakers and this page's sound): the waveform, between samples too, never goes above 0 dB">Limiter Off</button>
+        <button id="btn-card" type="button" aria-pressed="false" title="The SmartMedia card: insert or eject it">Card out</button>
         <button id="btn-keys" type="button" aria-expanded="false">Keys</button>
         <button id="btn-drawer" type="button" aria-expanded="true">Hardware view</button>
         <button id="btn-full" type="button" aria-pressed="false" title="Full screen: only the panel, filling the screen (press again to leave)">Full screen</button>
-        <button id="btn-card" type="button" aria-pressed="false" title="The SmartMedia card: insert or eject it (in full screen the slot is not shown)">Card out</button>
+        <button id="btn-setup" type="button" aria-expanded="false" title="The emulator's ROM files, audio output and MIDI ports" hidden>Emulator setup&hellip;</button>
       </div>
     </div>
-    <!-- full screen: the toolbar folds into this button (its dot = the connection status) -->
-    <button id="bar-handle" class="bar-handle" type="button" aria-expanded="false" aria-controls="bar" aria-label="Toolbar" style="{{HANDLESTYLE}}">
-      <svg viewBox="0 0 16 12" aria-hidden="true"><path d="M2 2h12M2 6h12M2 10h12"/></svg><i></i><b>ABC</b></button>
+    <i id="menu-dot" class="menu-dot" style="{{MENUDOTSTYLE}}"></i>
+    <span id="keys-mode" class="keys-mode" style="{{ABCSTYLE}}" hidden title="The RS7000 shows a page where a name is typed: the letter keys are alphabetical (A&ndash;J = SECTION A&ndash;J, K&ndash;Z = TRACK 1&ndash;16) until you leave it">ABC</span>
       <canvas id="lcd" width="1920" height="512" style="{{LCDSTYLE}}" aria-label="LCD, 240 by 64 pixels"></canvas>
       <div id="readout" class="readout" hidden></div>
     </div>
@@ -107,6 +106,33 @@
     </div>
     <p class="small">The browser keeps a few Ctrl combinations for itself, so these cannot be played with Ctrl as TRACK SELECT here: Ctrl+N (TRACK 15) and Ctrl+T, Ctrl+Tab. Ctrl+W (SECTION B) asks before closing the tab. In some browsers F11 (full screen) or F12 (developer tools) also stay the browser's; the panel window (--panel-native) has none of these limits. Keys that are not listed (KEYBOARD, ARPEGGIO, PATTERN, SONG, UTILITY and the other panel buttons) are mouse only.</p>
     <button id="help-close" type="button">Close</button>
+  </div>
+</div>
+
+<div class="help setup" id="setup" hidden role="dialog" aria-label="Emulator setup">
+  <div class="help-box setup-box">
+    <h3>Emulator setup <small id="setup-host"></small></h3>
+    <section>
+      <h4>ROM files <small>changing them restarts the emulator (the SRAM and the card are saved first)</small></h4>
+      <div class="setup-grid">
+        <label for="rom-flash">Flash <small>IC37 + IC79, 4 MB</small></label><div class="path-row"><input id="rom-flash" type="text" spellcheck="false"><button type="button" data-browse="rom-flash">Browse&hellip;</button></div>
+        <label for="rom-style">Style ROM <small>IC93, 2 MB, optional</small></label><div class="path-row"><input id="rom-style" type="text" spellcheck="false"><button type="button" data-browse="rom-style">Browse&hellip;</button></div>
+        <label for="rom-wave">Wave ROM <small>16 MB</small></label><div class="path-row"><input id="rom-wave" type="text" spellcheck="false"><button type="button" data-browse="rom-wave">Browse&hellip;</button></div>
+        <span></span><label class="chk"><input id="rom-wave-le" type="checkbox"> the wave image is little-endian (--swp-wave-le)</label>
+      </div>
+      <div class="browser" id="browser" hidden><div class="browser-path" id="browser-path"></div><ul id="browser-list"></ul></div>
+    </section>
+    <section>
+      <h4>Audio and MIDI <small>applied at once</small></h4>
+      <div class="setup-grid">
+        <label for="audio-dev">Audio output</label><div class="path-row"><select id="audio-dev"></select><input id="audio-dev-other" type="text" spellcheck="false" placeholder="device spec, e.g. wasapi:Speakers" hidden></div>
+        <label for="emu-midi-in">MIDI IN from</label><select id="emu-midi-in"></select>
+        <label for="emu-midi-a">MIDI OUT A to</label><select id="emu-midi-a"></select>
+        <label for="emu-midi-b">MIDI OUT B to</label><select id="emu-midi-b"></select>
+      </div>
+    </section>
+    <p class="small" id="setup-note"></p>
+    <div class="setup-buttons"><button id="setup-apply" type="button">Apply</button><button id="setup-close" type="button">Close</button></div>
   </div>
 </div>
 

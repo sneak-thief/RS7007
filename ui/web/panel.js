@@ -73,7 +73,7 @@
   // The toolbar shows Connected / Disconnected (Connecting... while it tries); the details are in the tooltip.
   function setStatus(state, text, detail) {
     statusEl.dataset.state = state; statusText.textContent = text; statusEl.title = detail || text;
-    const h = $('#bar-handle'); if (h) { h.dataset.state = state; h.title = text; }
+    const d = $('#menu-dot'); if (d) { d.dataset.state = state; }
   }
   // MIDI made only of clock / active-sensing bytes is not logged (it would fill the log several times a second)
   const quietMidi = (m) => (m.t === 'midi' && Array.isArray(m.b) && m.b.every((x) => x >= 0xF8)) || m.t === 'proll_pos';   // (not logged)
@@ -94,6 +94,7 @@
       $('#ws-go').textContent = 'Disconnect';
       leds.clear(); renderAllLeds(); lcdClear();
       log('sys', 'connected ' + url);
+      link.retryUntil = 0;
       send({ t: 'hello', ui: 'rs7000-panel', v: 1 });
       sendState();
       if (audio.on) send({ t: 'audio', on: true });
@@ -111,6 +112,10 @@
     link.ws.onclose = () => {
       const was = link.open; link.open = false; link.ws = null;
       $('#ws-go').textContent = 'Connect';
+      setupLost();
+      // the emulator restarts after a ROM change (Emulator setup): connect again until it is back (up to a minute)
+      if (link.retryUntil && Date.now() < link.retryUntil) { setStatus('demo', 'Restarting...', 'The emulator is restarting'); setTimeout(() => connect(url), 1000); return; }
+      link.retryUntil = 0;
       if (was) { setStatus('demo', 'Disconnected', 'Disconnected: the panel runs its own demo'); log('sys', 'disconnected'); demoReset(); if (pr) pr.disconnected(); }
     };
   }
@@ -351,6 +356,9 @@ registerProcessor('rs7000-player', RS7000Player);`;
       case 'midi': midiOut(m.port, m.b, m.m); break;                // what the RS7000 sends on OUT A / OUT B
       case 'proll': case 'proll_pos': if (pr) pr.receive(m); break;   // the piano roll's phrase / the play head
       case 'naming': setNaming(m.on); break;                   // a naming page: letters are alphabetical
+      case 'setup': setupInfo(m); break;                       // rs7000_boot's ROM files, audio output and MIDI ports
+      case 'setup_result': setupResult(m); break;
+      case 'ls': browserList(m); break;
       default: break;                                         // hello / ping / unknown: ignore
     }
   }
@@ -572,7 +580,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
   }
   let cardIn = false;
   function setCard(v, quiet) {
-    cardIn = v; $('#card').classList.toggle('in', v);
+    cardIn = v;
     const b = $('#btn-card'); b.setAttribute('aria-pressed', v); b.textContent = v ? 'Card in' : 'Card out';
     if (!quiet) send({ t: 'card', inserted: v });
   }
@@ -627,7 +635,7 @@ registerProcessor('rs7000-player', RS7000Player);`;
       padPress(d.n, 'ptr:' + e.pointerId, vel);
       const pd = padById[d.n]; if (pd) showReadout(pd.x, pd.y - pd.h / 2, 'vel ' + vel, 700);
     }
-    else if (kind === 'card') { setCard(!cardIn); d.kind = 'none'; }
+    else if (kind === 'menu') { setMenuOpen(!document.body.classList.contains('menu-open')); d.kind = 'none'; }
   });
   svg.addEventListener('pointermove', (e) => {
     const d = drags.get(e.pointerId); if (!d) return;
@@ -981,13 +989,11 @@ registerProcessor('rs7000-player', RS7000Player);`;
   // The whole panel stays on screen: its width is capped so that its height (set by its aspect ratio) fits in the
   // window.  Without this a wide window (an iPad in landscape with the hardware view hidden) pushes the bottom rows of
   // keys off the screen.
-  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): from the MASTER EFFECT / SAMPLING bars down to
-  // the TRANSPOSE(-) / (+) print under the track keys.  The toolbar strip above and the card slot below are left out (the
-  // toolbar folds into #bar-handle, the card is its Card button; TRACK SELECT sits beside MUTE/SOLO), so the panel is
-  // drawn about 10 % larger than with them.
+  // Full screen shows the panel from FULL_TOP to FULL_BOTTOM (panel units): from the MASTER EFFECT / SAMPLING bars (and
+  // the menu icon left of them) down to the TRANSPOSE(-) / (+) print under the track keys, leaving out the case's edge.
   // A screen with height to spare (a 13-inch iPad, wider panel than screen) gets more of the panel above and below, up to
   // FULL_MAX_TOP / FULL_MAX_BOTTOM, rather than bars.
-  const FULL_TOP = 223.5, FULL_BOTTOM = 682, FULL_MAX_TOP = 200, FULL_MAX_BOTTOM = 701.5;
+  const FULL_TOP = 222, FULL_BOTTOM = 682, FULL_MAX_TOP = 211.2, FULL_MAX_BOTTOM = 693.1;
   function fitPanel() {
     const wrap = $('#wrap'); if (!wrap) return;
     const col = wrap.parentElement;
@@ -1015,18 +1021,21 @@ registerProcessor('rs7000-player', RS7000Player);`;
     const avail = window.innerHeight - top - 12;
     wrap.style.maxWidth = avail > 200 ? `min(1500px, ${Math.floor(avail * vw / vh)}px)` : '';
   }
-  // Full screen: the toolbar folds into #bar-handle; a tap there opens it over the top of the panel, a tap anywhere else
-  // closes it.  Its Full screen button leaves full screen again.
-  const handle = $('#bar-handle');
-  function setBarOpen(on) { document.body.classList.toggle('bar-open', on); handle.setAttribute('aria-expanded', on); }
-  handle.onclick = () => setBarOpen(!document.body.classList.contains('bar-open'));
+  // The menu: the drawn icon left of MASTER EFFECT opens it (its hit area is in the SVG, kind "menu"), in every view; a
+  // click anywhere else, or Esc, closes it.
+  function setMenuOpen(on) {
+    document.body.classList.toggle('menu-open', on); $('#bar').hidden = !on;
+    if (!on) { const p = $('#contrast-pop'); if (p && !p.hidden) $('#btn-contrast').click(); }
+  }
   addEventListener('pointerdown', (e) => {
-    if (document.body.classList.contains('bar-open') && !e.target.closest('#bar, #bar-handle, .pop')) setBarOpen(false);
+    if (document.body.classList.contains('menu-open') && !e.target.closest('#bar, .pop, [data-kind="menu"]')) setMenuOpen(false);
   }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('menu-open')) { setMenuOpen(false); e.stopPropagation(); } }, true);
+  // items that do their thing and are done close the menu (toggles stay open, so their state can be seen)
+  ['#btn-keys', '#btn-full', '#btn-drawer', '#btn-setup', '#btn-proll'].forEach((q) => $(q).addEventListener('click', () => setMenuOpen(false)));
   $('#btn-card').onclick = () => setCard(!cardIn);
   function setFull(on) {
     document.body.classList.toggle('full', on);
-    if (!on) setBarOpen(false);
     $('#btn-full').setAttribute('aria-pressed', on);
     try { localStorage.setItem('rs7000.full', on ? '1' : '0'); } catch (e) { /* ignore */ }
     fitPanel();
@@ -1042,6 +1051,77 @@ registerProcessor('rs7000-player', RS7000Player);`;
   $('#btn-keys').onclick = () => { $('#help').hidden = !$('#help').hidden; };
   $('#help-close').onclick = () => { $('#help').hidden = true; };
   $('#help').onclick = (e) => { if (e.target.id === 'help') $('#help').hidden = true; };
+
+  // ---------------------------------------------------------------------------------------------- emulator setup
+  // rs7000_boot sends {"t":"setup", flash, style, wave, wave_le, audio: {cur, opts}, midi: {in|a|b: {cur, opts}}, host}
+  // when a page connects; the menu then has Emulator setup.  Apply sends {"t":"setup_apply", ...}: audio and MIDI are
+  // switched at once, new ROM files make the emulator save and restart (the page connects again by itself).
+  // {"t":"ls","dir":D} lists a folder on the emulator's computer, for Browse.
+  const setup = { info: null, browseFor: null };
+  const setupEl = $('#setup');
+  function setupLost() { setup.info = null; $('#btn-setup').hidden = true; setupEl.hidden = true; }
+  function fillSel(sel, opts, cur, none) {
+    sel.innerHTML = '';
+    if (none) sel.append(new Option('(none)', ''));
+    (opts || []).forEach((o) => sel.append(new Option(o.label || o.value, o.value)));
+    if (cur && ![...sel.options].some((o) => o.value === cur)) sel.append(new Option(cur, cur));
+    sel.value = cur || '';
+  }
+  function setupInfo(m) {
+    setup.info = m;
+    $('#btn-setup').hidden = false;
+    $('#setup-host').textContent = m.host ? `(${m.host})` : '';
+    $('#rom-flash').value = m.flash || ''; $('#rom-style').value = m.style || ''; $('#rom-wave').value = m.wave || '';
+    $('#rom-wave-le').checked = !!m.wave_le;
+    requestAnimationFrame(() => ['#rom-flash', '#rom-style', '#rom-wave'].forEach((q) => { const e = $(q); e.scrollLeft = e.scrollWidth; }));   // the file names show
+    const a = m.audio || {};
+    fillSel($('#audio-dev'), (a.opts || []).concat([{ value: '*other', label: 'Other device...' }]), a.cur || '', true);
+    $('#audio-dev-other').hidden = true;
+    const mi = m.midi || {};
+    fillSel($('#emu-midi-in'), (mi.in || {}).opts, (mi.in || {}).cur, true);
+    fillSel($('#emu-midi-a'), (mi.a || {}).opts, (mi.a || {}).cur, true);
+    fillSel($('#emu-midi-b'), (mi.b || {}).opts, (mi.b || {}).cur, true);
+  }
+  function setupNote(t, err) { const n = $('#setup-note'); n.textContent = t || ''; n.classList.toggle('err', !!err); }
+  $('#audio-dev').onchange = (e) => { const o = e.target.value === '*other'; $('#audio-dev-other').hidden = !o; if (o) $('#audio-dev-other').focus(); };
+  $('#btn-setup').onclick = () => { if (!setup.info) return; setupInfo(setup.info); setupNote(''); $('#browser').hidden = true; setupEl.hidden = false; };
+  $('#setup-close').onclick = () => { setupEl.hidden = true; };
+  setupEl.onclick = (e) => { if (e.target === setupEl) setupEl.hidden = true; };
+  $('#setup-apply').onclick = () => {
+    const a = $('#audio-dev').value === '*other' ? $('#audio-dev-other').value.trim() : $('#audio-dev').value;
+    const m = { t: 'setup_apply', flash: $('#rom-flash').value.trim(), style: $('#rom-style').value.trim(), wave: $('#rom-wave').value.trim(),
+                wave_le: $('#rom-wave-le').checked, audio: a, midi_in: $('#emu-midi-in').value, midi_a: $('#emu-midi-a').value, midi_b: $('#emu-midi-b').value };
+    setupNote('Applying...');
+    send(m);
+  };
+  function setupResult(m) {
+    setupNote(m.note || (m.ok ? 'Done' : 'Failed'), !m.ok);
+    if (m.restart) { link.retryUntil = Date.now() + 60000; setTimeout(() => { setupEl.hidden = true; }, 1500); }
+  }
+  setupEl.querySelectorAll('[data-browse]').forEach((b) => {
+    b.onclick = () => {
+      setup.browseFor = b.dataset.browse;
+      const v = $('#' + setup.browseFor).value.trim();
+      send({ t: 'ls', dir: v ? v.replace(/[\\/][^\\/]*$/, '') || v : '' });
+    };
+  });
+  function browserList(m) {
+    const box = $('#browser'), ul = $('#browser-list');
+    box.hidden = false;
+    $('#browser-path').textContent = m.dir + (m.err ? '  (' + m.err + ')' : '');
+    ul.innerHTML = '';
+    const item = (text, cls, fn, size) => {
+      const li = document.createElement('li'); li.textContent = text; if (cls) li.className = cls;
+      if (size !== undefined) { const sm = document.createElement('small'); sm.textContent = size; li.append(sm); }
+      li.onclick = fn; ul.append(li);
+    };
+    if (m.parent !== undefined && m.parent !== null) item('..', 'dir', () => send({ t: 'ls', dir: m.parent }));
+    (m.entries || []).forEach((en) => {
+      if (en.d) item(en.n, 'dir', () => send({ t: 'ls', dir: en.p }));
+      else item(en.n, '', () => { $('#' + setup.browseFor).value = en.p; box.hidden = true; },
+                en.s >= 1048576 ? (en.s / 1048576).toFixed(1) + ' MB' : Math.ceil(en.s / 1024) + ' KB');
+    });
+  }
 
   function sendState() {
     send({ t: 'state', pots: Array.from(potRaw), sw: Array.from(swBits.slice(0, 11)), gpio: { effect: codeDown(0x58), card: cardIn }, fx: fxPos, vol: { master: knobState.master_vol, rec: knobState.rec_vol } });

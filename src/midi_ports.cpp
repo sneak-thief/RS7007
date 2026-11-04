@@ -81,7 +81,7 @@ int MidiPorts::pick(const std::vector<std::string>& names, const std::string& wa
 struct MidiPorts::Impl {
     HMIDIIN in = nullptr;
     HMIDIOUT out[2] = {nullptr, nullptr};
-    std::mutex m;
+    std::mutex m, om;                                       // om: the outputs (send() and close_output() on different threads)
     std::vector<uint8_t> rx;
     MIDIHDR sysex_hdr[4] = {};
     char sysex_buf[4][4096] = {};
@@ -138,13 +138,23 @@ std::vector<std::string> MidiPorts::list_outputs() {
     return v;
 }
 MidiPorts::MidiPorts() : impl_(new Impl) {}
-MidiPorts::~MidiPorts() {
+MidiPorts::~MidiPorts() { close_input(); close_output(0); close_output(1); }
+void MidiPorts::close_input() {
     if (impl_->in) {
         midiInStop(impl_->in); midiInReset(impl_->in);
-        for (auto& h : impl_->sysex_hdr) midiInUnprepareHeader(impl_->in, &h, sizeof h);
+        for (auto& h : impl_->sysex_hdr) { midiInUnprepareHeader(impl_->in, &h, sizeof h); h = MIDIHDR{}; }
         midiInClose(impl_->in);
+        impl_->in = nullptr;
     }
-    for (auto& o : impl_->out) if (o) { midiOutReset(o); midiOutClose(o); }
+    std::lock_guard<std::mutex> g(impl_->m);
+    impl_->rx.clear();
+    in_name_.clear();
+}
+void MidiPorts::close_output(unsigned port) {
+    port &= 1;
+    std::lock_guard<std::mutex> g(impl_->om);
+    if (impl_->out[port]) { midiOutReset(impl_->out[port]); midiOutClose(impl_->out[port]); impl_->out[port] = nullptr; }
+    out_name_[port].clear();
 }
 bool MidiPorts::open_input(const std::string& want, std::string* err) {
     const auto names = list_inputs();
@@ -170,6 +180,7 @@ bool MidiPorts::open_output(unsigned port, const std::string& want, std::string*
     const auto names = list_outputs();
     const int i = pick(names, want);
     if (i < 0) { if (err) *err = "no MIDI output matches '" + want + "'"; return false; }
+    std::lock_guard<std::mutex> g(impl_->om);
     if (midiOutOpen(&impl_->out[port], UINT(i), 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
         impl_->out[port] = nullptr;
         if (err) *err = "cannot open MIDI output '" + names[size_t(i)] + "' (in use by another program?)";
@@ -186,6 +197,7 @@ std::vector<uint8_t> MidiPorts::take_input() {
 }
 void MidiPorts::send(unsigned port, uint8_t byte) {
     port &= 1;
+    std::lock_guard<std::mutex> g(impl_->om);
     if (!impl_->out[port]) return;
     impl_->asmb[port].feed(byte, [&](const uint8_t* b, size_t n) { impl_->send_msg(port, b, n); });
 }
@@ -194,6 +206,7 @@ void MidiPorts::send(unsigned port, uint8_t byte) {
 // ================================================================================================ Linux (ALSA raw MIDI)
 struct MidiPorts::Impl {
     int in = -1, out[2] = {-1, -1};
+    std::mutex om;                                          // the outputs (send() and close_output() on different threads)
 };
 namespace {
 struct Dev { std::string path, name; };
@@ -218,9 +231,14 @@ std::vector<std::string> names_of(const std::vector<Dev>& v) { std::vector<std::
 std::vector<std::string> MidiPorts::list_inputs() { return names_of(raw_devices()); }
 std::vector<std::string> MidiPorts::list_outputs() { return names_of(raw_devices()); }
 MidiPorts::MidiPorts() : impl_(new Impl) {}
-MidiPorts::~MidiPorts() {
-    if (impl_->in >= 0) ::close(impl_->in);
-    for (int o : impl_->out) if (o >= 0) ::close(o);
+MidiPorts::~MidiPorts() { close_input(); close_output(0); close_output(1); }
+void MidiPorts::close_input() { if (impl_->in >= 0) ::close(impl_->in); impl_->in = -1; in_name_.clear(); }
+void MidiPorts::close_output(unsigned port) {
+    port &= 1;
+    std::lock_guard<std::mutex> g(impl_->om);
+    if (impl_->out[port] >= 0) ::close(impl_->out[port]);
+    impl_->out[port] = -1;
+    out_name_[port].clear();
 }
 bool MidiPorts::open_input(const std::string& want, std::string* err) {
     const auto devs = raw_devices();
@@ -238,6 +256,7 @@ bool MidiPorts::open_output(unsigned port, const std::string& want, std::string*
     const int i = pick(names_of(devs), want);
     const std::string path = i >= 0 ? devs[size_t(i)].path : want.rfind("/dev/", 0) == 0 ? want : std::string();
     if (path.empty()) { if (err) *err = "no MIDI output matches '" + want + "'"; return false; }
+    std::lock_guard<std::mutex> g(impl_->om);
     impl_->out[port] = ::open(path.c_str(), O_WRONLY);
     if (impl_->out[port] < 0) { if (err) *err = "cannot open " + path; return false; }
     out_name_[port] = i >= 0 ? devs[size_t(i)].name : path;
@@ -251,6 +270,7 @@ std::vector<uint8_t> MidiPorts::take_input() {
     return v;
 }
 void MidiPorts::send(unsigned port, uint8_t byte) {
+    std::lock_guard<std::mutex> g(impl_->om);
     const int fd = impl_->out[port & 1];
     if (fd >= 0) { const ssize_t r = ::write(fd, &byte, 1); (void)r; }
 }

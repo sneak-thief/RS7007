@@ -17,7 +17,7 @@ The page models the panel's electronics the way the firmware sees them (`docs/RS
 | Panel | Firmware object | In the page |
 |---|---|---|
 | 78 keys | switch matrix: 11 columns x 8 rows, code = column * 8 + row; `SW-S` (CS5+0x180000) selects a column, `SW-IN` (CS6+0x100000) returns the rows, 1 = pressed | click, hold, latch (right-click / Alt+click), keyboard (`docs/PANEL_KEYS.md`) |
-| EFFECT key, SmartMedia slot | GPIO `PTD0` (code 0x58), `PTC0` (code 0x59, card detect; polarity unknown) | key; click the slot to insert / eject a card |
+| EFFECT key, SmartMedia card | GPIO `PTD0` (code 0x58), `PTC0` (code 0x59, card detect; polarity unknown) | key; the menu's Card item inserts / ejects the card |
 | 24 knobs / pots | 8-bit analog slots 0..23 (`bank * 8 + channel`), read through the PTC7:6 multiplexer | drag, scroll, arrow keys; Alt = fine; double-press resets |
 | Master effect type selector | eight contacts on column 9 (codes 0x48..0x4F), one closed at a time | click / drag / scroll |
 | 4 encoders under the LCD | `PTF` quadrature, A = PTF(7-k), B = PTF(3-k) | drag (pointer lock, speed-accelerated; touch: turn around the centre), press-and-hold auto-spin (right half up, left half down), scroll, keys; a click = the F1..F4 key above it (no x10 modifier: SHIFT on the RS7000 gives steps of 10). The emulator queues detents, so fast input is not lost |
@@ -26,26 +26,29 @@ The page models the panel's electronics the way the firmware sees them (`docs/RS
 | LCD | SED1335, 240 x 64 | canvas inside the drawing's window, same colours as `virtual_lcd` |
 | REC VOLUME, MASTER VOLUME | analog audio path, not seen by the CPU | knobs; sent as `vol` messages |
 
-**Toolbar:** the page's buttons (Sound, Piano Roll, MIDI CC Pickup, LCD Contrast, Limiter, Keys, Hardware view, Full
-screen) and the connection status sit inside the panel, in the empty strip above the MASTER EFFECT and SAMPLING bars
-(`BAR` in `build_ui.py`, panel units): the buttons from the left edge of the MASTER EFFECT bar, the status
-(Connected / Connecting... / Disconnected, details in its tooltip) at the right end, before the RS7007 badge.
-They scale with the panel (`web/panel.css` `.bar`, `--u` = one panel unit). There is no
-header above the panel, so it takes the window's full height.
+**The menu** (2026-11-04, the owner's redrawn panel): the drawn icon left of the MASTER EFFECT bar (`controls.MENU`,
+the SVG hit area `data-kind="menu"`) opens it, in every view, the iPad app included: Sound, Piano Roll, MIDI CC Pickup,
+LCD Contrast, Limiter, Card (insert / eject: the panel has no card slot any more), Keys, Hardware view, Full screen and,
+when the page is served by rs7000_boot, **Emulator setup...** (below). The connection status is the menu's first line
+and a dot at the icon's corner (neither in the iPad app, which is always connected); a naming page shows **ABC** beside
+the icon. A click elsewhere or Esc closes the menu. The menu is drawn at a fixed, readable size (`web/panel.css` `.menu`).
+
+**Emulator setup** (the page served by rs7000_boot): rs7000_boot's ROM files (flash, style ROM, wave ROM and its byte
+order), its audio output and its MIDI ports, as `{"t":"setup",...}` when the page connects. **Browse...** lists folders
+on the emulator's computer (`{"t":"ls","dir":D}`). **Apply** sends `{"t":"setup_apply",...}`: MIDI ports and the audio
+output switch at once; new ROM files make rs7000_boot save (SRAM, flash, card) and start again, and the page connects
+again by itself. The choices are kept in `rs7007_setup.ini` (README_NATIVE_PANEL.md, "Emulator setup").
 
 **Full screen** (the iPad app starts in it) is laid out for touch: it shows the panel from the MASTER EFFECT / SAMPLING
-bars down to the TRANSPOSE(-)/(+) print (`FULL_TOP` / `FULL_BOTTOM` in `web/panel.js`), so the panel is drawn about 10 %
-larger; a screen with height to spare (a 13-inch iPad) shows more of the panel above and below instead of bars. The
-panel's surface runs on to the screen's edges (the case's outline lines are hidden; a light line along the left edge,
-a dark one along the right). The toolbar folds into a round button right of the RS7007 badge (its dot is the
-connection status, not shown in the iPad app, which is always connected; it shows ABC on a naming page): a tap opens
-the toolbar over the top of the panel, a tap elsewhere closes it. The card slot is not shown; the toolbar's **Card**
-button inserts and ejects the card; **Hardware view** is hidden.
+bars (with the menu icon) down to the TRANSPOSE(-)/(+) print (`FULL_TOP` / `FULL_BOTTOM` in `web/panel.js`); a screen
+with height to spare (a 13-inch iPad) shows more of the panel above and below instead of bars. The panel's surface runs
+on to the screen's edges (a light line along the left edge, a dark one along the right); **Hardware view** is hidden. (Until 2026-11-04 full screen also moved TRACK SELECT and hid the badge's small
+print; the redrawn panel has TRACK SELECT left of the TRACK keys and no small print, everywhere.)
 
-**Full screen's layout changes** (`build_ui.py`, top): TRACK SELECT sits left of MUTE/SOLO instead of under it, and the
-RS7007 badge loses its small print (MUSIC PRODUCTION STUDIO / Integrated Sampling Sequencer), so that full screen can
-leave out more height. Both are drawn where the hardware has them and changed by CSS in full screen only (`full_css`);
-the normal view and `controls.json` keep the hardware layout.
+**The redrawn panel** (2026-11-04): TRANSPOSE / CAPS moved up beside OCT UP, MUTE / SOLO (with its LED) up to the left of
+the SECTION keys, TRACK SELECT up to the left of the TRACK keys; the strip above MASTER EFFECT (the old toolbar) and the
+SmartMedia slot at the bottom are gone (`compose.VIEW`). The case's outline lines are not drawn in any view (the drawings keep them only to line the
+top and bottom halves up), so the panel's surface runs to its edges, as in Charles's full screen.
 
 **The finish** (`build_ui.py`, "Satin finish" and after): the drawing is given some depth, with nothing taken from a
 photograph:
@@ -85,7 +88,7 @@ All colours are set in `build_ui.py` (top: `BODY`, `LCD_GREEN`, `RED/LIME/YELLOW
 |---|---|
 | Body | `#B0ACA3` |
 | LCD background | `#B7BD0D` (grid lines `#A5AA0C`, 1/8 of the dot pitch: about 0.065 mm on the real 0.52 mm pitch); lit dots `#182210` at the normal contrast. The LCD Contrast button has two sliders and a checkbox, all remembered per browser: Contrast (0-100, 50 = normal); Hue (0 = this green; 0-90 goes once round the colour circle at the same perceived lightness, in OKLCH, with the chroma cut back where sRGB runs out; 90-100 fades to a white display `#F0F1EC`); INV (inverted: the dots in the light colour on the dark one) |
-| Printing (text and lines) | `#242935`; the case outline and the SmartMedia slot stay black; no Yamaha logo |
+| Printing (text and lines) | `#242935`; the case outline stays black; no Yamaha logo |
 | Box round the LCD | `#242935`, its 8 bars of lines `#62686F` |
 | Red LEDs | `#FF462A` (the glow of every LED at half strength) |
 | 7-segment digits | `#EC0823` |
