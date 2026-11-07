@@ -1,4 +1,5 @@
 #include "rs7000swp/swp30_port.hpp"
+#include "rs7000lcd/state_io.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -552,5 +553,54 @@ void Swp30Port::set_threaded(bool on) {
     worker_.join();
     threaded_ = false;
 }
+
+// ---- state (Machine::save_state) ----------------------------------------------------------------------------------
+// The chip's own state is S-MU2000's (swp30_device::state, its state_io), carried here as one block; around it the
+// sample RAM, the DRAM view and the time grid.  The wave ROM and the sine table are not state.
+void Swp30Port::state(rs7000lcd::StateIO& s) {
+    Hold h(*this);
+    flush_frames();
+    s.tag("swp30");
+    auto& im = *impl_;
+    constexpr uint32_t kChipStateVersion = 15;           // the newest swp30_device::state layout
+    std::vector<uint8_t> chip;
+    if (s.writing()) {
+        state_io w(chip);
+        w.set_version(kChipStateVersion);
+        im.chip.state(w);
+    }
+    s.vec(chip);
+    if (s.reading() && s.ok()) {
+        state_io r(chip.data(), chip.size());
+        r.set_version(kChipStateVersion);
+        im.chip.state(r);
+        if (!r.ok()) { s.fail("SWP30: " + r.error()); return; }
+    }
+    s.tag("smpram");
+    uint64_t ram = im.sample_ram.size();
+    s.v(ram);
+    if (s.reading() && ram != im.sample_ram.size()) { s.fail("the sample memory size differs from this machine's"); return; }
+    s.raw(im.sample_ram.data(), im.sample_ram.size());
+    s.v(im.sample_ram_base);
+    s.v(total_mb_); s.v(dram_cfg_);
+    s.vec(im.alias_ram, 0x2000);
+    s.v(chip_ns_); s.v(requested_); s.v(rendered_); s.v(chip_in_reset_); s.v(in_reset_); s.v(recording_);
+    s.v(frames_begun_); s.v(offline_);
+    {
+        std::lock_guard<std::mutex> lk(frames_mu_);
+        std::vector<int16_t> q;
+        if (s.writing()) q.assign(queue_.begin() + std::ptrdiff_t(queue_head_), queue_.end());
+        s.vec(q, uint64_t(kQueueMaxFrames) * 2 + 4096);
+        if (s.reading()) { queue_ = std::move(q); queue_head_ = 0; }
+    }
+    if (s.reading() && s.ok()) {
+        // the chip's pointers into the sample RAM (or the alias view) for the restored geometry
+        const std::vector<uint8_t> alias = im.alias_ram;
+        apply_dram_view(dram_cfg_);
+        if (im.view == DramView::Alias && alias.size() == im.alias_ram.size()) im.alias_ram = alias;
+    }
+}
+
+void SmiPort::state(rs7000lcd::StateIO& s) { s.tag("smi"); s.v(regs_); s.v(writes_); }
 
 }  // namespace rs7000swp

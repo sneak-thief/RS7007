@@ -21,10 +21,12 @@
 
 #include "rs7000lcd/sh3_bus.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 class Flash : public BusDevice {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Flash(size_t bytes = 0x200000);
 
     // Contents (CPU view).  load() pads with 0xFF / truncates; it resets the dirty state and the write counters.

@@ -101,6 +101,7 @@ public:
     std::vector<uint8_t>* memory(const std::string& name);
     // Turn the fast path off (true) or back on; for A/B checks.  The page table is rebuilt lazily either way.
     void set_fast_path(bool on) { fast_on_ = on; invalidate_pages(); }
+    void contents_replaced() { ++content_epoch_; invalidate_pages(); }   // RAM was written behind the bus (a restored state)
     // For a CPU-side fetch cache: storage of the fast-path page holding physical address `pa` (nullptr if that page
     // must go through access()), and a counter that changes whenever such pointers may have become invalid.
     const uint8_t* page_for_fetch(uint32_t va);

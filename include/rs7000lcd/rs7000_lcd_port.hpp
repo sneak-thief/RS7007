@@ -18,6 +18,7 @@
 #include "rs7000lcd/rs7000_lcd.hpp"
 #include "rs7000lcd/sh3_bus.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 constexpr uint32_t kLcdPhysBase = Rs7000Lcd::kPhysBase;   // 0x14080000
@@ -42,6 +43,7 @@ private:
 
 class Rs7000LcdPort : public BusDevice {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Rs7000LcdPort(Rs7000Lcd& lcd, double cpu_hz = 80e6) : lcd_(lcd), cpu_hz_(cpu_hz) {}
 
     uint32_t read(uint32_t offset, unsigned size) override;

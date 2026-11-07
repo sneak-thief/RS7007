@@ -17,7 +17,7 @@ So yes, this machine is worthy of archiving.
 
 * Dumping the roms:
 
- Instead of buying an XGecu T76 to dump the TSOP48 roms, I traced the schematics and found an unpopulated header that led to TXD0/RXD0 serial ports. Disassembling the firmware revealed a full serial console on those ports so I soldered on wires and connected a USB-serial adapter. The console commands let me dump all 5 roms chips.
+ Instead of buying an XGecu T76 to dump the TSOP48 roms, I traced the schematics and found an unpopulated header that led to TXD0/RXD0 serial ports. Disassembling the firmware revealed a full serial console on those ports so I soldered on wires and connected a USB-serial adapter. The console commands let me dump all 5 roms chips. The tool I wrote for it is public: [Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) (it also covers the Motif and Motif ES).
 
 * Analyzing the schematics:
 
@@ -75,7 +75,7 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
 * **Sampling** works: from the SAMPLING INPUT, fed from a sound card, another program, a WAV file or a test tone (`--audio-in`, `docs/AUDIO_INPUT.md`), and by resampling the stereo output.
 * **The AIEB2 I/O board:** its assignable and digital outputs.
 * **Extras:**
-  * a Piano Roll editor for the current track, in the browser panel and in the native window (`docs/PIANO_ROLL.md`);
+  * a Piano Roll editor for the current track, in the browser panel, the native window and the VST3 plug-in (`docs/PIANO_ROLL.md`);
   * a true-peak limiter on the live output (`docs/LIMITER.md`);
   * fast LOAD and SAVE (`docs/FAST_IO.md`).
 * **Speed:** the SH-3 runs as compiled x86-64 or arm64 code, interrupt handling and the C library's division included,
@@ -91,7 +91,9 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
   and IC93 (the style ROM).
 * **The wave ROM:** a dump of IC65 + IC68 as one image (`wave.bin` below; the format is under "SWP30B tone
   generator").
- * **Dumping the ROMs:** The RS7000 has a built in serial debugging port and a full debugging console which can be used to dump the above ROMs. Here's the repo for the ROM-dumper tool																																							   
+* **Dumping the ROMs:** the RS7000 has a serial console on an unpopulated header (CN23) that can read every ROM,
+  with no chip removed. [Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) does it with a 3.3 V USB-serial adapter and three wires. Its
+  `rs7000_program_merged.bin` is `real.bin`, `ic93_style.bin` is the style ROM and `wave_words_lo_hi.bin` is `wave.bin`.
 * **To build:** a C++20 compiler and CMake. SDL2 (`libsdl2-dev`) is needed for the native panel window. Python 3 and
   Playwright with Chromium are only needed for the UI tests.
 
@@ -105,7 +107,7 @@ ctest --test-dir build              # 21 test programs
 
 Windows: see [README_WINDOWS.md](README_WINDOWS.md) (MinGW-w64 cross-build from WSL, or MSYS2).
 iPad: see [README_IOS.md](README_IOS.md) (Xcode, from `ios/app`).
-VST3 plug-in (Windows): see [README_VST3.md](README_VST3.md) (JUCE, MinGW-w64 from WSL).
+Plug-in (Windows VST3; macOS VST3 and AU): see [README_VST3.md](README_VST3.md) (JUCE; MinGW-w64 from WSL, Xcode or GitHub Actions for macOS).
 
 ## Run
 
@@ -272,7 +274,7 @@ The same with the browser panel: replace `--panel-native` with
 
 * **Timing:** every register access first runs the chip up to the CPU's current time, so each write lands in its own
   sample. This was proven equal to running the CPU and the chip in lock-step (`swp_tests`).
-* **Wave ROM:** `--swp-wave-image F` takes the 16 MB dump as rs7kdump writes it (32-bit words, big-endian).
+* **Wave ROM:** `--swp-wave-image F` takes the 16 MB dump as the [ROM dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) writes it (32-bit words, big-endian).
   `--swp-wave-le` takes a little-endian image.
 * **Sample RAM:** 64 MB of SIMMs by default (`--swp-simm MB`). The OS's own RAM-size probe sees the size you set
   (`docs/SWP30_MEMORY.md`).

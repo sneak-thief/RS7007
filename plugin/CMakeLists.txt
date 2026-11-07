@@ -1,7 +1,13 @@
-# RS7007 as a VST3 plug-in (JUCE).  Built when the top-level CMakeLists.txt is configured with -DRS7007_PLUGIN=ON:
+# RS7007 as a plug-in (JUCE): VST3 on Windows, VST3 and Audio Unit on macOS.  Built when the top-level
+# CMakeLists.txt is configured with -DRS7007_PLUGIN=ON:
 #
+#   Windows (from Linux / WSL):
 #   cmake -S . -B build-vst3 -DRS7007_PLUGIN=ON -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build-vst3 --target RS7007_VST3
+#
+#   macOS (Xcode; one universal binary for Apple silicon and Intel; .github/workflows/macos-plugins.yml does the same):
+#   cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+#   cmake --build build-mac --config Release --target RS7007_VST3 RS7007_AU
 #
 # JUCE: -DRS7007_JUCE_DIR=<a JUCE 7 checkout>, or it is downloaded (JUCE 7.0.12) at configure time.  JUCE is GPLv3 /
 # commercial (README_VST3.md): the plug-in binary takes JUCE's licence; the emulator's code stays BSD-3-Clause.
@@ -11,6 +17,11 @@
 # (juce_core leaves them to the platform headers MinGW does not pull in), and the VST3 moduleinfo.json step is off
 # (it runs a Windows program at build time).
 cmake_minimum_required(VERSION 3.22)
+if(APPLE)
+  set(RS7007_FORMATS VST3 AU)                        # (C / OBJC / OBJCXX: enabled by the top-level CMakeLists.txt)
+else()
+  set(RS7007_FORMATS VST3)
+endif()
 
 set(RS7007_JUCE_DIR "" CACHE PATH "A JUCE 7 checkout (empty: download JUCE 7.0.12)")
 if(RS7007_JUCE_DIR)
@@ -21,14 +32,19 @@ else()
   FetchContent_MakeAvailable(juce)
 endif()
 
+# The plug-in's version (shown in its menu, and what the host sees) and the project's page (the menu links to it)
+set(RS7007_VERSION 0.9.0)
+set(RS7007_HOMEPAGE "https://github.com/sneak-thief/RS7007" CACHE STRING "the page the plug-in's menu links to")
+
 juce_add_plugin(RS7007
   PRODUCT_NAME "RS7007"
-  VERSION 0.1.0
+  VERSION ${RS7007_VERSION}
   COMPANY_NAME "RS7007"
   BUNDLE_ID "net.rs7007.plugin"
   PLUGIN_MANUFACTURER_CODE Rs77
   PLUGIN_CODE Rs7k
-  FORMATS VST3
+  FORMATS ${RS7007_FORMATS}
+  AU_MAIN_TYPE kAudioUnitType_MusicDevice
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE
   NEEDS_MIDI_OUTPUT TRUE
@@ -43,12 +59,14 @@ target_sources(RS7007 PRIVATE
   source/PluginEditor.cpp
   source/PanelLink.cpp
   source/PanelView.cpp
+  source/PianoRollView.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/native_panel_assets.cpp)
 target_include_directories(RS7007 PRIVATE source ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb)
 target_compile_features(RS7007 PRIVATE cxx_std_17)
 target_compile_definitions(RS7007 PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0
-  JUCE_REPORT_APP_USAGE=0 JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0)
+  JUCE_REPORT_APP_USAGE=0 JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0
+  "RS7007_VERSION=\"${RS7007_VERSION}\"" "RS7007_HOMEPAGE=\"${RS7007_HOMEPAGE}\"")
 if(MINGW)
   target_compile_options(RS7007 PRIVATE "SHELL:-include cstring" "SHELL:-include cstdlib")
   # one DLL with nothing beside it: libstdc++, libgcc and winpthread linked in

@@ -238,6 +238,19 @@ dragging a note, two lanes shown and one drawn in, each edit written and sent ba
 still working from the Piano Roll window, the close box and the button, ending the run by closing the panel window,
 and the settings.
 
+## In the VST3 plug-in
+
+`plugin/source/PianoRollView.cpp`: the native window's Piano Roll drawn with JUCE (2026-11-07). The logic (messages,
+editing, undo, layout, drawing, the mouse) is `native_piano_roll.inl`'s, kept line for line; the window, text,
+rectangles, clip, cursors, wheel and keys are JUCE's. The processor runs `PianoRoll` on the audio thread with the
+machine (the same hook and cadence as `rs7000_boot`) and swaps messages with the editor through `PanelLink`; the keys
+the window plays go to MIDI IN at the start of the next block. The panel's menu has the Piano Roll item. The project
+keeps the on/off state, the window's place and size, the split, the snap, the lanes and the Size (README_VST3.md).
+The window is drawn at twice the panel's scale (the editor's width / 1100) times the toolbar's **Size** (75 % - 300 %), so
+on a large display it grows with the panel; the view itself works in unscaled units (`PianoRollHolder` applies the
+scale). The menu item is a check mark that stays on; the window's close box only closes it (`PianoRoll::close()`),
+and the next EDIT opens it again.
+
 ## Checked
 
 * **Unit tests:** `piano_roll_tests` decode and encode phrases, and write them into a model of the OS's memory.

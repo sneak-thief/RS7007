@@ -16,6 +16,7 @@
 #include "rs7000lcd/sh3_bus.hpp"
 #include "rs7000sm/ssfdc.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000sm {
 
 struct NandTiming {          // nanoseconds a command keeps R/B busy
@@ -24,6 +25,7 @@ struct NandTiming {          // nanoseconds a command keeps R/B busy
 
 class NandChip {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     struct Stats {
         uint64_t resets = 0, id_reads = 0, page_reads = 0, programs = 0, erases = 0, bad_commands = 0;
         uint64_t ecc_match = 0, ecc_mismatch = 0;      // ECC the OS wrote vs. the model's own computation
@@ -33,6 +35,7 @@ public:
     NandChip() = default;
     void insert(NandImage* img) { img_ = img; reset_state(); }
     void eject() { img_ = nullptr; reset_state(); }
+    void attach_image(NandImage* img) { img_ = img; }     // a restored state: the card was in, its command state is restored
     bool present() const { return img_ != nullptr; }
     void set_write_protect(bool p) { wp_ = p; }
     void set_timing(const NandTiming& t) { timing_ = t; }

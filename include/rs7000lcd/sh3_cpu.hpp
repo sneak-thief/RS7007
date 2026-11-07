@@ -32,6 +32,7 @@
 #include "rs7000lcd/sh3_bus.hpp"
 #include "rs7000lcd/sh3_intc.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 enum class StopReason { None, MaxInstructions, Sleep, Trapa, Illegal, Breakpoint, Halt, Exception };
@@ -76,6 +77,7 @@ class Sh3Jit;
 
 class Sh3Cpu {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Sh3Cpu(Sh3Bus& bus);              // (out of line: Sh3Jit is incomplete here)
     ~Sh3Cpu();
     Sh3Cpu(const Sh3Cpu&) = delete;

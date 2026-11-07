@@ -1,4 +1,5 @@
 #include "rs7000sm/nand_chip.hpp"
+#include "rs7000lcd/state_io.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -151,6 +152,15 @@ void NandChip::commit_erase() {
     dirty_ = true;
     last_change_ns_ = now_ns_;
     mode_ = Mode::Status;
+}
+
+// The card's contents are not here (Machine keeps the card image): the chip's command state and its clock.
+void NandChip::state(rs7000lcd::StateIO& s) {
+    s.tag("nand");
+    bool present = img_ != nullptr;
+    s.v(present);
+    s.v(wp_); s.v(dirty_); s.v(ctrl_); s.v(mode_); s.v(area_); s.v(addr_); s.v(addr_n_); s.v(page_); s.v(pos_); s.v(id_pos_);
+    s.vec(buf_, 4096); s.v(fail_); s.v(busy_ns_); s.v(now_ns_); s.v(last_change_ns_);
 }
 
 }  // namespace rs7000sm

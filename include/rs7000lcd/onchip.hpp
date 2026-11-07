@@ -14,12 +14,14 @@
 #include "rs7000lcd/sh3_scif.hpp"
 #include "rs7000lcd/sh3_sci.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 // SH7709S on-chip peripheral registers as the harness sees them: the serial ports (SCI0, SCIF1/2) plus Sh3Periph (TMU,
 // WDT, RTC, ADC, ports, BSC, DMAC, and storage for CPG / UBC / CMT / DAC / UDI).  Keys are 0xA4xxxxxx / 0xFFFFxxxx.
 class OnChip : public BusDevice {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     OnChip() {
         periph.env.insn = [this] { return insn(); };
         periph.env.irq = [this](IntSrc s, bool level) { if (irq) irq(s, level); };

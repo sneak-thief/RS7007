@@ -69,7 +69,8 @@ rs7000_boot.exe real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave
     --card card.smc --sram-file sram.bin --max 0
 ```
 
-Here `real.bin`, `ic93_style.bin`, `wave.bin`, `card.smc` and `sram.bin` stand for your own files. README_NATIVE_PANEL.md describes the window. Closing it ends the run and saves, like Ctrl+C. Add `--midi-in-port` / `--midi-out-a-port` for MIDI (see below).
+Here `real.bin`, `ic93_style.bin`, `wave.bin`, `card.smc` and `sram.bin` stand for your own files (the ROM images come from
+[Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper)). README_NATIVE_PANEL.md describes the window. Closing it ends the run and saves, like Ctrl+C. Add `--midi-in-port` / `--midi-out-a-port` for MIDI (see below).
 
 With the browser panel instead: replace `--panel-native` with `--panel-port 8765 --panel-html rs7000_panel.html`, then open `http://127.0.0.1:8765/` in Chrome or Edge. Both can be used at once.
 

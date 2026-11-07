@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "PanelView.h"
+#include "PianoRollView.h"
 
 namespace rs7007 {
 
@@ -25,16 +26,17 @@ private:
     struct Row { juce::Label name, path; juce::TextButton choose{"Choose..."}, clear{"Clear"}; };
     void timerCallback() override;
     void choose(int row);
+    void choose_sram(const juce::File& f);
     void update_paths();
 
     Processor& proc;
-    juce::String paths[4];                            // flash, style, wave, card (being edited)
-    Row rows[4];
+    juce::String paths[5];                            // flash, style, wave, card, SRAM file (being edited)
+    Row rows[5];
     juce::ToggleButton wave_le{"The wave image is little-endian (--swp-wave-le)"};
     juce::ToggleButton clock{"Send the host's tempo and transport to MIDI IN as MIDI clock"};
     juce::Label out_label{{}, "MIDI OUT to the host"};
     juce::ComboBox out_ports;
-    juce::TextButton apply{"Apply and boot"}, restart{"Cold boot"}, card_now{"Write card back"}, close{"Close"};
+    juce::TextButton apply{"Apply and boot"}, restart{"Cold boot"}, card_now{"Write back now"}, close{"Close"};
     juce::Label status, note;
     std::unique_ptr<juce::FileChooser> chooser;
 };
@@ -45,12 +47,23 @@ public:
     ~Editor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
+    PianoRollView& piano_roll() { return proll; }    // (for the tests)
+    PanelView& panel_view() { return panel; }
+    juce::DocumentWindow* piano_roll_window() { return proll_win.get(); }
 
 private:
+    void proll_show(bool on);
+    void proll_keep_geometry();
+    void proll_keep_settings();
+    void proll_rescale();                             // the panel's scale (its width / 1100) times the Size menu
     Processor& proc;
     PanelView panel;
     SetupPanel setup;
     juce::LookAndFeel_V4 lnf;
+    PianoRollView proll;                              // the Piano Roll (the menu's item), in a window of its own
+    PianoRollHolder proll_holder{proll};
+    bool proll_rescaling = false;                     // (the window's size changes then: not the user's)
+    std::unique_ptr<PianoRollWindow> proll_win;
 };
 
 }  // namespace rs7007

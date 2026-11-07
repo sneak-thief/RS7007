@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include "rs7000lcd/knob_sync.hpp"
@@ -13,6 +14,8 @@
 #include "rs7000lcd/midi_pickup.hpp"
 #include "rs7000lcd/panel.hpp"
 #include "rs7000lcd/panel_bridge.hpp"
+#include "rs7000lcd/piano_roll.hpp"
+#include "rs7000lcd/sh3_cpu.hpp"
 #include "rs7000lcd/rs7000_lcd.hpp"
 #include "rs7000lcd/sh3_bus.hpp"
 #include "rs7000lcd/virtual_lcd.hpp"
@@ -29,7 +32,7 @@ uint64_t now_ms() {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 constexpr double kRate = Machine::kSampleRate;
-constexpr int kStateVersion = 1;
+constexpr int kStateVersion = 2;                         // 2: + "machine" (the whole machine; README_VST3.md "Saving")
 
 // MIDI OUT bytes -> whole messages (running status written out, real-time bytes on their own, SysEx collected).
 struct MidiParser {
@@ -88,6 +91,25 @@ struct Processor::Engine {
     double expect_ppq = 0;
     int64_t next_tick = 0;
     std::vector<std::pair<int, std::vector<uint8_t>>> clock_msgs;
+    // the piano roll (docs/PIANO_ROLL.md), wired as rs7000_boot and the iPad app wire it; its window is the editor's
+    PianoRoll proll;
+    uint64_t proll_next = 0, proll_pos_next = 0, exit_up_at = 0;   // instruction counts
+    std::vector<uint8_t> pending_midi;                   // the Piano Roll's keyboard -> MIDI IN at the next block
+    double out_delay_s = 0;                              // sound queued after the machine (the resampler, the host's buffer)
+    // I/O turbo: storage traffic in the last 0.25 s of emulated time, and 64 KB of it since the burst began, means
+    // the OS is loading or saving (the rule rs7000_boot uses)
+    uint64_t io_bytes = 0, io_last = 0, io_burst = 0;
+    double sram_s = 0;                                   // seconds since the SRAM was last copied for its file
+    bool io_busy() {
+        const uint64_t b = machine.storage_bytes(), n = machine.instructions();
+        if (b != io_bytes) {
+            if (n - io_last > 10000000ull) io_burst = 0;   // a new burst
+            io_burst += b - io_bytes;
+            io_bytes = b;
+            io_last = n;
+        }
+        return io_burst >= 65536 && n - io_last <= 10000000ull;
+    }
 
     void services(PanelLink& link) {
         const uint64_t now = machine.instructions();
@@ -105,7 +127,26 @@ struct Processor::Engine {
             link.service(machine.panel(), now_ms(),
                 [this](std::vector<uint8_t>& bits) { bits = machine.lcd().refresh().on_bitmap(); return bits.size() == 240 * 64; },
                 [this](bool on) { if (pickup) pickup->set_enabled(on); },
-                [this](unsigned slot) { if (mfx) mfx->turned(slot); });
+                [this](unsigned slot) { if (mfx) mfx->turned(slot); },
+                [this, &link](const PanelEvent& e) {
+                    switch (e.kind) {
+                    case PanelEvent::Sw: proll.key(unsigned(e.a), e.b != 0); break;      // EDIT opens the Piano Roll
+                    case PanelEvent::Proll: break;                                       // (link.proll_on, below)
+                    case PanelEvent::ProllEdit: { Json j; if (Json::parse(e.s, &j)) link.proll_message(proll.apply(j)); break; }
+                    case PanelEvent::ProllClose: proll.close(); break;
+                    case PanelEvent::Midi: if (pending_midi.size() < 4096) pending_midi.insert(pending_midi.end(), e.s.begin(), e.s.end()); break;
+                    default: break;
+                    }
+                });
+        }
+        if (exit_up_at && now >= exit_up_at) { machine.panel().set_switch(0x23, false); exit_up_at = 0; }
+        if (const bool want = link.proll_on.load(); want != proll.enabled) {   // the menu item, whenever this machine started
+            proll.enabled = want;
+            if (want) link.proll_message(proll.poll(true));
+        }
+        if (proll.enabled) {
+            if (now >= proll_pos_next) { proll_pos_next = now + 1000000; link.proll_message(proll.position(out_delay_s)); }   // the play head, 25 ms
+            if (now >= proll_next) { proll_next = now + 2000000; link.proll_message(proll.poll(false)); }                  // the phrase, 50 ms
         }
     }
 };
@@ -123,9 +164,11 @@ juce::File Processor::settings_file() {
 void Processor::load_settings() {
     juce::PropertiesFile::Options o;
     o.applicationName = "RS7007"; o.folderName = "RS7007"; o.filenameSuffix = ".settings"; o.osxLibrarySubFolder = "Application Support";
+    std::lock_guard<std::mutex> sg(settings_m_);
     juce::PropertiesFile f(o);
     std::lock_guard<std::mutex> g(roms_m_);
     roms_.flash = f.getValue("flash");
+    roms_.sram = f.getValue("sram");
     roms_.style = f.getValue("style");
     roms_.wave = f.getValue("wave");
     roms_.card = f.getValue("card");
@@ -138,14 +181,17 @@ void Processor::load_settings() {
         roms_.flash = pick("real.bin"); roms_.style = pick("ic93_style.bin"); roms_.wave = pick("wave.bin");
     }
     if (roms_.card.isEmpty()) roms_.card = juce::SystemStats::getEnvironmentVariable("RS7007_CARD", {});
+    if (roms_.sram.isEmpty()) roms_.sram = juce::SystemStats::getEnvironmentVariable("RS7007_SRAM", {});
 }
 
 void Processor::save_settings() {
     juce::PropertiesFile::Options o;
     o.applicationName = "RS7007"; o.folderName = "RS7007"; o.filenameSuffix = ".settings"; o.osxLibrarySubFolder = "Application Support";
+    std::lock_guard<std::mutex> sg(settings_m_);
     juce::PropertiesFile f(o);
     RomPaths r = rom_paths();
     f.setValue("flash", r.flash); f.setValue("style", r.style); f.setValue("wave", r.wave); f.setValue("card", r.card);
+    f.setValue("sram", r.sram);
     f.setValue("wave_le", r.wave_le);
     f.saveIfNeeded();
 }
@@ -153,9 +199,59 @@ void Processor::save_settings() {
 RomPaths Processor::rom_paths() const { std::lock_guard<std::mutex> g(roms_m_); return roms_; }
 
 void Processor::set_rom_paths(const RomPaths& p) {
-    { std::lock_guard<std::mutex> g(roms_m_); roms_ = p; }
+    juce::String old_sram;
+    { std::lock_guard<std::mutex> g(roms_m_); old_sram = roms_.sram; roms_ = p; }
     save_settings();
-    restart();
+    // a newly chosen SRAM file that exists is loaded (the running machine's SRAM goes to the old file first); a new
+    // file name is created from the running machine's SRAM
+    const juce::File sf(p.sram);
+    restart(p.sram.isNotEmpty() && p.sram != old_sram && sf.existsAsFile() && sf.getSize() == 0x20000);
+}
+
+void Processor::set_sram_file(const juce::String& path, bool load) {
+    { std::lock_guard<std::mutex> g(roms_m_); roms_.sram = path; }
+    save_settings();
+    if (load) { restart(true); return; }           // (the running machine's SRAM goes to the old target first)
+    {
+        std::lock_guard<std::mutex> g(sram_file_m_);
+        sram_target_ = path;
+        sram_written_.clear();
+    }
+    juce::MemoryBlock s, f;
+    bool changed = false;
+    snapshot(s, f, changed);                        // writes the file now (keep_sram)
+}
+
+void Processor::read_mfx_settings(int mfx[4], int& fx) {
+    juce::PropertiesFile::Options o;
+    o.applicationName = "RS7007"; o.folderName = "RS7007"; o.filenameSuffix = ".settings"; o.osxLibrarySubFolder = "Application Support";
+    std::lock_guard<std::mutex> sg(settings_m_);
+    juce::PropertiesFile f(o);
+    for (int i = 0; i < 4; ++i) mfx[i] = f.containsKey("mfx" + juce::String(i + 1)) ? std::clamp(f.getIntValue("mfx" + juce::String(i + 1)), 0, 255) : -1;
+    fx = f.containsKey("fx") ? std::clamp(f.getIntValue("fx"), 0, 7) : -1;
+}
+
+void Processor::keep_sram(const std::vector<uint8_t>& sram) {
+    // the MASTER EFFECT knobs and the effect type: the OS does not keep them in the SRAM (MfxRestore puts them back)
+    uint8_t p[PanelLink::kSlots];
+    link.pots(p);
+    const int now[5] = {p[MfxRestore::kSlots[0]], p[MfxRestore::kSlots[1]], p[MfxRestore::kSlots[2]], p[MfxRestore::kSlots[3]], link.fx_pos.load()};
+    std::lock_guard<std::mutex> g(sram_file_m_);
+    if (std::memcmp(now, mfx_written_, sizeof now) != 0) {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "RS7007"; o.folderName = "RS7007"; o.filenameSuffix = ".settings"; o.osxLibrarySubFolder = "Application Support";
+        std::lock_guard<std::mutex> sg(settings_m_);
+        juce::PropertiesFile f(o);
+        for (int i = 0; i < 4; ++i) f.setValue("mfx" + juce::String(i + 1), now[i]);
+        f.setValue("fx", now[4]);
+        if (f.saveIfNeeded()) std::memcpy(mfx_written_, now, sizeof now);
+    }
+    if (sram_target_.isEmpty() || sram.size() != 0x20000 || sram == sram_written_) return;
+    const juce::File target(sram_target_);
+    juce::TemporaryFile tmp(target);                     // (written whole, then put in place)
+    const bool ok = tmp.getFile().replaceWithData(sram.data(), sram.size()) && tmp.overwriteTargetFileWithTemporary();
+    if (ok) sram_written_ = sram;
+    else { std::lock_guard<std::mutex> s(status_m_); card_note_ = "SRAM: cannot write " + target.getFullPathName(); }
 }
 
 juce::String Processor::status_text() const { std::lock_guard<std::mutex> g(status_m_); return status_msg_; }
@@ -165,7 +261,10 @@ void Processor::write_card_back() {
     { std::lock_guard<std::mutex> g(status_m_); card_note_ = {}; }
     if (!snapshot(s, f, changed)) return;
     std::lock_guard<std::mutex> g(status_m_);
-    if (card_note_.isEmpty()) card_note_ = "card: nothing to write back";
+    if (card_note_.isEmpty()) {
+        const juce::String sf = rom_paths().sram;
+        card_note_ = sf.isEmpty() ? "card: nothing to write back" : "card: nothing to write back; SRAM file up to date (" + juce::File(sf).getFileName() + ")";
+    }
 }
 
 juce::String Processor::card_note() const { std::lock_guard<std::mutex> g(status_m_); return card_note_; }
@@ -174,13 +273,101 @@ juce::String Processor::card_note() const { std::lock_guard<std::mutex> g(status
 Processor::Processor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
     load_settings();
+    turbo_allowed_ = juce::SystemStats::getEnvironmentVariable("RS7007_NO_IO_TURBO", {}).isEmpty();
+    turbo_log_ = juce::SystemStats::getEnvironmentVariable("RS7007_TURBO_LOG", {}).isNotEmpty();
+    turbo_ = std::thread([this] { turbo_main(); });
 }
 
 Processor::~Processor() {
     // what the OS wrote to the card goes back to the folder
     juce::MemoryBlock s, f; bool fc = false;
     if (status_ == Status::Running) snapshot(s, f, fc);
+    turbo_quit_ = true;
+    if (turbo_.joinable()) turbo_.join();
     stop_engine();
+}
+
+// The I/O turbo's worker: while turbo_on_ is set it owns the machine, in slices of about 20 ms (between them the
+// message thread can take a snapshot or stop the engine), and runs it unpaced with the sound muted, as rs7000_boot
+// does.  The panel, its LCD and the Piano Roll keep being served.  It hands back when the OS's storage traffic stops
+// (or after 10 minutes of it, so a stuck burst cannot keep the sound off).
+void Processor::turbo_main() {
+    using clk = std::chrono::steady_clock;
+    std::vector<int16_t> pcm(2 * 512);
+    clk::time_point began{};
+    bool running = false;
+    uint64_t insn0 = 0;
+    while (!turbo_quit_.load()) {
+        if (!turbo_on_.load()) {
+            running = false;
+            if (sram_dirty_.exchange(false)) {               // the SRAM file, off the audio thread
+                std::vector<uint8_t> s;
+                { std::lock_guard<std::mutex> sl(sram_m_); s.swap(sram_pending_); }
+                keep_sram(s);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        if (!running) { running = true; began = clk::now(); }
+        {
+            std::lock_guard<std::mutex> g(eng_m_);
+            if (!eng_ || status_ != Status::Running) { turbo_on_ = false; continue; }
+            Engine& e = *eng_;
+            const auto t0 = clk::now();
+            bool busy = true;
+            while (busy && clk::now() - t0 < std::chrono::milliseconds(20)) {
+                e.machine.render(pcm.data(), 512);
+                e.out.clear();                             // (MIDI OUT during a load is not sent on)
+                e.frames_since_service += 512;
+                e.services(link);
+                busy = e.io_busy() && !e.machine.stopped();
+            }
+            serve_snapshot(e);
+            if (insn0 == 0) insn0 = e.machine.instructions();
+            if (!busy || clk::now() - began > std::chrono::minutes(10)) {
+                if (turbo_log_)
+                    std::fprintf(stderr, "I/O turbo: %.1f s of emulated time in %.1f s\n", double(e.machine.instructions() - insn0) * 25e-9,
+                                 std::chrono::duration<double>(clk::now() - began).count());
+                insn0 = 0;
+                for (auto& r : e.rs) r.reset();
+                e.fifo_n = 0;
+                turbo_on_ = false;
+            }
+        }
+        std::this_thread::yield();
+    }
+}
+
+// The whole machine for the project: taken holding the engine (the audio thread plays silence meanwhile, tens of ms),
+// compressed outside it (most of the memory is empty).
+bool Processor::machine_state(juce::MemoryBlock& out) {
+    if (status_ != Status::Running) return false;
+    std::vector<uint8_t> raw;
+    {
+        std::lock_guard<std::mutex> g(eng_m_);
+        if (!eng_ || eng_->machine.stopped()) return false;
+        eng_->machine.save_state(raw);
+    }
+    juce::MemoryOutputStream mo(out, false);
+    {
+        juce::GZIPCompressorOutputStream gz(mo, 1);   // zlib, the fastest level
+        gz.write(raw.data(), raw.size());
+        gz.flush();
+    }
+    mo.flush();
+    return out.getSize() > 0;
+}
+
+void Processor::serve_snapshot(Engine& e) {
+    if (!snap_req_.exchange(false)) return;
+    std::lock_guard<std::mutex> g(snap_m_);
+    snap_sram_ = e.machine.sram();
+    std::vector<uint8_t> f = e.machine.flash_image();
+    snap_flash_changed_ = f != e.flash0;
+    snap_flash_ = snap_flash_changed_ ? std::move(f) : std::vector<uint8_t>();
+    if (e.machine.has_card() && e.machine.card_dirty()) snap_card_.reset(new CardCopy{e.machine.take_card(), e.card_folder});
+    snap_done_ = true;
+    snap_cv_.notify_all();
 }
 
 bool Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -223,7 +410,7 @@ void Processor::stop_engine() {
     eng_.reset();
 }
 
-void Processor::restart() {
+void Processor::restart(bool from_sram_file) {
     if (status_ == Status::Running) {               // keep what the OS has saved so far
         juce::MemoryBlock s, f; bool changed = false;
         if (snapshot(s, f, changed)) {
@@ -233,11 +420,14 @@ void Processor::restart() {
             std::memcpy(saved_.pots, p, sizeof p); saved_.have_pots = true;
         }
     }
+    if (from_sram_file) saved_.sram.reset();         // boot_main loads the SRAM file instead
+    saved_.machine.reset();                          // a cold boot is a boot
     status_ = Status::Idle;
     start_boot(true);
 }
 
 void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
+    const auto t_boot = std::chrono::steady_clock::now();
     auto fail = [this](const juce::String& m) {
         std::lock_guard<std::mutex> g(status_m_);
         status_msg_ = m;
@@ -262,6 +452,25 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
     cfg.wave_little_endian = roms.wave_le;
     if (saved.sram.getSize() > 0)
         cfg.sram.assign(static_cast<const uint8_t*>(saved.sram.getData()), static_cast<const uint8_t*>(saved.sram.getData()) + saved.sram.getSize());
+    // No project (a new instance, or a newly chosen SRAM file): the SRAM file and the MASTER EFFECT knobs from the
+    // settings.  The running machine's SRAM goes to this file from now on.
+    const bool fresh = saved.sram.getSize() == 0;
+    std::vector<uint8_t> from_file;
+    if (roms.sram.isNotEmpty()) {
+        juce::MemoryBlock mb;
+        const juce::File sf(roms.sram);
+        if (fresh && sf.existsAsFile() && sf.getSize() == 0x20000 && sf.loadFileAsData(mb) && mb.getSize() == 0x20000) {
+            from_file.assign(static_cast<const uint8_t*>(mb.getData()), static_cast<const uint8_t*>(mb.getData()) + mb.getSize());
+            cfg.sram = from_file;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> g(sram_file_m_);
+        sram_target_ = roms.sram;
+        sram_written_ = from_file;
+    }
+    int mfx_file[4] = {-1, -1, -1, -1}, fx_file = -1;
+    if (fresh && !saved.have_pots) read_mfx_settings(mfx_file, fx_file);
     if (roms.card.isNotEmpty() && juce::File(roms.card).isDirectory()) cfg.card_folder = roms.card.toStdString();
     e->card_folder = cfg.card_folder;
     cfg.jit = true;
@@ -296,6 +505,8 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
     if (saved.have_pots)
         for (unsigned s = 0; s < Panel::kSlots; ++s) if (s != Panel::kPadVelocitySlot) panel.set_pot(s, saved.pots[s]);
     panel.set_pot(Panel::kPadVelocitySlot, 200);
+    for (int i = 0; i < 4; ++i) if (mfx_file[i] >= 0) panel.set_pot(MfxRestore::kSlots[i], uint8_t(mfx_file[i]));
+    if (fx_file >= 0) link.fx_pos = fx_file;
     {
         uint8_t p[PanelLink::kSlots];
         for (unsigned s = 0; s < Panel::kSlots; ++s) p[s] = panel.pot(s);
@@ -310,11 +521,59 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
     }
     e->mfx = std::make_unique<MfxRestore>([&panel](unsigned s) { return panel.pot(s); }, [&panel](unsigned s, uint8_t v) { panel.set_pot(s, v); });
     if (saved.have_pots) for (unsigned s : MfxRestore::kSlots) e->mfx->request(s, saved.pots[s], 0);
+    else for (int i = 0; i < 4; ++i) if (mfx_file[i] >= 0) e->mfx->request(MfxRestore::kSlots[i], uint8_t(mfx_file[i]), 0);
     e->out.reserve(8192);
     m.on_midi_out = [eng = e.get()](unsigned port, uint8_t b, double ns) {
         if (eng->out.size() < 65536) eng->out.push_back({port, b, ns});
     };
     e->pcm.resize(8192 * 2);
+    {
+        Engine* eng = e.get();
+        Sh3Bus& bus = m.bus();
+        eng->proll.rd8 = [&bus](uint32_t a) { return bus.read8(a); };
+        eng->proll.wr8 = [&bus](uint32_t a, uint8_t v) { bus.write8(a, v); };
+        eng->proll.now_ = [eng] { return eng->machine.instructions(); };
+        eng->proll.lcd_bits = [eng] { return eng->machine.lcd().refresh().on_bitmap(); };
+        eng->proll.press_exit = [eng] {                      // EXIT (0x23) down now, up 3 M instructions later
+            eng->machine.panel().set_switch(0x23, true);
+            eng->exit_up_at = eng->machine.instructions() + 3000000;
+        };
+        m.cpu().add_native(PianoRoll::kSeqTick, [eng](Sh3Cpu&) { eng->proll.on_tick(); return false; });
+    }
+
+    // A project with the whole machine: it goes on where it was saved (no boot, no load from the card).  If that
+    // state does not fit this machine (another flash, another sample memory size, a damaged project), boot as before
+    // from the project's SRAM.
+    if (saved.machine.getSize() > 0) {
+        juce::MemoryInputStream mi(saved.machine, false);
+        juce::GZIPDecompressorInputStream gz(&mi, false, juce::GZIPDecompressorInputStream::zlibFormat);
+        juce::MemoryBlock raw;
+        gz.readIntoMemoryBlock(raw);
+        std::string lerr;
+        const bool restored = raw.getSize() > 0 && m.load_state(static_cast<const uint8_t*>(raw.getData()), raw.getSize(), &lerr);
+        if (turbo_log_)
+            std::fprintf(stderr, "machine state: %s (%zu bytes), %.2f s after the boot thread started\n", restored ? "restored" : lerr.c_str(),
+                         size_t(raw.getSize()), std::chrono::duration<double>(std::chrono::steady_clock::now() - t_boot).count());
+        if (restored) {
+            uint8_t p[PanelLink::kSlots];
+            for (unsigned s = 0; s < Panel::kSlots; ++s) p[s] = panel.pot(s);
+            link.set_pots(p);
+            if (e->mfx) e->mfx = std::make_unique<MfxRestore>([&panel](unsigned s) { return panel.pot(s); },
+                                                              [&panel](unsigned s, uint8_t v) { panel.set_pot(s, v); });   // (nothing to put back)
+            e->io_bytes = m.storage_bytes();
+            {
+                std::lock_guard<std::mutex> g(eng_m_);
+                eng_ = std::move(e);
+            }
+            { std::lock_guard<std::mutex> g(status_m_); status_msg_ = {}; }
+            status_ = Status::Running;
+            return;
+        }
+        { std::lock_guard<std::mutex> g(status_m_); card_note_ = "the project's machine state was not used (" + juce::String(lerr.empty() ? "unreadable" : lerr) + "); booted from its SRAM"; }
+        saved.machine.reset();
+        boot_main(std::move(saved), roms, gen);              // (a machine that failed to load is not used again)
+        return;
+    }
 
     // the first two seconds of the boot here (they are the slow ones: the JIT translates the OS's code)
     const uint64_t total = uint64_t(2.0 * kRate);
@@ -327,6 +586,7 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
         e->services(link);
     }
     if (boot_abort_ || gen != gen_.load()) return;
+    e->io_bytes = m.storage_bytes();
     {
         std::lock_guard<std::mutex> g(eng_m_);
         eng_ = std::move(e);
@@ -342,23 +602,21 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
 void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals nd;
     std::unique_lock<std::mutex> lk(eng_m_, std::try_to_lock);
-    if (!lk.owns_lock() || !eng_) {
+    if (!lk.owns_lock() || !eng_ || turbo_on_.load()) {    // (turbo: the worker runs the machine; silence here)
         buffer.clear();
         midi.clear();
         return;
     }
     Engine& e = *eng_;
     render_engine(e, buffer, midi);
-    if (snap_req_.exchange(false)) {
-        std::lock_guard<std::mutex> g(snap_m_);
-        snap_sram_ = e.machine.sram();
-        std::vector<uint8_t> f = e.machine.flash_image();
-        snap_flash_changed_ = f != e.flash0;
-        snap_flash_ = snap_flash_changed_ ? std::move(f) : std::vector<uint8_t>();
-        if (e.machine.has_card() && e.machine.card_dirty()) snap_card_.reset(new CardCopy{e.machine.take_card(), e.card_folder});
-        snap_done_ = true;
-        snap_cv_.notify_all();
+    serve_snapshot(e);
+    e.sram_s += double(buffer.getNumSamples()) / host_rate_;
+    if (e.sram_s >= 10) {                                 // every 10 s: the SRAM for its file (the worker writes it)
+        std::unique_lock<std::mutex> sl(sram_m_, std::try_to_lock);
+        if (sl.owns_lock()) { e.sram_s = 0; sram_pending_ = e.machine.sram(); sram_dirty_ = true; }
     }
+    // (not while the host renders offline: it already runs the machine as fast as it goes, and wants every block)
+    if (e.io_busy() && turbo_allowed_ && !isNonRealtime() && !e.machine.stopped()) turbo_on_ = true;   // the OS loads or saves: the worker takes over
 }
 
 void Processor::render_engine(Engine& e, juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
@@ -426,6 +684,11 @@ void Processor::render_engine(Engine& e, juce::AudioBuffer<float>& buffer, juce:
         } else add(frame_of(meta.samplePosition), e.msg.data(), e.msg.size());
     }
     add_clock_until(N);
+    if (!e.pending_midi.empty()) {                         // the Piano Roll's keyboard: at the start of this block
+        add(0, e.pending_midi.data(), e.pending_midi.size());
+        e.pending_midi.clear();
+    }
+    e.out_delay_s = (double(e.fifo_n) / kRate) + double(N) / host_rate_;
     midi.clear();
 
     // ---- the machine ----
@@ -489,8 +752,10 @@ bool Processor::snapshot(juce::MemoryBlock& sram, juce::MemoryBlock& flash, bool
         snap_done_ = true;
     }
     std::unique_ptr<CardCopy> card;
+    std::vector<uint8_t> sram_copy;
     {
         std::lock_guard<std::mutex> s(snap_m_);
+        sram_copy = snap_sram_;
         sram = juce::MemoryBlock(snap_sram_.data(), snap_sram_.size());
         changed = snap_flash_changed_;
         flash = changed ? juce::MemoryBlock(snap_flash_.data(), snap_flash_.size()) : juce::MemoryBlock();
@@ -503,6 +768,7 @@ bool Processor::snapshot(juce::MemoryBlock& sram, juce::MemoryBlock& flash, bool
         std::lock_guard<std::mutex> g(status_m_);
         card_note_ = ok ? "card: " + juce::String(int(rep.written)) + " files written back" : "card: export failed: " + juce::String(err);
     }
+    keep_sram(sram_copy);                                // the SRAM file (Setup) and the MASTER EFFECT knobs
     return true;
 }
 
@@ -517,6 +783,11 @@ void Processor::getStateInformation(juce::MemoryBlock& dest) {
         uint8_t p[PanelLink::kSlots]; link.pots(p);
         std::memcpy(saved_.pots, p, sizeof p); saved_.have_pots = true;
     }
+    {
+        juce::MemoryBlock mb;
+        if (machine_state(mb)) saved_.machine = mb;          // (else: what the project had, if it was not run since)
+    }
+    if (saved_.machine.getSize()) t.setProperty("machine", saved_.machine, nullptr);
     if (saved_.sram.getSize()) t.setProperty("sram", saved_.sram, nullptr);
     if (saved_.flash.getSize()) t.setProperty("flash", saved_.flash, nullptr);
     if (saved_.have_pots) t.setProperty("pots", juce::MemoryBlock(saved_.pots, sizeof saved_.pots), nullptr);
@@ -529,6 +800,11 @@ void Processor::getStateInformation(juce::MemoryBlock& dest) {
     t.setProperty("lcd_contrast", view.lcd_contrast, nullptr);
     t.setProperty("lcd_hue", view.lcd_hue, nullptr);
     t.setProperty("lcd_inv", view.lcd_inv, nullptr);
+    t.setProperty("proll_on", view.proll_on, nullptr);
+    t.setProperty("proll_x", view.proll_x, nullptr); t.setProperty("proll_y", view.proll_y, nullptr);
+    t.setProperty("proll_w", view.proll_w, nullptr); t.setProperty("proll_h", view.proll_h, nullptr);
+    t.setProperty("proll_snap", view.proll_snap, nullptr); t.setProperty("proll_size", view.proll_size, nullptr); t.setProperty("proll_split", view.proll_split, nullptr);
+    t.setProperty("proll_lanes", view.proll_lanes, nullptr);
     t.setProperty("ed_w", view.width, nullptr);
     t.setProperty("ed_h", view.height, nullptr);
     juce::MemoryOutputStream os(dest, false);
@@ -541,6 +817,7 @@ void Processor::setStateInformation(const void* data, int size) {
     Saved s;
     if (const auto* mb = t.getProperty("sram").getBinaryData()) s.sram = *mb;
     if (const auto* mb = t.getProperty("flash").getBinaryData()) s.flash = *mb;
+    if (const auto* mb = t.getProperty("machine").getBinaryData()) s.machine = *mb;
     if (const auto* mb = t.getProperty("pots").getBinaryData(); mb && mb->getSize() == sizeof s.pots) {
         std::memcpy(s.pots, mb->getData(), sizeof s.pots);
         s.have_pots = true;
@@ -554,6 +831,11 @@ void Processor::setStateInformation(const void* data, int size) {
     view.lcd_contrast = std::clamp(int(t.getProperty("lcd_contrast", 50)), 0, 100);
     view.lcd_hue = std::clamp(int(t.getProperty("lcd_hue", 0)), 0, 100);
     view.lcd_inv = bool(t.getProperty("lcd_inv", false));
+    view.proll_on = bool(t.getProperty("proll_on", false));
+    view.proll_x = int(t.getProperty("proll_x", -1)); view.proll_y = int(t.getProperty("proll_y", -1));
+    view.proll_w = int(t.getProperty("proll_w", 640)); view.proll_h = int(t.getProperty("proll_h", 400));
+    view.proll_snap = int(t.getProperty("proll_snap", 120)); view.proll_size = int(t.getProperty("proll_size", 100)); view.proll_split = double(t.getProperty("proll_split", 0.66));
+    view.proll_lanes = t.getProperty("proll_lanes", "").toString();
     view.width = int(t.getProperty("ed_w", 0));
     view.height = int(t.getProperty("ed_h", 0));
     saved_ = s;

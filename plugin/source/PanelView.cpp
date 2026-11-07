@@ -27,7 +27,9 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #pragma GCC diagnostic ignored "-Wsign-compare"
+#if !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 #endif
 #include "stb_image.h"
 #if defined(__GNUC__)
@@ -48,6 +50,13 @@ extern const unsigned char font_ttf_z[]; extern const size_t font_ttf_z_size;
 extern const unsigned char knob_strip_png[]; extern const size_t knob_strip_png_size;
 extern const char index_json[];
 }  // namespace rs7000lcd::native_assets
+
+#ifndef RS7007_VERSION
+#define RS7007_VERSION "dev"                              // (plugin/CMakeLists.txt sets both)
+#endif
+#ifndef RS7007_HOMEPAGE
+#define RS7007_HOMEPAGE "https://github.com/sneak-thief/RS7007"
+#endif
 
 namespace rs7007 {
 
@@ -575,13 +584,14 @@ struct PanelView::Impl {
 
     // ---- the menu: the drawn icon left of MASTER EFFECT opens it (hit kind "menu"), as on the page and in the panel
     // window.  Setup is the plug-in's (ROM files, card folder, MIDI); the host does the audio.
-    enum MenuId { kPickup, kContrast, kCard, kKeys, kSetup };
+    enum MenuId { kProll, kPickup, kContrast, kCard, kKeys, kSetup, kHome, kVersion };
     struct MenuItem { int id; std::string label; float x, y, w, h; };
     std::vector<MenuItem> menu_items;
     bool menu_open = false;
     std::string menu_label(int id) const {
         switch (id) {
-        case kPickup: return "MIDI CC Pickup"; case kContrast: return "LCD Contrast";
+        case kProll: return "Piano Roll"; case kPickup: return "MIDI CC Pickup"; case kContrast: return "LCD Contrast";
+        case kHome: return "RS7007 on GitHub"; case kVersion: return "RS7007 VST3 " RS7007_VERSION;
         case kCard: return view.card ? "Card in (eject)" : "Card out (insert)"; case kKeys: return "Keys";
         default: return "Setup...";
         }
@@ -590,11 +600,11 @@ struct PanelView::Impl {
         menu_items.clear();
         const float fs = 14, h = 30;
         float w = 0;
-        for (int id : {kPickup, kContrast, kCard, kKeys, kSetup}) w = std::max(w, text_width(menu_label(id), fs));
+        for (int id : {kProll, kPickup, kContrast, kCard, kKeys, kSetup, kHome, kVersion}) w = std::max(w, text_width(menu_label(id), fs));
         w = std::round(w + 24 + 28);
         const float x = std::round(sx(mn_x)) + 6;
         float y = std::round(sy(mn_y + mn_h + 1.5)) + 6;
-        for (int id : {kPickup, kContrast, kCard, kKeys, kSetup}) { menu_items.push_back({id, menu_label(id), x, y, w, h}); y += h + 2; }
+        for (int id : {kProll, kPickup, kContrast, kCard, kKeys, kSetup, kHome, kVersion}) { menu_items.push_back({id, menu_label(id), x, y, w, h}); y += h + 2; }
     }
     int menu_hit(float x, float y) const {
         if (!menu_open) return -1;
@@ -610,11 +620,14 @@ struct PanelView::Impl {
         return x >= a.x - 6 && x < a.x + a.w + 6 && y >= a.y - 6 && y < b.y + b.h + 6;
     }
     bool menu_checked(int id) const {
-        return (id == kPickup && link.pickup.load()) || (id == kContrast && pop) || (id == kKeys && help) || (id == kCard && view.card);
+        return (id == kProll && v.proll_on && v.proll_on()) || (id == kPickup && link.pickup.load()) || (id == kContrast && pop) || (id == kKeys && help) || (id == kCard && view.card);
     }
     void menu_click(int i) {
         const int id = menu_items[size_t(i)].id;
-        if (id == kPickup) { const bool on = !link.pickup.load(); link.pickup = on; link.push({PanelEvent::Pickup, on ? 1 : 0}); }
+        if (id == kVersion) return;                                     // (a line of text)
+        if (id == kHome) { menu_open = false; dirty = true; juce::URL(RS7007_HOMEPAGE).launchInDefaultBrowser(); return; }
+        if (id == kProll) { if (v.on_proll) v.on_proll(); }          // a check mark, as MIDI CC Pickup
+        else if (id == kPickup) { const bool on = !link.pickup.load(); link.pickup = on; link.push({PanelEvent::Pickup, on ? 1 : 0}); }
         else if (id == kContrast) { pop = !pop; pop_drag = -1; }
         else if (id == kCard) link.push({PanelEvent::Card, view.card ? 0 : 1});
         else if (id == kKeys) { help = !help; menu_open = false; }
@@ -638,6 +651,10 @@ struct PanelView::Impl {
         for (size_t i = 0; i < menu_items.size(); ++i) {
             const MenuItem& m = menu_items[i];
             const bool on = menu_checked(m.id);
+            if (m.id == kVersion) {                              // the version: a quiet line, not an item
+                text(g, m.x + 12, m.y + (m.h - 12 * 1.2f) / 2, m.label, 12, rgba(0x9a, 0x9e, 0xa7));
+                continue;
+            }
             if (int(i) == menu_hover || on) rrect(g, m.x, m.y, m.w, m.h, 6, rgba(0x2b, 0x2e, 0x34));
             if (on) {
                 const float cx = m.x + m.w - 18, cy = m.y + m.h / 2;
@@ -1215,6 +1232,8 @@ PanelView::~PanelView() {
 }
 
 bool PanelView::loaded() const { return m_->ok; }
+juce::Typeface::Ptr PanelView::typeface() const { return m_->typeface; }
+int PanelView::shown_pot(unsigned slot) const { return slot < PanelLink::kSlots ? m_->pot_raw[slot] : -1; }
 int PanelView::ref_width() const { return m_->W > 0 ? m_->W : 1956; }
 int PanelView::ref_height() const { return m_->H > 0 ? m_->H : 1512; }
 void PanelView::paint(juce::Graphics& g) { m_->paint(g); }

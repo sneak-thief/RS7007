@@ -29,10 +29,12 @@
 
 #include "rs7000lcd/sh3_bus.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000swp {
 
 class Swp30Port : public rs7000lcd::BusDevice {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kPhysBase = 0x14000000;
     static constexpr uint32_t kSlotSize = 0x40000;      // CS5 A20:A18 decode
     static constexpr uint32_t kRegBytes = 0x2000;
@@ -294,6 +296,7 @@ private:
 // (the real chip's read behaviour is unknown, the OS never reads them).
 class SmiPort : public rs7000lcd::BusDevice {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kPhysBase = 0x18040000;
     explicit SmiPort(Swp30Port& swp) : swp_(swp) {}
     uint32_t read(uint32_t off, unsigned size) override;

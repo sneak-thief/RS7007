@@ -25,6 +25,7 @@
 
 #include "rs7000lcd/sh3_intc.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 struct PeriphEnv {
@@ -48,6 +49,7 @@ struct RegIO {
 // Maps byte addresses to registers; accesses of any size and alignment are split per register (big-endian).
 class RegBus {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     void add(uint32_t base, unsigned width, std::function<uint32_t()> rd, std::function<void(uint32_t)> wr);
     // Plain storage register: reads return the stored value, writes keep the bits in `wmask`.
     uint32_t* add_plain(uint32_t base, unsigned width, uint32_t reset, uint32_t wmask);
@@ -75,6 +77,7 @@ private:
 // Not modelled: TOCR/TCLK output, the channel 2 input capture (TCPR2 reads 0, TICPI2 never fires).
 class Tmu {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Tmu(const PeriphEnv* e) : e_(e) {}
     void map(RegBus& b);
     void advance();
@@ -103,6 +106,7 @@ private:
 // overflow sets OVF and requests ITI.  Watchdog mode: overflow sets OVF and calls on_reset (a reset is never performed).
 class Wdt {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Wdt(const PeriphEnv* e) : e_(e) {}
     void map(RegBus& b);
     void advance();
@@ -129,6 +133,7 @@ private:
 // Interrupts: CUI (carry, once a second, with CIE), ATI (alarm, with AIE), PRI (periodic, PES != 0).
 class Rtc {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Rtc(const PeriphEnv* e) : e_(e) { set_time(2004, 1, 1, 0, 0, 0); }
     void map(RegBus& b);
     void advance();
@@ -163,6 +168,7 @@ private:
 // writing 0 to it.  ADI is requested while ADF and ADIE.
 class Adc {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Adc(const PeriphEnv* e) : e_(e) {}
     void map(RegBus& b);
     void advance();
@@ -190,6 +196,7 @@ private:
 // (also for pins not set as outputs, for the same reason).
 class Ports {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     void map(RegBus& b);
     // The bits in `mask` of data register `key` (0xA4000124 = PCDR ...) read as fn() when the pin is not an output.
     void add_input(uint32_t key, uint8_t mask, std::function<uint8_t()> fn);
@@ -213,6 +220,7 @@ private:
 // requested while CMF&CMIE / OVF&OVIE.  The memory map itself does not depend on these registers.
 class Bsc {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Bsc(const PeriphEnv* e) : e_(e) {}
     void map(RegBus& b);
     void advance();
@@ -245,6 +253,7 @@ private:
 // channel priority are not modelled.
 class Dmac {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Dmac(const PeriphEnv* e) : e_(e) {}
     void map(RegBus& b);
     void request(unsigned rs);
@@ -270,6 +279,7 @@ private:
 // ---------------------------------------------------------------------------------------------- everything
 class Sh3Periph {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Sh3Periph(PeriphEnv env = {});
     Sh3Periph(const Sh3Periph&) = delete;
     Sh3Periph& operator=(const Sh3Periph&) = delete;

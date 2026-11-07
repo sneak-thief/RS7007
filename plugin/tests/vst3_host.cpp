@@ -102,13 +102,52 @@ int main(int argc, char** argv) {
     }
 
     juce::MemoryBlock state;
+    const double ts = wall();
     p->getStateInformation(state);
-    std::printf("state: %zu bytes\n", state.getSize());
+    std::printf("state: %zu bytes (%.0f ms)\n", state.getSize(), (wall() - ts) * 1000);
     f.withFileExtension("state").replaceWithData(state.getData(), state.getSize());
+    // the same 4 s with the same notes, from the first instance going on and from a second one loading the state:
+    // with the whole machine in the project they are the same (at 44.1 kHz, where no resampler is in the way)
+    auto continue_run = [&](juce::AudioPluginInstance& inst, juce::AudioBuffer<float>& rec) {
+        const int n = int(4 * rate);
+        rec.setSize(2, n + block);
+        rec.clear();
+        for (int pos = 0; pos < n; pos += block) {
+            midi.clear();
+            const int k = pos / int(0.5 * rate);
+            if (pos % int(0.5 * rate) < block) midi.addEvent(juce::MidiMessage::noteOn(1, 50 + k, uint8_t(100)), 0);
+            if ((pos + int(0.25 * rate)) % int(0.5 * rate) < block) midi.addEvent(juce::MidiMessage::noteOff(1, 50 + k), 0);
+            buf.clear();
+            inst.processBlock(buf, midi);
+            for (int c = 0; c < 2; ++c) rec.copyFrom(c, pos, buf, c, 0, std::min(block, n - pos));
+        }
+    };
+    juce::AudioBuffer<float> ra, rb;
+    continue_run(*p, ra);
     p->releaseResources();
     std::unique_ptr<juce::AudioPluginInstance> q = fmt.createInstanceFromDescription(d, rate, block, err);
     if (q) {
+        const double tl = wall();
         q->setStateInformation(state.getData(), int(state.getSize()));
+        q->setPlayConfigDetails(0, 2, rate, block);
+        q->prepareToPlay(rate, block);
+        const double tset = wall() - tl;
+        // (no blocks while it restores: a running machine would move on with every one)
+        for (int i = 0; i < 1500; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);   // 15 s
+        continue_run(*q, rb);
+        int differ = 0; double peak_b = 0;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < int(4 * rate); ++i) { differ += ra.getSample(c, i) != rb.getSample(c, i); peak_b = std::max(peak_b, double(std::abs(rb.getSample(c, i)))); }
+        std::printf("second instance: loaded in %.0f ms (+ the restore on its boot thread); the next 4 s %s the first instance's "
+                    "(%d samples differ, peak %.3f)\n", tset * 1000, differ == 0 ? "are identical to" : "differ from", differ, peak_b);
+        for (auto [buf2, ext] : {std::pair<juce::AudioBuffer<float>*, const char*>{&ra, "a.wav"}, {&rb, "b.wav"}}) {
+            const juce::File g = f.withFileExtension(ext);
+            g.deleteFile();
+            if (auto* os = g.createOutputStream().release()) {
+                std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os, rate, 2, 16, {}, 0));
+                if (w) w->writeFromAudioSampleBuffer(*buf2, 0, int(4 * rate));
+            }
+        }
         juce::MemoryBlock s2;
         q->getStateInformation(s2);
         std::printf("second instance: state %zu bytes after loading\n", s2.getSize());

@@ -30,10 +30,12 @@
 #include <functional>
 #include <vector>
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 class Sci {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kBase = 0xFFFFFE80;
     // SCSCR
     static constexpr uint8_t TIE = 0x80, RIE = 0x40, TE = 0x20, RE = 0x10, MPIE = 0x08, TEIE = 0x04;

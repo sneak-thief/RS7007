@@ -39,6 +39,7 @@
 #include "rs7000lcd/sh3_bus.hpp"
 #include "rs7000lcd/sh3_intc.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 // ------------------------------------------------------------------------------------------------ target side
@@ -92,6 +93,7 @@ private:
 // ------------------------------------------------------------------------------------------------ controller
 class Spc : public BusDevice {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kRegBase = 0x140C0000, kRegSize = 0x40;
     static constexpr uint32_t kDmaBase = 0x141C0000, kDmaSize = 0x10000;   // DMA data port (decode window [I])
     static constexpr int kOwnId = 6;

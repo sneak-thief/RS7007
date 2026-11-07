@@ -11,10 +11,12 @@
 #include "rs7000lcd/sed1335.hpp"
 #include "rs7000lcd/virtual_lcd.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 class Rs7000Lcd {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kPhysBase = 0x14080000;
 
     explicit Rs7000Lcd(const Sed1335Config& cfg = {}, double persistence = 0.0)

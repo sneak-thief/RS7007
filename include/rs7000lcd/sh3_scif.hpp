@@ -29,10 +29,12 @@
 #include <functional>
 #include <vector>
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 class Scif {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr unsigned kFifo = 16;
     // Peripheral clock, 20 MHz: the CPU is 80 MHz (owner) and Pphi can be at most Iphi/4, and the OS's settings
     // (SCBRR=19 on the SCIFs, 15 on SCI0, CKS=0) then give 31250 baud exactly (MIDI) and ~39000 (console,

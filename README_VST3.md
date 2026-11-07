@@ -1,10 +1,11 @@
-# RS7007 as a VST3 instrument (Windows)
+# RS7007 as a plug-in instrument (Windows VST3, macOS VST3 and AU)
 
-`plugin/` builds the emulator as a VST3 instrument with [JUCE](https://juce.com) 7: one emulated RS7000 per plug-in
-instance, played by the host's audio callback, with the front panel in the plug-in's window. macOS (VST3 and AU) is
-planned; the code is written for it but not built yet.
+`plugin/` builds the emulator as an instrument plug-in with [JUCE](https://juce.com) 7: one emulated RS7000 per
+plug-in instance, played by the host's audio callback, with the front panel in the plug-in's window. Windows: VST3.
+macOS: VST3 and Audio Unit, one universal binary each for Apple silicon and Intel (see "macOS" below).
 
-**No Yamaha code or data is included.** You choose your own ROM dumps once (the same files as for `rs7000_boot`).
+**No Yamaha code or data is included.** You choose your own ROM dumps once (the same files as for `rs7000_boot`);
+[Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) reads them from the unit over its serial console.
 
 ## Building (WSL / Linux, MinGW-w64)
 
@@ -27,7 +28,50 @@ them); the plug-in's code is plain CMake and works with either toolchain. JUCE's
 memory each to compile, so keep `-j` modest. The `.vst3` is one DLL with nothing next to it (the C++ runtime is linked
 in).
 
-## Installing
+## macOS (VST3 and AU)
+
+macOS plug-ins have to be built on a Mac (Apple's SDK and tools). Two ways:
+
+**GitHub Actions (no Mac needed):** `.github/workflows/macos-plugins.yml` builds both on GitHub's macOS machines,
+signs them ad hoc, checks the AU with Apple's `auval`, and keeps them as the run's **RS7007-macOS** artifact
+(`RS7007-vst3-macos.zip`, `RS7007-au-macos.zip`). Start it from the repository's **Actions** tab ("macOS plug-ins",
+**Run workflow**), or push a tag `v...`. On a private repository macOS minutes count ten times against the free
+allowance; one run takes roughly 15-25 minutes.
+
+**On a Mac** (Xcode or its command line tools, and CMake 3.22 or newer, e.g. `brew install cmake`):
+
+```
+cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+cmake --build build-mac --config Release --target RS7007_VST3 RS7007_AU
+# -> build-mac/plugin/RS7007_artefacts/Release/VST3/RS7007.vst3 and .../AU/RS7007.component
+codesign --force --deep --sign - build-mac/plugin/RS7007_artefacts/Release/VST3/RS7007.vst3
+codesign --force --deep --sign - build-mac/plugin/RS7007_artefacts/Release/AU/RS7007.component
+```
+
+**Installing:** copy `RS7007.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `RS7007.component` to
+`~/Library/Audio/Plug-Ins/Components/`, then let the host rescan (for Logic, GarageBand and other AU hosts, logging
+out and in is the sure way). Files that came from a download are quarantined by macOS; clear that once with
+
+```
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/RS7007.vst3 ~/Library/Audio/Plug-Ins/Components/RS7007.component
+```
+
+The builds are signed ad hoc, not with an Apple Developer ID, so they are not notarised; to give them to other people
+without these steps, they need a Developer ID signature and notarisation.
+
+On macOS 11 or newer. The settings are kept in `~/Library/Application Support/RS7007/RS7007.settings`. Everything
+else is as on Windows. Two things that differ:
+
+* **Speed:** the emulator translates the RS7000's code into native code (arm64 or x86-64) while it runs. A host that
+  does not allow that (Apple's hardened runtime without the "allow JIT" entitlement) makes it fall back to its
+  interpreter, as on the iPad: it still runs, at a higher CPU load.
+* **MIDI out in AU hosts:** the AU sends MIDI out, but Logic and GarageBand do not pass an instrument's MIDI output
+  on to other tracks; the VST3 in hosts that route plug-in MIDI (Ableton Live, Bitwig, Reaper, Cubase) does.
+
+**Status:** not yet built or run on a Mac. The plug-in's code builds cleanly with clang (on Linux), and the GitHub
+workflow is the first macOS build: what `auval` and the hosts say is still to be seen.
+
+## Installing (Windows)
 
 Copy the **`RS7007.vst3` folder** to `C:\Program Files\Common Files\VST3\` and let the host rescan. It shows as an
 instrument, "RS7007" by "RS7007", with a stereo output, MIDI in and MIDI out.
@@ -36,10 +80,11 @@ The first time, the plug-in window opens on **Setup** (later: the menu's **Setup
 
 | | |
 |---|---|
-| Flash | the 4 MB dump of IC37 + IC79 (`real.bin`) |
-| Style ROM | the 2 MB dump of IC93 (optional) |
-| Wave ROM | the 16 MB wave image, as rs7kdump writes it (tick "little-endian" for a `--swp-wave-le` image) |
+| Flash | the 4 MB dump of IC37 + IC79 (`real.bin`; the ROM dumper's `rs7000_program_merged.bin`) |
+| Style ROM | the 2 MB dump of IC93 (optional; `ic93_style.bin`) |
+| Wave ROM | the 16 MB wave image, as the ROM dumper writes it (`wave_words_lo_hi.bin`; tick "little-endian" for a `--swp-wave-le` image) |
 | SmartMedia card folder | optional: a folder the card is built from (as `--card`) |
+| Battery SRAM file | optional: a 128 KB file the SRAM is kept in (as `--sram-file`); takes effect as soon as it is chosen (no Apply): a new name is made at once from the running machine's SRAM, an existing file is loaded after you confirm (the machine restarts from it) |
 
 and press **Apply and boot**. The paths are kept for every instance and project in
 `%APPDATA%\RS7007\RS7007.settings`. The boot takes a few seconds; the LCD says "Booting ..." until the machine runs.
@@ -57,15 +102,36 @@ it is used when no flash file is set.)
   that routes the plug-in's MIDI output back to its input makes a loop.
 * **Host clock (Setup, off by default):** the host's tempo and transport as MIDI clock at MIDI IN (Start / Continue
   with Song Position, Stop, a relocate when the host jumps). Set UTILITY > MIDI SYNC to MIDI on the RS7000 for it to
-  follow. Not yet tested against a real host's transport.
-* **Saving:** the project keeps the battery SRAM (the RS7000's patterns, songs and settings), the flash only if the OS
-  has changed it, the knob positions, the effect type, the MASTER EFFECT knobs (put back as `MfxRestore` does), MIDI CC
-  Pickup, Setup's MIDI options and the LCD's look. Loading a project boots the machine again from its SRAM.
+  follow (UTILITY twice, then F1 one step clockwise). A VST3 or AU plug-in gets no MIDI clock from the host by
+  itself, so without this box ticked the RS7000 does not follow the host's play and stop. Works in Cubase and
+  Maschine 3 (the owner's hosts).
+* **Saving:** the project keeps the whole machine: the CPU and its peripherals, the SDRAM (the patterns you are
+  working on), the battery SRAM, the sample memory with its samples, the SWP30's voices and effects, the LCD and the
+  panel. Opening the project goes on exactly where it was saved, with no boot and no load from the card (a test
+  checks that the restored machine plays the same samples as one that was never stopped). Most of the memory is
+  empty and compresses well: about 6.5 MB with a pattern file loaded, more with samples. Saving while it plays costs
+  the audio a gap of a few tens of milliseconds. The project also keeps the SRAM, the flash if the OS changed it, the
+  knob positions, the effect type, MIDI CC Pickup, Setup's MIDI options, the LCD's look and the Piano Roll's
+  settings; if the saved machine does not fit (another flash file, another sample memory size) it boots from the
+  SRAM as before and Setup says so. **Cold boot** starts afresh from the SRAM. The card is built from its folder
+  when the project opens: if that is not the card the machine was saved with (the OS wrote to it, or you changed the
+  folder), the OS sees it taken out and put back in a second later, so it reads the folder as it is now.
 * **The card** is 64 MB, or 128 MB (the largest SmartMedia) when the folder holds more. A folder that does not fit
   on 128 MB boots with the slot empty; Setup's last line says so (or how many files went onto the card).
 * **Card write-back:** what the OS writes to the card goes back into its folder when the project is saved, when the plug-in
-  is removed, and on **Write card back** (Setup). Taking the copy costs the audio thread a moment.
+  is removed, and on **Write back now** (Setup). Taking the copy costs the audio thread a moment.
+* **The SRAM file (Setup, optional):** the running machine's battery SRAM (patterns, songs, settings) is written to it
+  every 10 s when it changed, when the project is saved, on a cold boot, on **Write back now** and when the plug-in is
+  removed. A new instance (one without a project) starts from it; a project starts from the machine it saved and
+  then keeps the file up to date. Choosing an existing file in Setup asks, then loads it (the machine's SRAM goes to
+  the old file first); Clear stops the writing. The file is a setting of the plug-in, not of the project: every
+  project and instance on the computer uses it. The MASTER EFFECT knobs and the effect type (the OS does not keep them in the SRAM) are kept in the settings
+  file at the same times, and a new instance starts with them too.
 * **Cold boot** (Setup) restarts the machine and keeps the SRAM.
+* **Loading and saving run fast (I/O turbo, as in `rs7000_boot`):** while the OS reads or writes the card (or SCSI,
+  or the sample memory), a worker thread runs the machine as fast as it goes and the plug-in plays silence; real time
+  resumes when the transfer stops. A load that takes 36 s on a real RS7000 takes about a fifth of that. Not while the
+  host renders offline (it already runs the machine unpaced).
 
 ## The panel
 
@@ -75,16 +141,37 @@ Alt+click latches), drag or scroll the knobs (Alt = fine, double-click = the dra
 direction (the pointer is captured), press and hold to spin, click an encoder for F1 - F4, the pad's click height is the
 velocity. The window resizes with the panel's aspect ratio.
 
-The menu: the icon left of the MASTER EFFECT bar opens it, as in the other versions: MIDI CC Pickup, LCD Contrast,
+The menu: the icon left of the MASTER EFFECT bar opens it, as in the other versions: Piano Roll, MIDI CC Pickup, LCD Contrast,
 Card (insert / eject: the panel has no card slot), Keys and **Setup...** (ROM files, card folder, host clock, MIDI out;
-the host does the audio).
+the host does the audio), then **RS7007 on GitHub** (opens the project's page in the browser) and the plug-in's
+version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.0, which
+is also the version the host sees; `RS7007_HOMEPAGE`).
 
 The computer keyboard map is the native panel's (**Keys** in the menu shows it), Alt stand-ins for laptops included
 (docs/PANEL_KEYS.md). Hosts keep some keys for
 themselves (space for transport, for instance); click the panel first so it has the keyboard focus. Some hosts never
 pass keys to plug-ins.
 
-Not in the plug-in yet: the Piano Roll window, the Limiter, sampling input (the plug-in has no audio input bus), the
+## The Piano Roll
+
+**Piano Roll** in the menu turns it on (docs/PIANO_ROLL.md). With it on, pressing **EDIT** on the panel to edit the
+current track's events opens it in a window of its own, over the host's windows: the phrase's notes on a keyboard
+grid, lanes for velocity, CCs, pitch bend and aftertouch, and the play head while the pattern plays. Edits are written
+into the RS7000's memory as you make them (undo and redo included), and the keys you click on the keyboard go to MIDI
+IN. It is the native panel window's Piano Roll (`src/native_piano_roll.inl`) drawn with JUCE
+(`plugin/source/PianoRollView.cpp`), so the mouse and keys are the same. Keys the window does not use go to the panel,
+so EXIT, EDIT and the rest still work from it. **Piano Roll** in the menu is a check mark that stays on: the close box
+only closes the window, and every EDIT into the phrase pages opens it again. Unticking it turns it off. The project keeps whether it is
+on, the window's place and size, the split, the snap and the visible lanes. Closing the plug-in's editor hides the
+window; opening the editor again brings it back with the next EDIT.
+
+**Size:** the Piano Roll is scaled with the panel. At the editor's default width (1100 pixels) and Size 100 % it is
+drawn twice as big as in the native panel window; make the plug-in's window twice as wide and the Piano Roll's rows,
+text and buttons are twice as big again, and its window grows
+with it so it keeps showing the same bars and notes. **Size** in its toolbar (75 % - 300 %) scales it further,
+relative to the panel. Making its window bigger shows more, at the same size.
+
+Not in the plug-in yet: the Limiter, sampling input (the plug-in has no audio input bus), the
 browser panel, and SCSI disks.
 
 ## Tests
@@ -93,14 +180,36 @@ browser panel, and SCSI disks.
 
 * `rs7007_vst3_host PLUGIN.vst3 OUT.wav [seconds] [rate] [block] [wait] [two]` loads the `.vst3` through JUCE's VST3
   hosting, renders to a WAV file with notes on MIDI channel 1 from 10 s on, prints the MIDI it got back, saves the state
-  and loads it into a second instance; with a 7th argument it also plays two instances side by side.
+  and loads it into a second instance, and plays the same 4 s with the same notes on both: at 44.1 kHz they must be
+  identical; with a 7th argument it also plays two instances side by side.
+* `machine_state_test` (the main build, not the plug-in's) does the same with `Machine` directly, and also the case
+  of another card folder (tests/machine_state_test.cpp).
 * `rs7007_editor_shot PREFIX [width] [seconds]` runs the processor and the editor in one program, presses UTILITY and
-  writes PNG pictures of the editor.
+  writes PNG pictures of the editor. With `RS7007_PROLL_TEST=1` (and `RS7007_CARD` set to a folder with the pattern
+  files) it also turns the Piano Roll on from the menu, selects track 16, presses EDIT, checks the window and its
+  title, adds a note with a double click and closes the window; `RS7007_PROLL_LOG=1` prints the Piano Roll's actions.
 
 Checked under Wine 2026-11-03 (with the owner's ROM dumps): boot to the main page, UTILITY opens System 1/4, notes
 sound and come back on MIDI OUT A (ECHO BACK), the 48 kHz render has the 44.1 kHz render's spectrum (band levels within
 the 0.37 dB the window lengths give), the state (128 KB SRAM) loads into another instance, two instances play at once,
 and the machine runs about 13 times faster than real time there.
+
+The whole machine in the project, checked 2026-11-07: saved 45 s into a session with AUTOLD_1 loaded and a pattern
+playing, restored into a new machine, the next 10 s are the same sample for sample, as are the instruction count,
+SDRAM, SRAM and the state saved after both runs (Linux, `machine_state_test`); through the plug-in under Wine the
+second instance plays the first one's next 4 s identically; the project is 6.5 MB. The MASTER EFFECT knobs turned to
+170 come back at 170 on the reopened panel, also when the editor is open while the project restores
+(`RS7007_MFX_PROJECT_TEST`; before the fix the panel showed them at 0 although the machine had them). A project saved
+with the Piano Roll on opens it on the first EDIT (`RS7007_PROLL_PRESET`; before the fix the item was ticked but the
+machine had not been told, when the editor opened while the machine was still booting), also when the host makes a
+second editor before it deletes the first (`RS7007_TWO_EDITORS`; deleting the first used to turn the Piano Roll off).
+
+Piano Roll, checked under Wine 2026-11-07 with the owner's AUTOLD_1: the menu item turns it on, EDIT on track 16 opens
+the window on its phrase (134 notes, 1021 controllers) with the title "Pattern 01 | Section A | Track 16 | phrase 001
+BkTrnA16 | 8 bars", a double click adds a note that the machine writes and sends back (135 notes, "saved to the
+pattern"), and the close box hides the window and turns the item off. 2026-11-07, later: the close box keeps the item
+on and the next EDIT opens the window again; the SRAM file is created by one run and the next new instance starts with
+the MASTER EFFECT knobs and effect type the first one left.
 
 ## Licence
 

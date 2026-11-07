@@ -1,8 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
+# macOS: 11.0 or newer (the SH-3 JIT's pthread_jit_write_protect_np); set before project() so every target gets it.
+# Not for iOS (ios/ passes its own) and not when another project includes this one.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the builds run on")
+endif()
 project(rs7007 CXX)
 
 # The VST3 plug-in (plugin/, JUCE; README_VST3.md).  Off by default: it downloads JUCE unless RS7007_JUCE_DIR is set.
-option(RS7007_PLUGIN "Build the VST3 plug-in (plugin/, JUCE)" OFF)
+option(RS7007_PLUGIN "Build the plug-in (plugin/, JUCE): VST3, and on macOS also AU" OFF)
+if(RS7007_PLUGIN AND APPLE)
+  enable_language(C OBJC OBJCXX)                     # JUCE's macOS code is Objective-C++ (languages: top level only)
+endif()
 if(RS7007_PLUGIN)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)                        # the libraries go into a shared module
 endif()
@@ -16,7 +24,7 @@ endif()
 
 add_library(rs7000lcd
   src/sed1335.cpp src/virtual_lcd.cpp src/png_writer.cpp src/rs7000_lcd.cpp src/trace.cpp
-  src/sh3_bus.cpp src/rs7000_lcd_port.cpp src/sh3_cpu.cpp src/sh3_sys.cpp src/sh3_intc.cpp src/sh3_scif.cpp src/sh3_sci.cpp src/flash.cpp src/panel.cpp src/ws_server.cpp src/panel_bridge.cpp src/knob_sync.cpp src/midi_pickup.cpp src/midi_ports.cpp src/sh3_periph.cpp src/sh3_jit.cpp src/scsi.cpp src/fast_io.cpp src/piano_roll.cpp src/emu_setup.cpp)
+  src/sh3_bus.cpp src/rs7000_lcd_port.cpp src/sh3_cpu.cpp src/sh3_sys.cpp src/sh3_intc.cpp src/sh3_scif.cpp src/sh3_sci.cpp src/flash.cpp src/panel.cpp src/ws_server.cpp src/panel_bridge.cpp src/knob_sync.cpp src/midi_pickup.cpp src/midi_ports.cpp src/sh3_periph.cpp src/sh3_jit.cpp src/scsi.cpp src/fast_io.cpp src/piano_roll.cpp src/emu_setup.cpp src/machine_state.cpp)
 target_include_directories(rs7000lcd PUBLIC include)
 if(WIN32)
   target_link_libraries(rs7000lcd PUBLIC ws2_32 winmm)           # Winsock (panel WebSocket server), WinMM (MIDI ports)
@@ -106,6 +114,8 @@ target_include_directories(rs7000machine PUBLIC include)
 target_link_libraries(rs7000machine PUBLIC rs7000lcd rs7000sm rs7000swp)
 add_executable(machine_render tools/machine_render.cpp)
 target_link_libraries(machine_render rs7000machine)
+add_executable(machine_state_test tests/machine_state_test.cpp)     # (needs ROM dumps: run by hand, see the file)
+target_link_libraries(machine_state_test rs7000machine)
 
 # lunasvg + plutovg (MIT, third_party/lunasvg): draws the panel's SVG at the window's size (the SDL window and the
 # plug-in).  Built only when something links it.

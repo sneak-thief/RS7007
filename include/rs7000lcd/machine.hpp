@@ -72,6 +72,18 @@ public:
 
     uint64_t instructions() const;
     uint64_t frames_rendered() const { return frames_; }
+    // Storage traffic so far, in bytes: card pages (512 each), SCSI bytes and wave-memory words (2 each).  A host
+    // watches it to tell when the OS loads or saves, and can then run the machine unpaced (rs7000_boot's I/O turbo).
+    uint64_t storage_bytes() const;
+
+    // The whole machine (CPU, on-chip peripherals, SDRAM, SRAM, SWP30 with its sample RAM, LCD, panel, card chip) as
+    // one block, and back: a host keeps it with a project and goes on exactly where it was, without a boot or a load
+    // (README_VST3.md "Saving").  Call between render() calls, on the thread that renders.  load_state() wants a
+    // machine just made by init() with the same flash, ROMs and sample memory; the card is the one init() built from
+    // the folder: if it is not the card the state was saved with, the OS sees it taken out and put back (so it reads
+    // it afresh) a second later.  false + *err if the state does not fit; the machine is then unusable (init a new one).
+    void save_state(std::vector<uint8_t>& out);
+    bool load_state(const uint8_t* data, size_t size, std::string* err);
     const std::string& console() const;  // the OS's debug console (SCI0) output so far
     std::vector<uint8_t> sram() const;   // 128 KB, for the host to save
     std::vector<uint8_t> flash_image() const;   // 4 MB, for the host to save after the OS programmed flash
@@ -93,6 +105,8 @@ private:
     std::string stop_msg_;
     std::string card_report_;
     void run_until(uint64_t insn);
+    uint64_t card_hash_ = 0;             // the card image as init() built it (load_state: is it the same card?)
+    uint64_t reinsert_at_ = 0;           // a restored state with another card: put it back in at this instruction
 };
 
 }  // namespace rs7000lcd

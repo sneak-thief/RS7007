@@ -11,7 +11,7 @@ Inputs (the owner's own dumps; not part of this project):
 ```
 cat ic37_program1.bin ic79_program2.bin > real.bin           # 4 MB, IC37 first
 build/rs7000_boot real.bin --cold --style-rom ic93_style.bin --max 120000000 --png lcd.png --console
-# with the SWP30 wave ROM (16 MB rs7kdump file wave_words_lo_hi.bin: big-endian 32-bit words, swapped on load; --swp-wave-le for an LE image) and a key press to close the battery dialog:
+# with the SWP30 wave ROM (16 MB file wave_words_lo_hi.bin from the ROM dumper, https://github.com/sneak-thief/Motif-RS7000_ROM_dumper: big-endian 32-bit words, swapped on load; --swp-wave-le for an LE image) and a key press to close the battery dialog:
 build/rs7000_boot real.bin --cold --style-rom ic93_style.bin --swp-wave-image wave.bin --max 400000000 --key 27@250M+3M --png lcd.png
 # sound test: add  --key 00@330M+3M --key 08@360M+30M --swp-wav out.wav --max 460000000
 scripts/cold_boot_check.sh build/rs7000_boot real.bin ic93_style.bin [wave.bin]

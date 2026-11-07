@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 enum Command : uint8_t {
@@ -63,6 +64,7 @@ struct Frame {
 
 class Sed1335 {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     explicit Sed1335(const Sed1335Config& cfg = {});
 
     void reset();

@@ -23,7 +23,11 @@ public:
     bool loaded() const;
     int ref_width() const;                            // the panel's reference size (its aspect ratio)
     int ref_height() const;
-    std::function<void()> on_setup;                   // the toolbar's Setup button
+    std::function<void()> on_setup;                   // the menu's Setup item
+    std::function<void()> on_proll;                   // the menu's Piano Roll item (PianoRollView)
+    std::function<bool()> proll_on;                   // (its check mark)
+    juce::Typeface::Ptr typeface() const;             // the panel's font (DejaVu Sans, built in)
+    int shown_pot(unsigned slot) const;               // where the panel shows a knob (0..255; tests)
 
     void paint(juce::Graphics&) override;
     void resized() override;

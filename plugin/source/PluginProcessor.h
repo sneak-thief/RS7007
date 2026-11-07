@@ -25,6 +25,7 @@ namespace rs7007 {
 // Where the ROM images are, for every instance and project (a settings file in the user's application data folder).
 struct RomPaths {
     juce::String flash, style, wave, card;
+    juce::String sram;                                // the battery SRAM file (optional; README_VST3.md)
     bool wave_le = false;
 };
 
@@ -33,6 +34,12 @@ struct ViewState {
     int lcd_contrast = 50, lcd_hue = 0;
     bool lcd_inv = false;
     int width = 0, height = 0;
+    // the Piano Roll window (docs/PIANO_ROLL.md): on, where, and its view settings
+    bool proll_on = false;
+    int proll_x = -1, proll_y = -1, proll_w = 640, proll_h = 400, proll_snap = 120;   // (w, h: unscaled)
+    int proll_size = 100;                             // the Piano Roll's Size menu, % of the panel's scale
+    double proll_split = 0.66;
+    juce::String proll_lanes;                         // visible lanes, comma-separated ("vel,c74")
 };
 
 class Processor : public juce::AudioProcessor {
@@ -68,11 +75,17 @@ public:
     juce::String status_text() const;                 // what the panel shows over the LCD while not running
     RomPaths rom_paths() const;
     void set_rom_paths(const RomPaths& p);           // saved; the machine is built again from them
-    void restart();                                    // cold boot again (keeps the SRAM)
+    // Setup's SRAM row, at once (no Apply): kept in the settings now.  load = the file exists and is loaded (the
+    // machine restarts from it; its own SRAM goes to the previous file first); otherwise the running machine's SRAM
+    // is written to it from now on (made now if it does not exist).  An empty path stops the writing.
+    void set_sram_file(const juce::String& path, bool load);
+    void restart(bool from_sram_file = false);         // cold boot again (keeps the SRAM, or loads the SRAM file)
     std::atomic<bool> host_clock{false};               // send the host's tempo as MIDI clock to MIDI IN
-    std::atomic<int> midi_out_ports{1};                // MIDI OUT to the host: 1 = A, 2 = B, 3 = A + B
+    std::atomic<int> midi_out_ports{1};
+    std::atomic<int> open_editors{0};                  // (some hosts make a second editor before they delete the first)                // MIDI OUT to the host: 1 = A, 2 = B, 3 = A + B
     juce::String card_note() const;                    // the last card write-back
-    void write_card_back();                            // what the OS wrote to the card, into its folder now (also on save)
+    void write_card_back();                            // what the OS wrote to the card, into its folder now (also on
+                                                       // save), and the SRAM into its file
 
     static juce::File settings_file();
 
@@ -80,6 +93,7 @@ private:
     struct Engine;
     struct Saved {                                     // what a project restores
         juce::MemoryBlock sram, flash;
+        juce::MemoryBlock machine;                     // the whole machine, compressed (Machine::save_state)
         uint8_t pots[PanelLink::kSlots] = {};
         bool have_pots = false;
     };
@@ -88,9 +102,17 @@ private:
     void stop_engine();                                // joins the boot thread, drops the machine
     void boot_main(Saved saved, RomPaths roms, uint64_t gen);
     bool snapshot(juce::MemoryBlock& sram, juce::MemoryBlock& flash, bool& flash_changed);
+    bool machine_state(juce::MemoryBlock& out);       // the whole machine, compressed (for the project)
     void render_engine(Engine& e, juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi);
+    void serve_snapshot(Engine& e);                    // (whoever holds eng_m_ and runs the machine)
+    void turbo_main();
     void load_settings();
     void save_settings();
+    // The SRAM file (Setup) and the MASTER EFFECT knobs: kept up to date while the machine runs (every 10 s, on a
+    // project save, a write back, a restart and when the plug-in is removed); a new instance (no project) boots from
+    // them.  Any thread.
+    void keep_sram(const std::vector<uint8_t>& sram);
+    void read_mfx_settings(int mfx[4], int& fx);
 
     RomPaths roms_;
     mutable std::mutex roms_m_;
@@ -108,6 +130,18 @@ private:
     bool prepared_ = false;
     double host_rate_ = 44100;
     int max_block_ = 512;
+
+    // I/O turbo (as rs7000_boot's): while the OS loads or saves, a worker runs the machine as fast as it goes and
+    // the audio thread plays silence; real-time blocks resume when the storage traffic stops.
+    std::atomic<bool> turbo_on_{false}, turbo_quit_{false};
+    // the SRAM file: where the running machine's SRAM goes (set when it boots), what was written last
+    std::mutex sram_file_m_, settings_m_, sram_m_;
+    juce::String sram_target_;
+    std::vector<uint8_t> sram_written_, sram_pending_;
+    int mfx_written_[5] = {-1, -1, -1, -1, -1};
+    std::atomic<bool> sram_dirty_{false};
+    bool turbo_allowed_ = true, turbo_log_ = false;   // (RS7007_NO_IO_TURBO / RS7007_TURBO_LOG: for tests)
+    std::thread turbo_;
 
     // a copy for getStateInformation, made by the audio thread between two blocks
     std::atomic<bool> snap_req_{false};

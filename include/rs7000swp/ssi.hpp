@@ -34,10 +34,12 @@
 #include "rs7000lcd/sh3_bus.hpp"
 #include "rs7000swp/swp30_port.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000swp {
 
 class Ssi : public rs7000lcd::BusDevice {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kPhysBase = 0x14040000, kSize = 0x40000;
     static constexpr uint32_t kDramHalf = 0x2000000;    // sample address 0 = chip word 0x1000000, the DRAM window
     explicit Ssi(Swp30Port& swp) : swp_(swp) {}

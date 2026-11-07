@@ -26,10 +26,12 @@
 
 #include "rs7000lcd/sh3_bus.hpp"
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 class Panel {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kSwSPhys = 0x14180000;
     static constexpr uint32_t kSwInPhys = 0x18100000;
     static constexpr uint32_t kLedSPhys = 0x14100000;

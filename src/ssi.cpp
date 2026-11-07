@@ -1,4 +1,5 @@
 #include "rs7000swp/ssi.hpp"
+#include "rs7000lcd/state_io.hpp"
 
 #include <cstdlib>
 
@@ -107,6 +108,13 @@ void Ssi::command(uint16_t v) {
         ++stats_.read_sessions;
         if (trace > 0) { --trace; std::printf("  ssi: read session, A at %08X x %u words, B at %08X x %u words (mode bits %04X)\n", ra_, pair(0x2DC), rb_, pair(0x31C), reg_[0x204 >> 1]); }
     }
+}
+
+void Ssi::state(rs7000lcd::StateIO& s) {
+    s.tag("ssi");
+    s.v(reg_); s.v(cmd_); s.v(wa_); s.v(wb_); s.v(ra_); s.v(rb_);
+    s.v(rec_on_); s.v(rec_loop_); s.v(rec_latched_); s.v(rec_streams_);
+    s.v(rec_a0_); s.v(rec_b0_); s.v(rec_len_a_); s.v(rec_len_b_); s.v(rec_pos_a_); s.v(rec_pos_b_); s.v(peak_);
 }
 
 }  // namespace rs7000swp

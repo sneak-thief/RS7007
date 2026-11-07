@@ -29,6 +29,18 @@ void PanelLink::pots(uint8_t out[kSlots]) const {
     std::memcpy(out, pots_, sizeof pots_);
 }
 
+void PanelLink::take_proll(std::vector<std::string>& out) {
+    std::lock_guard<std::mutex> g(m_);
+    out.clear();
+    out.swap(proll_);
+}
+
+void PanelLink::proll_message(const std::string& m) {
+    if (m.empty()) return;
+    std::lock_guard<std::mutex> g(m_);
+    if (proll_.size() < 256) proll_.push_back(m);
+}
+
 void PanelLink::send_pot(unsigned slot, uint8_t raw) {
     std::lock_guard<std::mutex> g(m_);
     if (moves_.size() < 1024) moves_.push_back({slot, raw});
@@ -38,6 +50,10 @@ void PanelLink::set_pots(const uint8_t v[kSlots]) {
     std::lock_guard<std::mutex> g(m_);
     std::memcpy(pots_, v, sizeof pots_);
     std::memcpy(seen_, v, sizeof seen_);
+    // a view already open (a DAW opens the editor while the project is still restoring) read the knobs before this:
+    // it is told every one, so the MASTER EFFECT knobs too (the knob sync only follows the knobs the OS shows)
+    for (unsigned s = 0; s < kSlots; ++s)
+        if (s != Panel::kPadVelocitySlot && moves_.size() < 1024) moves_.push_back({s, v[s]});
 }
 
 void PanelLink::reset_view_state() {
@@ -50,7 +66,7 @@ void PanelLink::reset_view_state() {
 }
 
 void PanelLink::service(Panel& panel, uint64_t now_ms, const LcdSource& lcd, const std::function<void(bool)>& on_pickup,
-                        const std::function<void(unsigned)>& on_turn) {
+                        const std::function<void(unsigned)>& on_turn, const std::function<void(const PanelEvent&)>& other) {
     std::vector<PanelEvent> ev;
     int fx_old;
     {
@@ -71,6 +87,7 @@ void PanelLink::service(Panel& panel, uint64_t now_ms, const LcdSource& lcd, con
         case PanelEvent::Sw:
             if (e.a >= kFxCode0 && e.a < kFxCode0 + 8) break;          // (the selector is fx_pos)
             if (e.a != 0x59) panel.set_switch(unsigned(e.a), e.b != 0);
+            if (other) other(e);
             break;
         case PanelEvent::Pot:
             if (unsigned(e.a) < kSlots) {
@@ -90,6 +107,9 @@ void PanelLink::service(Panel& panel, uint64_t now_ms, const LcdSource& lcd, con
         case PanelEvent::Card: panel.set_card(e.a != 0); break;
         case PanelEvent::Pickup: if (on_pickup) on_pickup(e.a != 0); break;
         case PanelEvent::Fx: break;
+        case PanelEvent::Proll: case PanelEvent::ProllEdit: case PanelEvent::ProllClose: case PanelEvent::Midi:
+            if (other) other(e);
+            break;
         }
     }
     std::vector<uint8_t> bits;

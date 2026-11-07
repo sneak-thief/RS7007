@@ -20,6 +20,7 @@
 
 #include <cstdint>
 
+namespace rs7000lcd { class StateIO; }
 namespace rs7000lcd {
 
 enum class IntSrc : uint8_t {
@@ -39,6 +40,7 @@ enum class IntSrc : uint8_t {
 
 class Sh3Intc {
 public:
+    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr int kSources = int(IntSrc::Count);
 
     Sh3Intc();

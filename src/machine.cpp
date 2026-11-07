@@ -15,6 +15,7 @@
 #include "rs7000lcd/scsi.hpp"
 #include "rs7000lcd/sh3_bus.hpp"
 #include "rs7000lcd/sh3_cpu.hpp"
+#include "rs7000lcd/state_io.hpp"
 #include "rs7000sm/host_card.hpp"
 #include "rs7000sm/nand_chip.hpp"
 #include "rs7000swp/ssi.hpp"
@@ -33,12 +34,22 @@ public:
         return it == mem_.end() ? 0 : (it->second & (size == 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1));
     }
     void write(uint32_t off, unsigned, uint32_t v) override { mem_[off] = v; }
+    void state(StateIO& s) { s.tag("latch"); s.map(mem_); }
 private:
     std::map<uint32_t, uint32_t> mem_;
 };
 
 // The smallest instruction count at which the chip has rendered `frames` frames: the sample grid is
 // floor(ns * 44100 / 1e9) (Swp30Port::due_of), 25 ns per instruction.  1e9 / 44100 = 10^7 / 441.
+// FNV-1a over 64-bit words (a card image or the flash: is it the same one?)
+uint64_t hash64(const uint8_t* p, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) { uint64_t w; std::memcpy(&w, p + i, 8); h = (h ^ w) * 0x100000001b3ull; }
+    for (; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h ^ n;
+}
+
 uint64_t insn_for_frames(uint64_t frames) {
     const uint64_t ns = (frames * 10000000ull + 440) / 441;              // ceil(frames * 10^7 / 441)
     return (ns + Machine::kNsPerInsn - 1) / Machine::kNsPerInsn;
@@ -76,6 +87,13 @@ Sh3Bus& Machine::bus() { return m_->bus; }
 Rs7000Lcd& Machine::lcd() { return m_->lcd; }
 Sh3Cpu& Machine::cpu() { return *m_->cpu; }
 uint64_t Machine::instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }
+uint64_t Machine::storage_bytes() const {
+    const auto& cs = m_->chip.stats();
+    const auto& ps = m_->spc.stats();
+    uint64_t b = (cs.page_reads + cs.programs) * 512 + ps.bytes_in + ps.bytes_out;
+    if (m_->ssi) b += (m_->ssi->stats().words_written + m_->ssi->stats().words_read) * 2;
+    return b;
+}
 const std::string& Machine::console() const { return m_->onchip.console; }
 bool Machine::has_card() const { return m_->card != nullptr; }
 bool Machine::card_dirty() const { return m_->card && m_->chip.dirty(); }
@@ -180,6 +198,7 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
         card_report_ = std::to_string(rep.files) + " files, " + std::to_string(rep.bytes) + " bytes on a " + std::to_string(cfg.card_mb) + " MB card";
         for (const auto& k : rep.skipped) card_report_ += "; skipped " + k;
         m.chip.insert(m.card.get());
+        card_hash_ = hash64(m.card->bytes().data(), m.card->bytes().size());
     }
     m.panel.set_card(m.card != nullptr);
     m.panel.on_card = [&m](bool inserted) {                 // the page's card slot
@@ -256,6 +275,11 @@ void Machine::run_until(uint64_t insn) {
 
 void Machine::render(int16_t* out_lr, size_t frames, const MidiIn* midi, size_t n_midi) {
     Impl& m = *m_;
+    if (reinsert_at_ && instructions() >= reinsert_at_ && m.card) {   // (load_state: another card than the saved one)
+        reinsert_at_ = 0;
+        m.chip.insert(m.card.get());
+        m.panel.set_card(true);
+    }
     const uint64_t first = frames_;
     for (size_t i = 0; i < n_midi; ++i) {                   // each message at the start of its frame
         run_until(insn_for_frames(first + std::min<uint64_t>(midi[i].frame, frames ? frames - 1 : 0)));
@@ -280,6 +304,108 @@ void Machine::render(int16_t* out_lr, size_t frames, const MidiIn* midi, size_t 
     while (size_t n = m.swp.take(extra, 512)) m.pending.insert(m.pending.end(), extra, extra + n * 2);
     if (got < frames) std::memset(out_lr + got * 2, 0, (frames - got) * 4);   // (should not happen: the grid is exact)
     frames_ += frames;
+}
+
+// ---- the whole machine's state -------------------------------------------------------------------------------------
+namespace {
+constexpr char kStateMagic[8] = {'R', 'S', '7', 'K', 'S', 'T', 'A', 'T'};
+constexpr uint32_t kStateVersion = 1;
+}  // namespace
+
+void Machine::save_state(std::vector<uint8_t>& out) {
+    out.clear();
+    Impl& m = *m_;
+    out.reserve(m.swp.sample_ram_bytes() + 0x800000 + 0x20000 + 0x100000);   // (one allocation: the audio thread waits)
+    StateIO s(out);
+    m.swp.sync();
+    char magic[8];
+    std::memcpy(magic, kStateMagic, 8);
+    s.v(magic);
+    uint32_t version = kStateVersion;
+    s.v(version);
+    // what the state belongs to: the flash (checked on load), the card (the same one, unchanged by the OS?)
+    const std::vector<uint8_t> flash = flash_image();
+    uint64_t flash_hash = hash64(flash.data(), flash.size());
+    s.v(flash_hash);
+    bool card_in = m.chip.present();
+    const auto& cs = m.chip.stats();
+    bool card_same = m.card && cs.programs == 0 && cs.erases == 0 && reinsert_at_ == 0;   // as init() built it
+    uint64_t card_hash = card_hash_;
+    s.v(card_in); s.v(card_same); s.v(card_hash);
+    s.v(frames_); s.v(stopped_); s.str(stop_msg_);
+    s.v(m.chip_insn); s.v(m.lcd_insn); s.vec(m.pending);
+    s.v(reinsert_at_);
+    m.cpu->state(s);
+    m.onchip.state(s);
+    m.panel.state(s);
+    m.lcd.state(s);
+    m.lcd_port.state(s);
+    m.ic37.state(s); m.ic79.state(s);
+    m.spc.state(s);
+    m.ssi->state(s);
+    m.smi->state(s);
+    m.cs5.state(s); m.cs6a.state(s); m.cs6b.state(s);
+    m.chip.state(s);
+    m.swp.state(s);
+    s.tag("sdram");
+    s.fixed(*m.bus.memory("sdram"), "SDRAM");
+    s.tag("sram");
+    s.fixed(*m.bus.memory("sram"), "SRAM");
+    s.tag("end");
+}
+
+bool Machine::load_state(const uint8_t* data, size_t size, std::string* err) {
+    auto fail = [&](const std::string& why) { if (err) *err = why; return false; };
+    Impl& m = *m_;
+    if (!m.cpu) return fail("the machine is not initialised");
+    StateIO s(data, size);
+    char magic[8] = {};
+    s.v(magic);
+    if (!s.ok() || std::memcmp(magic, kStateMagic, 8) != 0) return fail("not a saved RS7007 machine state");
+    uint32_t version = 0;
+    s.v(version);
+    if (version != kStateVersion) return fail("a machine state of another version (" + std::to_string(version) + ")");
+    uint64_t flash_hash = 0;
+    s.v(flash_hash);
+    const std::vector<uint8_t> flash = flash_image();
+    if (flash_hash != hash64(flash.data(), flash.size())) return fail("the state was saved with another flash");
+    bool card_in = false, card_same = false;
+    uint64_t card_hash = 0;
+    s.v(card_in); s.v(card_same); s.v(card_hash);
+    s.v(frames_); s.v(stopped_); s.str(stop_msg_);
+    s.v(m.chip_insn); s.v(m.lcd_insn); s.vec(m.pending, 1u << 20);
+    s.v(reinsert_at_);
+    m.cpu->state(s);
+    m.onchip.state(s);
+    m.panel.state(s);
+    m.lcd.state(s);
+    m.lcd_port.state(s);
+    m.ic37.state(s); m.ic79.state(s);
+    m.spc.state(s);
+    m.ssi->state(s);
+    m.smi->state(s);
+    m.cs5.state(s); m.cs6a.state(s); m.cs6b.state(s);
+    m.chip.state(s);
+    m.swp.state(s);
+    s.tag("sdram");
+    s.fixed(*m.bus.memory("sdram"), "SDRAM");
+    s.tag("sram");
+    s.fixed(*m.bus.memory("sram"), "SRAM");
+    s.tag("end");
+    if (!s.ok()) return fail(s.error());
+    m.bus.contents_replaced();
+    // The card: the same image as when the state was saved -> it simply stays in.  Otherwise (the OS had written to it,
+    // its files went back to the folder and init() built a new image, or the folder changed) the OS is shown the card
+    // taken out, and put back in a second later, so it reads the new one.
+    if (card_in && m.card && card_same && card_hash == card_hash_) {
+        m.chip.attach_image(m.card.get());
+    } else {
+        m.chip.eject();
+        m.panel.set_card(false);
+        if (card_in && m.card) reinsert_at_ = instructions() + 40000000ull;      // 1 s
+        else if (!card_in) reinsert_at_ = 0;
+    }
+    return true;
 }
 
 }  // namespace rs7000lcd

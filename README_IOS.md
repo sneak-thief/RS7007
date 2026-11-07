@@ -54,7 +54,7 @@ The speed test app builds the same way from `ios/bench` (target `rs7k_bench`).
 * **ROMs (first launch):** the app asks for your ROM images. Tap **Import ROMs...** and pick all three: the 4 MB
   flash (IC37 + IC79), the 2 MB style ROM (IC93) and the 16 MB wave image. Any file names work; they are told apart by
   size. Or copy them into the app's folder in the Files app as `real.bin`, `ic93_style.bin` and `wave.bin`. As
-  everywhere in this project, no Yamaha data is bundled.
+  everywhere in this project, no Yamaha data is bundled; [Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) dumps them from your unit.
 * **The app's folder** (Files > On My iPad > RS7000):
 
   | File | What |
