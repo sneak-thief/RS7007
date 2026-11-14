@@ -102,6 +102,7 @@ public:
     Sh3State& state() { return s_; }
     const Sh3State& state() const { return s_; }
     uint64_t instructions() const { return count_; }
+    uint64_t interrupts_taken() const { return interrupts_; }   // interrupts accepted so far (src/fast_io.cpp's idle wait)
     // ---- JIT -----------------------------------------------------------------------------------------------------
     // Block translation to x86-64 or arm64 (src/sh3_jit.cpp; a port of S-MU2000's SH-2 JIT design).  On by default
     // where it is built (x86-64, arm64), unless the environment says RS7000_JIT=0.  Results are identical to the interpreter; it is
@@ -160,6 +161,7 @@ public:
 
 private:
     friend class Sh3Jit;
+    uint64_t interrupts_ = 0;
     std::unique_ptr<Sh3Jit> jit_;
     bool jit_wanted_ = default_jit();
     static bool default_jit();

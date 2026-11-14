@@ -36,11 +36,22 @@ public:
         uint64_t scsi_waits = 0;
         uint64_t ecc_blocks = 0;        // 256-byte ECC computations
         uint64_t delay_skips = 0;       // sample-counter delay loops fast-forwarded
+        uint64_t idle_skips = 0;        // idle-task waits fast-forwarded (install_idle)
+        uint64_t idle_insns = 0;        // instruction slots they skipped
+        uint64_t tick_wakes = 0;        // sequencer ticks that woke the sequencer task (install_tick_wake)
         uint64_t declined = 0;          // calls left to the OS's code (other code in RAM, or a case not handled)
     };
     // card_ready: ends the card chip's busy time (the harness: NandChip::finish_busy after a sync).
     // scsi_wait(n): the SCSI controller completes whatever it would have completed in the next n instructions.
     void install(Sh3Cpu& cpu, Sh3Bus& bus, std::function<void()> card_ready, std::function<void(uint64_t)> scsi_wait);
+    // The idle fast-forward (docs/IDLE.md): when the OS's idle task is all that can run and no interrupt has come
+    // since it last woke the sequencer task, the time up to the next peripheral event passes without running it.
+    void install_idle(Sh3Cpu& cpu, Sh3Bus& bus);
+    bool idle_on = true;                 // installed but off: the idle loop runs as usual (Machine::set_idle_skip)
+    // Tick wake (docs/TIMING.md, "The sequencer's wake-up"): the sequencer's timer interrupt wakes the sequencer task
+    // on every sequencer tick, not only on every MIDI clock.  A change to what the OS does, so an option.
+    void install_tick_wake(Sh3Cpu& cpu, Sh3Bus& bus);
+    bool tick_wake_on = true;            // installed but off: the handler runs as usual (Machine::set_tick_wake)
     const Stats& stats() const { return stats_; }
 
     // RAM addresses of the routines (OS V1.22)
@@ -67,6 +78,9 @@ public:
 
 private:
     bool delay_wait(Sh3Cpu& c);
+    bool idle_wait(Sh3Cpu& c);
+    bool tick_wake(Sh3Cpu& c);
+    uint64_t idle_seen_ = ~uint64_t(0);   // interrupts_taken() at the idle loop's last round run for real
     bool code_is(uint32_t ram, const uint8_t* bytes, uint32_t n) const;
     Stats stats_;
 };

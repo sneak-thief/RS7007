@@ -25,7 +25,13 @@
 //                         [--swp-tail N] [--swp-dump-meg F] [--dump-wave-ram F [--dump-wave-ram-mb N]]
 //                         [--knob-sync | --no-knob-sync] [--knob-log] [--dump-ram-at F@INSN]... [--peek LABEL:ADDR:LEN[,ADDR:LEN]@INSN]...
 //                         [--midi-pickup] [--limiter] [--led-log] [--no-led-beat-sync] [--timing-log FILE] [--no-scif-sync] [--midi-immediate] [--midi-latency MS] [--panel-native] [--midi-list] [--midi-in-port P] [--midi-out-a-port P] [--midi-out-b-port P]
-//                         [--no-fast-io] [--io-spans] [--no-io-turbo] [--piano-roll] [--proll-edit FILE@INSN]
+//                         [--no-fast-io] [--io-spans] [--no-io-turbo] [--idle-skip] [--tick-wake] [--piano-roll] [--proll-edit FILE@INSN]
+// --tick-wake: the sequencer's timer interrupt wakes the sequencer task on every sequencer tick, not only on every
+// MIDI clock, so a busy lower task (the LCD's redraw) no longer holds notes back (docs/TIMING.md).  Off by default
+// here; on in the plug-in and the iPad app.
+// --idle-skip: while only the OS's idle task can run and no interrupt has come since it last woke the sequencer, the
+// time up to the next peripheral event passes without running it (src/fast_io.cpp, docs/IDLE.md): the same music,
+// about half the CPU instructions while a pattern plays.  Off by default here; on in the plug-in and the iPad app.
 // Fast I/O (on by default; --no-fast-io turns it off): the OS's card ready waits, card page copies, SmartMedia ECC,
 // sample upload loop and SCSI waits run as native code (src/fast_io.cpp, docs/FAST_IO.md), so LOAD and SAVE take
 // much less emulated time.  The OS's delay loop (a busy-wait on the SWP30 sample counter) is fast-forwarded to the
@@ -299,6 +305,8 @@ static int boot_main(int argc, char** argv) {
     std::string rtc_time;
     bool io_turbo_on = true;                   // run unpaced (sound muted) while the OS loads or saves
     bool fast_io_on = true;                    // native versions of the OS's card / wave-memory loops (src/fast_io.cpp)
+    bool idle_skip_on = false;                 // the idle fast-forward (--idle-skip)
+    bool tick_wake_on = false;                 // wake the sequencer task on every sequencer tick (--tick-wake)
     bool proll_cli = false;                    // --piano-roll: piano roll on without a page, its messages printed
     std::vector<std::pair<uint64_t, std::string>> proll_edits;
     bool io_spans = false;                     // --io-spans: print each burst of card / SCSI / wave-memory activity with its length
@@ -353,6 +361,10 @@ static int boot_main(int argc, char** argv) {
         }
         else if (a == "--fast-io") fast_io_on = true;
         else if (a == "--no-fast-io") fast_io_on = false;
+        else if (a == "--idle-skip") idle_skip_on = true;
+        else if (a == "--no-idle-skip") idle_skip_on = false;
+        else if (a == "--tick-wake") tick_wake_on = true;
+        else if (a == "--no-tick-wake") tick_wake_on = false;
         else if (a == "--io-turbo") io_turbo_on = true;
         else if (a == "--no-io-turbo") io_turbo_on = false;
         else if (a == "--hist-targets") { hist = true; hist_targets = true; }
@@ -1199,6 +1211,8 @@ static int boot_main(int argc, char** argv) {
         fast_io.install(cpu, bus, [&] { chip.sync(); chip.finish_busy(); }, [&](uint64_t n) { spc.skip_ahead(n); });
         if (!std::getenv("RS7000_NO_DELAY_SKIP")) fast_io.counter_free = [&] { return swp.counter_free_running(); };
     }
+    if (idle_skip_on) fast_io.install_idle(cpu, bus);
+    if (tick_wake_on) fast_io.install_tick_wake(cpu, bus);
     for (uint32_t a : pc_logs) cpu.add_hook(a, [&pc_log_max, a](Sh3Cpu& c) {
         if (pc_log_max > 0) {
             --pc_log_max;
@@ -1807,6 +1821,10 @@ static int boot_main(int argc, char** argv) {
                         (unsigned long long)fs.card_waits, (unsigned long long)fs.scsi_waits, (unsigned long long)fs.pages_read, (unsigned long long)fs.pages_written,
                         (unsigned long long)fs.ecc_blocks, (unsigned long long)fs.wave_words, (unsigned long long)fs.wave_calls, (unsigned long long)fs.declined);
     }
+    if (tick_wake_on) std::printf("tick wake: %llu sequencer ticks woke the sequencer task\n", (unsigned long long)fast_io.stats().tick_wakes);
+    if (idle_skip_on)
+        std::printf("idle skip: %llu idle waits, %llu instruction slots skipped\n", (unsigned long long)fast_io.stats().idle_skips,
+                    (unsigned long long)fast_io.stats().idle_insns);
     if (fast_io_on && fast_io.stats().delay_skips)
         std::printf("fast I/O: %llu sample-counter delay waits skipped\n", (unsigned long long)fast_io.stats().delay_skips);
     if (have_card) {

@@ -15,8 +15,8 @@ measurement behind it. To see them:
 | File | Status |
 |---|---|
 | `swp30_jit.cpp` (MEG effects-DSP JIT) | patched: 14 |
-| `swp30.cpp` | patched: sound (1-8, 14, 16, 17), build and debug (12-13, 15) |
-| `swp30.h` | patched: declarations for 1, 7, 14 and 17, memory interface (9-11) |
+| `swp30.cpp` | patched: sound (1-8, 14, 16-18), build and debug (12-13, 15) |
+| `swp30.h` | patched: declarations for 1, 7, 14, 17 and 18, memory interface (9-11) |
 
 ## What the base already contains: tarboh's changes to MAME's `swp30`
 
@@ -36,7 +36,8 @@ were measured against a real MU2000EX:
 * **Pitch EG** (13): slots 0x0B / 0x10 and internal port 4. RS7000 change 8 corrects the readback format of
   this port.
 * **Filter**: stage 2 uses its own resonance setting, not stage 1's (6). RS7000 changes 1–4 build on this.
-  The cutoffs glide instead of jumping (40, 41): see change 17.
+  The cutoffs glide instead of jumping (40, 41): see change 17. RS7000 change 18 answers the readback ports the OS
+  uses to pick the glide rates, and adds the volume glide.
 * **Mixer**: attenuation in 1/32 steps (5), a MAME PR.
 * **LFO**:
   * 6-bit step and centre 0x800 (4);
@@ -225,18 +226,39 @@ before. OS V1.22 sets bit 15 on every pitch-EG rate it writes (`0xC8xx`, `0xBBxx
 moves), with the LFO offset on top. `swp30_port.cpp` saves the chip at state version 17, and Machine's state is
 version 2.
 
-**What the RS7000 does** (OS V1.22 in the emulator, the AUTOLD pattern playing and every knob swept, 12 s):
-* The OS writes glide codes to slot 01 (71–97 mid-note, 108 at key-on) and **the same code to slot 03**. The MU2000
-  always writes 0x5010 to slot 03, so on the SWP30B slot 03 looks like filter 2's own rate as tarboh read it. His
-  1.5 times is not measured on an RS7000.
-* About 2,700 cutoff changes, each with a code that makes it arrive in about 0.1–1 ms (the MU2000 aims for up to
-  10 ms): on the RS7000 the glides are short de-clicks.
-* Filter 2's cutoff was never set to 0 in the session, so the 0x800-below rule did not come into play.
-* The pattern's render changes by −39 dB rms (the difference sits in short transients); `swp_tests`, all unit tests
-  and `machine_state_test` pass.
+**What the RS7000 does:** the OS writes a glide code to slot 01 and one to slot 03 before each cutoff change, each
+picked from the distance between where that filter's cutoff is now (internal ports 2 and 3, see change 18) and the new
+value, from the same table (flash `0x30FABC`). With the rate above, every entry of that table arrives in about 7–12 ms,
+so the RS7000 aims for the same 10 ms as the MU2000. Until change 18 the ports read 0, the OS saw every cutoff at the
+top, picked codes 71–97 for far bigger distances, and each change arrived in about 0.1–1 ms instead.
 
-**Open:** not compared with a recording of the RS7000. The test would be a held note at full resonance with fast
-cutoff knob moves.
+**Open:** filter 2's 1.5 times is tarboh's MU2000 measurement and is kept; the RS7000 picks filter 2's code from the
+same table as filter 1's, which would suggest the same rate. A held note at full resonance with fast cutoff knob moves,
+recorded on the unit, would settle both the glide time and this factor.
+
+### 18. The readback ports for the glides (internal ports 1, 2, 3) and the volume glide
+
+**Upstream:** internal ports 0, 4 and 6 are answered; any other port reads 0.
+
+**RS7000** (OS V1.22 in the emulator; `docs/GLIDES.md` in RS7007 has the traces): before a volume or cutoff change the
+OS selects port 1 / 2 / 3 of the voice (slot 01's register 0x0E = `0x100` / `0x200` / `0x300` + voice) and reads the
+value twice (register 0x0F). Answering fixed values instead of 0 moves the OS's choice of glide code exactly as if
+the voice were at that position:
+* **ports 2 and 3:** filter 1's / filter 2's cutoff where the glide is now, inverted: the OS takes 2047 − (value >> 3);
+* **port 1:** the global volume (slot 09's low byte) where it is now, as a 14-bit attenuation like port 0's envelope
+  level: the OS compares bits 6..13 with the new volume.
+
+Port 1 also shows that **the global volume glides**: the OS writes a 4-bit code, picked from the distance by a second
+table (flash `0x30FCBC`), to slot 05's bits 8..11 (it writes 0x80 and 0xC000 there too, purpose unknown).
+
+**Here:** ports 1–3 give the gliding values (`m_filter_cur`, `m_filter2_cur`, the new `m_glo_cur`), and the global
+volume glides to a newly written value at 2^(code−8) of the 14-bit attenuation per sample, from the written value at
+key-on. That rate is **inferred**, not measured: it makes every entry of the OS's table arrive in about 5–9 ms, as the
+filter table does with its measured rate. Code 0 (never written by the RS7000) keeps the old jump. Bit 15 of port 1 is
+not known and reads 0. State version 18 (`swp30_port.cpp`; Machine state version 4, which still loads 2 and 3).
+
+**Effect:** cutoff changes now glide for about 10 ms (codes 47–77 instead of 71–97 on the same knob sweep), and
+volume changes (the track VOLUME knob, expression) glide instead of stepping.
 
 ## Effects DSP (MEG)
 

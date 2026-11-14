@@ -34,6 +34,8 @@ namespace rs7000swp {
 
 class Swp30Port : public rs7000lcd::BusDevice {
 public:
+    // The chip's state layout a load expects: 18 (the volume glide); 17 for machine states of version 2 and 3.
+    uint32_t load_chip_version = 18;
     void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
     static constexpr uint32_t kPhysBase = 0x14000000;
     static constexpr uint32_t kSlotSize = 0x40000;      // CS5 A20:A18 decode

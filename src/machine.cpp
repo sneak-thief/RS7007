@@ -91,6 +91,11 @@ Rs7000Lcd& Machine::lcd() { return m_->lcd; }
 Sh3Cpu& Machine::cpu() { return *m_->cpu; }
 uint64_t Machine::instructions() const { return m_->cpu ? m_->time_of(m_->cpu->instructions()) : 0; }
 uint64_t Machine::cpu_instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }
+uint64_t Machine::idle_skipped() const { return m_->fast_io.stats().idle_insns; }
+void Machine::set_idle_skip(bool on) { m_->fast_io.idle_on = on; }
+bool Machine::idle_skip() const { return m_->fast_io.idle_on; }
+void Machine::set_tick_wake(bool on) { m_->fast_io.tick_wake_on = on; }
+bool Machine::tick_wake() const { return m_->fast_io.tick_wake_on; }
 unsigned Machine::cpu_speed() const { return m_->speed; }
 void Machine::set_cpu_speed(unsigned speed) {
     speed = std::max(1u, std::min(4u, speed));
@@ -253,6 +258,10 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
         m.fast_io.counter_free = [&m] { return m.swp.counter_free_running(); };
         m.fast_io.ns_at = [&m](uint64_t c) { return m.time_of(c) * kNsPerInsn; };
     }
+    m.fast_io.install_idle(cpu, m.bus);
+    m.fast_io.idle_on = cfg.idle_skip;
+    m.fast_io.install_tick_wake(cpu, m.bus);
+    m.fast_io.tick_wake_on = cfg.tick_wake;
     return true;
 }
 
@@ -326,8 +335,9 @@ void Machine::render(int16_t* out_lr, size_t frames, const MidiIn* midi, size_t 
 // ---- the whole machine's state -------------------------------------------------------------------------------------
 namespace {
 constexpr char kStateMagic[8] = {'R', 'S', '7', 'K', 'S', 'T', 'A', 'T'};
-constexpr uint32_t kStateVersion = 3;              // 2: the SWP30's state at its version 17 (the filter glides)
+constexpr uint32_t kStateVersion = 4;              // 2: the SWP30's state at its version 17 (the filter glides)
                                                    // 3: + the CPU speed and its clock base
+                                                   // 4: the SWP30's state at its version 18 (the volume glide)
 }  // namespace
 
 void Machine::save_state(std::vector<uint8_t>& out) {
@@ -383,7 +393,7 @@ bool Machine::load_state(const uint8_t* data, size_t size, std::string* err) {
     if (!s.ok() || std::memcmp(magic, kStateMagic, 8) != 0) return fail("not a saved RS7007 machine state");
     uint32_t version = 0;
     s.v(version);
-    if (version != kStateVersion && version != 2) return fail("a machine state of another version (" + std::to_string(version) + ")");
+    if (version != kStateVersion && version != 2 && version != 3) return fail("a machine state of another version (" + std::to_string(version) + ")");
     uint64_t flash_hash = 0;
     s.v(flash_hash);
     const std::vector<uint8_t> flash = flash_image();
@@ -409,7 +419,9 @@ bool Machine::load_state(const uint8_t* data, size_t size, std::string* err) {
     m.smi->state(s);
     m.cs5.state(s); m.cs6a.state(s); m.cs6b.state(s);
     m.chip.state(s);
+    m.swp.load_chip_version = version >= 4 ? 18 : 17;
     m.swp.state(s);
+    m.swp.load_chip_version = 18;
     s.tag("sdram");
     s.fixed(*m.bus.memory("sdram"), "SDRAM");
     s.tag("sram");

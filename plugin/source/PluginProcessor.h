@@ -84,8 +84,14 @@ public:
     // Setup's CPU speed: the emulated SH-3 runs 1, 2 or 4 instructions per 25 ns (MachineConfig::cpu_speed).  1 = the
     // RS7000's own speed; faster makes busy spells such as a style change finish sooner.  Saved with the project;
     // the audio thread applies it before each block (Machine::set_cpu_speed keeps time continuous).
-    std::atomic<int> cpu_speed{1};
+    std::atomic<int> cpu_speed{4};                     // 4x by default: with the two options below, the tightest and cheap (docs/TIMING.md)
     static int valid_cpu_speed(int s) { return s >= 4 ? 4 : s >= 2 ? 2 : 1; }
+    // Setup's "Lower CPU use": the idle fast-forward (MachineConfig::idle_skip, docs/IDLE.md).  On by default; saved
+    // with the project; applied before each block like the CPU speed.
+    std::atomic<bool> idle_skip{true};
+    // Setup's "Tighter timing": the sequencer task is woken on every sequencer tick (MachineConfig::tick_wake,
+    // docs/TIMING.md).  On by default; saved with the project; applied before each block.
+    std::atomic<bool> tick_wake{true};
     std::atomic<int> midi_out_ports{1};
     std::atomic<int> open_editors{0};                  // (some hosts make a second editor before they delete the first)                // MIDI OUT to the host: 1 = A, 2 = B, 3 = A + B
     juce::String card_note() const;                    // the last card write-back

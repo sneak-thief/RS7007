@@ -300,6 +300,7 @@ bool Sh3Cpu::accept_interrupt() {
     intc_.acknowledge(code);
     s_.intevt = s_.intevt2 = code;
     sleeping_ = false;
+    ++interrupts_;
     enter_vector(s_.pc, 0x600);
     return true;
 }

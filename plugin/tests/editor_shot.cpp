@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
                     if (auto* su = ed->findChildWithID("setup"))
                         for (auto* c : su->getChildren())
                             if (auto* cb = dynamic_cast<juce::ComboBox*>(c); cb && cb->getItemText(0).startsWith("1x")) {
-                                found = cb->getSelectedId() == 1 ? 1 : 2;     // 1: the default was 1x
+                                found = cb->getSelectedId() == 4 ? 1 : 2;     // 1: the default was 4x
                                 cb->setSelectedId(sp, juce::sendNotificationSync);
                             }
             });
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
             const juce::ValueTree t = juce::ValueTree::readFromData(pj.getData(), pj.getSize());
             std::unique_ptr<juce::AudioProcessor> p3(createPluginFilter());
             p3->setStateInformation(pj.getData(), int(pj.getSize()));
-            std::printf("speed test: menu found %s, default 1x %s; processor %d; saved %d; restored %d; still %s\n",
+            std::printf("speed test: menu found %s, default 4x %s; processor %d; saved %d; restored %d; still %s\n",
                         found ? "yes" : "no", found == 1 ? "yes" : "no", rp->cpu_speed.load(), int(t.getProperty("cpu_speed", -1)),
                         dynamic_cast<rs7007::Processor*>(p3.get())->cpu_speed.load(), rp->status_text().toRawUTF8());
         }

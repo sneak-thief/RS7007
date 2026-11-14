@@ -323,7 +323,7 @@ private:
 		void keyon();
 		u16 status() const;
 		bool active() const;
-		u16 step(u32 sample_counter);
+		u16 step(u32 sample_counter, u16 glo);   // glo: the global volume where its glide is now (14 bits)
 		void trigger_release();
 
 		void attack_w(u16 data);
@@ -517,6 +517,8 @@ private:
 	std::array<s32, 0x40> m_peg_cur = {};
 	std::array<u32, 0x40> m_filter_cur = {};   // S-MU2000: filter 1's gliding cutoff (<< 16)
 	std::array<s32, 0x40> m_filter2_cur = {};  // S-MU2000: filter 2's; a cutoff of 0 goes to 0x800 below 0 (<< 16)
+	std::array<u32, 0x40> m_glo_cur = {};      // RS7000: the gliding global volume (14-bit attenuation << 8)
+	u16 glide_volume(int chan);
 	std::array<u8,  0x40> m_peg_reached = {};
 public:
 	// **ピッチ EG が目標に着いたか**。firmware は内部レジスタ 4 の bit14 で

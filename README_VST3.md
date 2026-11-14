@@ -158,14 +158,25 @@ it is used when no flash file is set.)
   follow (UTILITY twice, then F1 one step clockwise). A VST3 or AU plug-in gets no MIDI clock from the host by
   itself, so without this box ticked the RS7000 does not follow the host's play and stop. Works in Cubase and
   Maschine 3 (the owner's hosts).
-* **CPU speed (Setup: 1x, 2x, 4x; 1x by default):** how fast the emulated SH-3 runs. 1x is the RS7000's own
-  speed. Changing styles while playing stalls the sequencer while the OS sets up every track's voice, as on the
+* **CPU speed (Setup: 1x, 2x, 4x; 4x by default since 2026-11-14):** how fast the emulated SH-3 runs. 1x is the
+  RS7000's own speed; 4x with the two options below gives the tightest notes (0.14 ms RMS, 1.2 ms at most with 16
+  tracks playing, `docs/TIMING.md`) for less host CPU than plain 1x. Projects saved with another speed keep it. Changing styles while playing stalls the sequencer while the OS sets up every track's voice, as on the
   hardware, so the new style's first notes come late; 2x and 4x give the OS more time per millisecond, while timers,
   MIDI, the sound chip and the card keep real time. Measured with two of the owner's styles (140 and 120 BPM, six
   changes, against a 16x reference): the new style's first notes came up to 24-29 ms late at 1x, 15-18 ms at 2x and
   7-8 ms at 4x; about 7 ms is the OS's own scheduling and does not shrink further (8x gained nothing). Host cost while
   playing, one core: about 11 % at 1x, 15 % at 2x, 23 % at 4x (2026-11-13). Takes effect at once; saved with the
   project.
+* **Lower CPU use (Setup, on by default):** the OS keeps its CPU busy even when it has nothing to do (its idle task
+  keeps waking the sequencer). With this on, the time between interrupts in which nothing new can happen is skipped
+  instead of run (`docs/IDLE.md`): about half of the emulated CPU's instructions while a pattern plays, about 19 % less
+  host time with the JIT. The notes come at the same time measured from the MIDI clock. Takes effect at once; saved
+  with the project.
+* **Tighter timing (Setup, on by default):** between MIDI clocks the OS wakes its sequencer only when nothing else
+  is running, so a display redraw can hold notes back by up to about 3 ms, as on the unit. With this on, every
+  sequencer tick wakes it (`docs/TIMING.md`). Measured against a straight grid, drums alone at 1x: RMS 0.28 -> 0.23 ms,
+  largest deviation 2.9 -> 1.7 ms (the unit: 0.25 / 2.7 ms). With all 16 tracks playing, 2x gives 0.23 / 1.7 ms and 4x
+  0.14 / 1.2 ms. No extra host CPU. Takes effect at once; saved with the project.
 * **Saving:** the project keeps the whole machine: the CPU and its peripherals, the SDRAM (the patterns you are
   working on), the battery SRAM, the sample memory with its samples, the SWP30's voices and effects, the LCD and the
   panel. Opening the project goes on exactly where it was saved, with no boot and no load from the card (a test
@@ -267,8 +278,8 @@ SDRAM, SRAM and the state saved after both runs (Linux, `machine_state_test`); t
 second instance plays the first one's next 4 s identically; the project is 6.5 MB. The MASTER EFFECT knobs turned to
 170 come back at 170 on the reopened panel, also when the editor is open while the project restores
 (`RS7007_MFX_PROJECT_TEST`; before the fix the panel showed them at 0 although the machine had them). Setup's CPU
-speed menu starts at 1x, and 4x picked in it reaches the processor and is saved and restored with the project
-(`RS7007_SPEED_TEST=4`). A project saved
+speed menu starts at 4x, and the speed picked in it reaches the processor and is saved and restored with the project
+(`RS7007_SPEED_TEST=2`). A project saved
 with the Piano Roll on opens it on the first EDIT (`RS7007_PROLL_PRESET`; before the fix the item was ticked but the
 machine had not been told, when the editor opened while the machine was still booting), also when the host makes a
 second editor before it deletes the first (`RS7007_TWO_EDITORS`; deleting the first used to turn the Piano Roll off).

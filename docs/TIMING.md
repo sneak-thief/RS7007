@@ -117,6 +117,61 @@ The remaining rare peaks are the host not running the scheduler's thread on time
 desktop with free cores they should be rarer. The audio-paced mapping also drifts by about 1 ms over a minute. That is
 a slowly moving latency, not note-to-note jitter: consecutive bytes move by 0.04 ms RMS.
 
+## Against the reference, the reference's way (2026-11-14)
+
+The reference figures are deviations from a straight grid, so the same was measured here: every voice key-on (from
+`RS7000_SWP_RECORD`) whose note sits on the 1/16 grid, against one straight line fitted to all of them, over 60 s of
+the AUTOLD pattern at 140 BPM. "First note" takes only the earliest key-on of each 1/16 step, which is what a
+one-sound test pattern measures. The reference's pattern is not known; the drums alone (the other 15 tracks muted)
+are the closer of the two tests.
+
+| Setup | Drums alone: first note RMS / max | All 16 tracks: first note RMS / max |
+|---|---|---|
+| reference (Don Solaris) | 0.25 / 2.7 ms | |
+| 1x | 0.30 / 3.6 ms | 0.57 / 5.3 ms |
+| 1x, idle skip | 0.28 / 2.9 ms | 0.52 / 5.0 ms |
+| 1x, idle skip, tick wake | **0.23 / 1.7 ms** | 0.47 / 3.4 ms |
+| 2x, idle skip | 0.19 / 1.9 ms | 0.28 / 2.4 ms |
+| 2x, idle skip, tick wake | 0.13 / 1.0 ms | **0.23 / 1.7 ms** |
+| 4x, idle skip | 0.16 / 1.9 ms | 0.23 / 2.5 ms |
+| 4x, idle skip, tick wake | 0.10 / 1.0 ms | 0.14 / 1.2 ms |
+
+The plug-in's defaults are the last row (4x, idle skip, tick wake). On a comparable pattern the emulator at 1x is where the unit is (0.28-0.30 / 2.9-3.6 ms against 0.25 / 2.7 ms).
+MIDI OUT measured the same way is 0.7 ms RMS for the drums and 1.8 ms for all tracks at any CPU speed, 16x
+included: that is notes queueing at 31250 baud, not the CPU.
+
+### The sequencer's wake-up: where the largest deviations come from
+
+* `def_inh` at boot shows the sequencer's timer handler: vector 0x420 (TMU1), `0x8C0E058C`. It runs once per
+  sequencer tick (480 per quarter note). Disassembled from RAM: on every 20th tick, a MIDI clock, it sends F8 and
+  calls `wup_tsk(11)`, the sequencer task. On the other 19 it only counts.
+* Between MIDI clocks the sequencer task is therefore woken only by the idle task's loop (`docs/IDLE.md`), or by its
+  own one-tick time-out (`tslp_tsk(1)`, the kernel tick is 2 ms).
+* The idle task runs only when nothing else can. A PC trace of the worst note (3.6 ms late): for 2.5 ms the CPU was in
+  the LCD's redraw (`0x8C0375xx`, `0x8C0378xx`: tasks below the sequencer but above idle), the sound chip untouched;
+  then the sequencer ran and keyed the voices.
+* So a note can be held back by up to about a kernel tick plus its own set-up whenever the display is being redrawn
+  as its tick comes. That bound is the reference's 2.7 ms.
+
+**Tick wake** (`MachineConfig::tick_wake`, `rs7000_boot --tick-wake`, the plug-in's "Tighter timing"): the 19 quiet
+ticks take the 20th's path through the handler, so every tick wakes the sequencer task and it preempts the redraw.
+This changes what the OS does, so it is an option: on by default in the plug-in and the iPad app, off in
+`rs7000_boot`. The largest deviation falls from 2.9 to 1.7 ms (drums) and from 5.0 to 3.4 ms (all tracks); what is
+left is the sound driver's own work per note, which only the CPU speed shortens. Style changes are as before (the
+new style's first notes 26 ms late at 1x, 12 ms at 2x, 5 ms at 4x on MIDI OUT).
+
+### Two things that make the real unit slower than the emulator, not faster
+
+* **The LCD's busy flag never reads busy here** (`Sed1335Config::busy_ns = 0`). The OS waits for status bit 6 to clear
+  before every byte it writes. On the real controller that bit follows the line scan (from memory of the datasheet:
+  set during the display part of each line, about 41 of 100 character times with the OS's SYSTEM SET), so a redraw
+  takes longer on the unit.
+* **The cache is on in write-through mode** (the firmware leaves CCR = 0x03; FRQCR = 0x0192, MCR = 0x4204, WCR2 =
+  0xBAD5). Every store to RAM and every cache fill goes over the SDRAM bus, which runs at half the CPU's 80 MHz if
+  FRQCR is read correctly. The emulator's flat 2 cycles per instruction is then not obviously too slow.
+
+Neither is modelled; both would add jitter, not remove it.
+
 ## The MIDI OUT scheduler (`include/rs7000lcd/midi_scheduler.hpp`)
 
 In a live run (an audio device, `--realtime`, or the page's sound) every byte for a host MIDI port gets a due time:
@@ -158,7 +213,8 @@ synth. Messages without `m` (older emulators) are sent at once as before. `RS700
 ## Not done / open
 
 * **The CPU's speed** (above): the one emulator parameter that changes switch latency. Comparing a measured switch on
-  the unit with `timing_profile.py` would calibrate it.
+  the unit with `timing_profile.py` would calibrate it. The grid test above on the unit, with a known pattern, would
+  too.
 * **The native window has no MIDI path of its own.** It uses the host ports, scheduled as above.
 * **Audio onset.** A key-on is exact to the sample: the SWP30 port catches up before every register write. The audio
   path was not profiled further.

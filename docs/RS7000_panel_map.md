@@ -318,3 +318,10 @@ PTH3 (`0xA400012E` bit 3) and PTH4 (bit 4) are the two pad triggers. Each hit se
 - Physical panel positions of the knobs, LEDs and keys beyond the MODE/keypad area and the encoder connector CN1; the other panel connectors are not yet seen.
 - Which strobe line each g = 6..9 LED with bit >= 8 uses (the emulator does not need it: it decodes the words, not the lines). There are no LED groups 12..15 (see the g+6 note in section 2).
 - The order of the four MASTER EFFECT knobs, switch codes 0x32/0x33/0x47/0x59, and the foot-switch input. More panel photos would settle the rest.
+- **The FOOT SW jack (2026-11-14, OS V1.22 in the emulator, not modelled yet):** the OS reads PTG1..0 (`0xA400012C`,
+  two separate reads) about nine times a second. Changing either pin changes one byte each (`0x8C520945` for PTG0,
+  `0x8C520944` for PTG1) and their sum at `0x8C520948`, and queues a message for the sound task; PTH5 changes nothing.
+  So PTG1..0 is very likely the jack (a TRS jack would give two contacts). But no level, press or release tried (all
+  sixteen idle / pressed combinations, presses of 0.3 to 1.5 s, held and released twice) made the sequencer start
+  with UTILITY FOOT SWITCH = SEQ START, or sent CC 64 with SUSTAIN. Wiring it needs the jack's schematic (which pins,
+  pulled which way) or a trace of what the OS does with that message.

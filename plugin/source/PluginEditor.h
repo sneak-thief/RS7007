@@ -38,6 +38,8 @@ private:
     juce::ComboBox out_ports;
     juce::Label speed_label{{}, "CPU speed"};
     juce::ComboBox speed;
+    juce::ToggleButton idle{"Lower CPU use (skip the OS's idle time between interrupts)"};
+    juce::ToggleButton tight{"Tighter timing (wake the sequencer on every tick)"};
     juce::TextButton apply{"Apply and boot"}, restart{"Cold boot"}, card_now{"Write back now"}, close{"Close"};
     juce::Label status, note;
     std::unique_ptr<juce::FileChooser> chooser;

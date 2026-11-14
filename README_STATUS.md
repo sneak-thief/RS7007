@@ -242,6 +242,26 @@ L = a week or more.
   ported on top of the RS7000 filter changes (`third_party/s-mu2000/README.md`, change 17). On the RS7000 the OS
   writes the glide codes too, so that each cutoff change arrives in about 0.1-1 ms; the AUTOLD pattern changes by
   -39 dB rms. Not yet compared with a recording of the unit.
+- [x] **Filter and volume glides, 2026-11-14** (`docs/GLIDES.md`, SWP30 core change 18): the OS reads where each
+  voice's cutoff and volume glides are (SWP30 internal ports 1-3, which read 0) and picks the glide rate from the
+  distance, from two tables in its flash (`0x30FABC`, `0x30FCBC`, found by matching the codes it chose). The ports
+  now answer, and the voice volume glides too (slot 05 bits 8-11; the rate per code is inferred). Cutoff changes now
+  take about 10 ms, as the OS's table intends, instead of 0.1-1 ms. Not yet compared with a recording of the unit.
+- [x] **Idle fast-forward, 2026-11-14** (`docs/IDLE.md`): the OS's idle task keeps waking the sequencer task, about
+  7,300 rounds a second while playing, mostly kernel code. Rounds after which no interrupt has come are skipped: 52 %
+  of the instructions; 19 % less host time with the JIT, nearly twice as fast interpreted. Notes at the same time from
+  the MIDI clock. On in the plug-in (Setup, "Lower CPU use") and the iPad app; `rs7000_boot --idle-skip`.
+- [x] **Sequencer timing audit, 2026-11-14** (`docs/TIMING.md`): measured the reference's way (key-ons against a
+  straight grid), the drums alone at 1x give RMS 0.28-0.30 ms, largest 2.9-3.6 ms, against the unit's 0.25 / 2.7 ms.
+  The largest deviations are notes held back by the LCD's redraw: between MIDI clocks only the idle loop wakes the
+  sequencer task. New option **tick wake** (every sequencer tick wakes it; the plug-in's "Tighter timing", on by
+  default; `rs7000_boot --tick-wake`): 0.23 / 1.7 ms at 1x, 0.23 / 1.7 ms with all 16 tracks at 2x.
+  **The plug-in's defaults are now 4x CPU speed, Lower CPU use and Tighter timing:** 0.14 / 1.2 ms with all 16
+  tracks, for less host CPU than 1x alone. The iPad app (interpreted) stays at 1x with both options on.
+- [ ] **Tried and dropped, 2026-11-14:** running the sequencer task above the sound driver (priority 3 or 2 instead of
+  4, set at `cre_tsk`) to shorten the style-change stall. Playback broke: 211 of 906 note-ons were sent.
+- [ ] **FOOT SW jack:** PTG1..0 is read and changes the OS's state, but no foot switch function could be triggered
+  yet (`docs/RS7000_panel_map.md`, section 7). Not wired.
 - [x] **Plug-in 0.9.1, 2026-11-14** (README_VST3.md): **CPU speed** in Setup (1x by default, 2x, 4x; saved with the
   project): the emulated CPU runs faster while timers, MIDI and the SWP30 keep real time, so the sequencer's stall on a
   style change shrinks (at 4x to about 7 ms, the OS's own scheduling floor). **CLAP** beside the VST3 on Linux

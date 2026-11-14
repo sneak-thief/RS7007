@@ -65,6 +65,8 @@ bool Engine::init(std::vector<uint8_t> flash, std::vector<uint8_t> style, std::v
     cfg.wave = std::move(wave);
     cfg.sram = std::move(sram);
     cfg.card_folder = card_folder;
+    cfg.idle_skip = true;            // interpreted here: the idle fast-forward about halves the CPU time (docs/IDLE.md)
+    cfg.tick_wake = true;            // the sequencer is woken on every tick: tighter notes (docs/TIMING.md)
     m.card_folder = card_folder;
     cfg.swp_thread = false;                                 // one thread: the only configuration that met every deadline
     if (!m.machine.init(cfg, err)) return false;

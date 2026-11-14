@@ -78,6 +78,28 @@ constexpr uint32_t kDelayLoop = 0x8C183B32u;   // the loop head: r6 = counter at
 const uint8_t kDelayLit[] = {0xb4,0x00,0x06,0x1e,0x00,0x01,0x00,0x00};
 constexpr uint32_t kDelayLitAt = 0x8C183BB4u;
 
+// RAM 0x8C0E04F0..0x8C0E0511: the idle task's loop (task 5, entry 0x8C0E04EA, priority 11, the lowest; traced with
+// cre_tsk).  wup_tsk(11) wakes the sequencer task (TRAPA #31, r0 = -39, r4 = 11); then, if the byte at 0x8C527BE4 is
+// set, it clears it and sets bit 1 of event flag 2 (unless the byte at 0x8C52652A is 3); and round again.
+const uint8_t kIdleCode[] = {
+    0xe4,0x0b,0xe0,0xd9,0xc3,0x1f,0x62,0x10,0x22,0x28,0x89,0xf9,0x21,0xd0,0x60,0xc0,0x60,0x0c,0x88,0x03,0x89,0xf4,0xe5,0x01,
+    0xe4,0x02,0xe0,0xd0,0xc3,0x1f,0xaf,0xef,0x00,0x09};
+constexpr uint32_t kIdleLoop = 0x8C0E04F0u;
+const uint8_t kIdleLit[] = {0x8c,0x52,0x65,0x2a,0x8c,0x52,0x7b,0xe4};
+constexpr uint32_t kIdleLitAt = 0x8C0E0584u;
+constexpr uint32_t kIdleFlag = 0x8C527BE4u;
+
+// RAM 0x8C0E0622..0x8C0E065D: two paths of the sequencer's timer interrupt handler (TMU1, vector 0x420, handler
+// 0x8C0E058C as def_inh installs it), internal sync, the transport running.  It runs once per sequencer tick (480 per
+// quarter note).  On every 20th tick (a MIDI clock) it comes through 0x8C0E0622: tick count + 1, clock count + 1 and
+// wup_tsk(11), the sequencer task (TRAPA #31, r0 = -39, r4 = 11).  On the other 19 it comes through 0x8C0E064A: the
+// same two counts, and no wake-up.  Both then add 1 to the timer count and leave.
+const uint8_t kSeqTickCode[] = {
+    0xe4,0x0b,0x61,0xe0,0xe0,0xd9,0x71,0x01,0x2e,0x10,0x63,0xc2,0x73,0x01,0x2c,0x32,0xc3,0x1f,0x62,0xd2,0x72,0x01,0xa0,0x72,
+    0x2d,0x22,0x61,0xe0,0x61,0x1c,0x31,0x63,0x89,0x6d,0x61,0xb1,0x21,0x18,0x89,0x05,0x60,0xe0,0x70,0x01,0x2e,0x00,0x62,0xc2,
+    0x72,0x01,0x2c,0x22,0x63,0xd2,0x73,0x01,0xa0,0x61,0x2d,0x32};
+constexpr uint32_t kTickWakePath = 0x8C0E0622u, kTickQuietPath = 0x8C0E064Au;
+
 constexpr uint32_t kEccBase = 0x8C12F8CCu;
 const uint8_t kEccLit[] = {0x00,0x80,0x01,0x00};
 constexpr uint32_t kEccLitAt = 0x8C12FA14u;
@@ -92,6 +114,16 @@ inline uint32_t sx8(uint32_t v) { return uint32_t(int32_t(int8_t(v))); }
 inline uint32_t sx16(uint32_t v) { return uint32_t(int32_t(int16_t(v))); }
 
 }  // namespace
+
+void FastIo::install_idle(Sh3Cpu& cpu, Sh3Bus& b) {
+    bus = &b;
+    cpu.add_native(kIdleLoop, [this](Sh3Cpu& c) { return idle_wait(c); });
+}
+
+void FastIo::install_tick_wake(Sh3Cpu& cpu, Sh3Bus& b) {
+    bus = &b;
+    cpu.add_native(kTickQuietPath, [this](Sh3Cpu& c) { return tick_wake(c); });
+}
 
 bool FastIo::code_is(uint32_t ram, const uint8_t* bytes, uint32_t n) const {
     if (((ram & 0xFFFu) + n) > 0x1000u) return false;
@@ -334,6 +366,43 @@ bool FastIo::delay_wait(Sh3Cpu& c) {
     if (head == now) return false;
     c.stall(head - now);
     ++stats_.delay_skips;
+    return true;
+}
+
+// The idle task runs only when every other task waits, and all it does is wake the sequencer task, which runs one
+// pass (and sets event flag 9 for the sound driver) and sleeps again: about 7,300 rounds a second while a pattern
+// plays, most of the CPU's time, nearly all in the kernel.  What wakes the other tasks for real is an interrupt (the
+// timers, MIDI, SCSI, the panel), so once a round has run with no interrupt since the one before, the next round
+// would find nothing new either.  Then the clock moves to the end of this run(), where the harness raises the next
+// peripheral event, and the loop head is looked at again from there.  After any interrupt one round runs for real,
+// so every interrupt still gets its sequencer pass at once.  Not bit-exact (the passes in between are not run), so it
+// is an option (MachineConfig::idle_skip, Machine::set_idle_skip; rs7000_boot --idle-skip).
+bool FastIo::idle_wait(Sh3Cpu& c) {
+    if (!idle_on) return false;
+    if (!code_is(kIdleLoop, kIdleCode, sizeof kIdleCode) || !code_is(kIdleLitAt, kIdleLit, sizeof kIdleLit)) {
+        ++stats_.declined;
+        return false;
+    }
+    const uint64_t taken = c.interrupts_taken();
+    if (taken != idle_seen_) { idle_seen_ = taken; return false; }   // an interrupt since: one round for real
+    if (bus->read8(kIdleFlag) != 0) return false;                     // a display request: the round handles it
+    const uint64_t now = c.instructions(), end = c.run_end();
+    if (end <= now) return false;
+    c.stall(end - now);
+    ++stats_.idle_skips;
+    stats_.idle_insns += end - now;
+    return true;                                                       // the pc stays on the loop head
+}
+
+// Between MIDI clocks nothing wakes the sequencer task but the idle task's loop (and its own one-tick time-out), so a
+// lower task that keeps the CPU (the LCD's redraw, mostly) holds the next notes back until it lets go or the kernel's
+// tick comes: up to about 3 ms (docs/TIMING.md).  Here the 19 quiet ticks take the 20th's path: the same two counts,
+// and the wake-up.  A wake-up for a task that is not asleep is only counted by the kernel, as the idle loop's are.
+bool FastIo::tick_wake(Sh3Cpu& c) {
+    if (!tick_wake_on) return false;
+    if (!code_is(kTickWakePath, kSeqTickCode, sizeof kSeqTickCode)) { ++stats_.declined; return false; }
+    c.state().pc = kTickWakePath;
+    ++stats_.tick_wakes;
     return true;
 }
 

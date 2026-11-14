@@ -32,6 +32,8 @@ struct MachineConfig {
     bool jit = true;                     // ignored where there is no JIT (iOS)
     bool swp_thread = false;             // render the SWP30 on a worker thread (bit-identical; see Swp30Port)
     bool fast_io = true;                 // native card / wave-memory loops and the delay fast-forward (src/fast_io.cpp)
+    bool idle_skip = false;              // the idle fast-forward: skip the OS's idle rounds between interrupts (docs/IDLE.md)
+    bool tick_wake = false;              // wake the sequencer task on every sequencer tick (docs/TIMING.md): tighter notes
     std::string card_folder;             // a SmartMedia card built from this host folder, in the slot from reset (optional)
     int card_mb = 64;
     double battery_volts = 3.1;
@@ -78,7 +80,13 @@ public:
     // instruction count, as before.  cpu_instructions(): the instructions the CPU has run.
     uint64_t instructions() const;
     uint64_t cpu_instructions() const;
+    uint64_t idle_skipped() const;       // CPU instruction slots the idle fast-forward skipped (idle_skip)
     unsigned cpu_speed() const;
+    // The idle fast-forward (MachineConfig::idle_skip) on or off while running.
+    void set_idle_skip(bool on);
+    void set_tick_wake(bool on);         // MachineConfig::tick_wake on or off while running
+    bool tick_wake() const;
+    bool idle_skip() const;
     void set_cpu_speed(unsigned speed);  // 1..4; takes effect at once, time stays continuous
     uint64_t frames_rendered() const { return frames_; }
     // Storage traffic so far, in bytes: card pages (512 each), SCSI bytes and wave-memory words (2 each).  A host

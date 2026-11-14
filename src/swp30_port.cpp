@@ -562,7 +562,8 @@ void Swp30Port::state(rs7000lcd::StateIO& s) {
     flush_frames();
     s.tag("swp30");
     auto& im = *impl_;
-    constexpr uint32_t kChipStateVersion = 17;           // the newest swp30_device::state layout (17: the filter glides)
+    constexpr uint32_t kChipStateVersion = 18;           // the newest swp30_device::state layout (17: the filter glides,
+                                                         // 18: the volume glide)
     std::vector<uint8_t> chip;
     if (s.writing()) {
         state_io w(chip);
@@ -572,7 +573,7 @@ void Swp30Port::state(rs7000lcd::StateIO& s) {
     s.vec(chip);
     if (s.reading() && s.ok()) {
         state_io r(chip.data(), chip.size());
-        r.set_version(kChipStateVersion);
+        r.set_version(load_chip_version);
         im.chip.state(r);
         if (!r.ok()) { s.fail("SWP30: " + r.error()); return; }
     }

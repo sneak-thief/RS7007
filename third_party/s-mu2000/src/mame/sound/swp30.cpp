@@ -1690,9 +1690,9 @@ u16 swp30_device::envelope_step(s32 speed, u32 sample_counter)
 	return envelope_block::level_step(speed, sample_counter);
 }
 
-u16 swp30_device::envelope_block::step(u32 sample_counter)
+u16 swp30_device::envelope_block::step(u32 sample_counter, u16 glo)
 {
-	u16 result = m_envelope_level + ((m_release_glo & 0xff) << 6);
+	u16 result = m_envelope_level + glo;
 	switch(m_envelope_mode) {
 	case ATTACK: {
 		s32 level = m_envelope_level - level_step((m_attack >> 8) + ((m_envelope_level >> 9) << 2), sample_counter);
@@ -1702,7 +1702,7 @@ u16 swp30_device::envelope_block::step(u32 sample_counter)
 		}
 		m_envelope_level = level;
 		if((m_attack & 0xff) == 0)
-			result = (m_release_glo & 0xff) << 6;
+			result = glo;
 		break;
 	}
 
@@ -2013,7 +2013,7 @@ void swp30_device::awm2_step(std::array<s32, 0x40> &samples_per_chan)
 		m_filter[chan].set_lfo_offset(lfo.get_filter(m_peg_rate[chan] & 0x7f));
 		s32 sample2 = m_filter[chan].step(sample1, m_filter_cur[chan], m_filter2_cur[chan]);
 		s32 sample3 = m_iir1[chan].step(sample2);
-		s32 sample4 = volume_apply(m_envelope[chan].step(m_meg->m_sample_counter) + lfo.get_amplitude(), sample3);
+		s32 sample4 = volume_apply(m_envelope[chan].step(m_meg->m_sample_counter, glide_volume(chan)) + lfo.get_amplitude(), sample3);
 
 		if(m_dbg_dac && chan == m_dbg_chan &&
 		   m_meg->m_sample_counter >= m_dbg_dac_from &&
@@ -2138,6 +2138,7 @@ void swp30_device::reset()
 	m_peg_cur.fill(0);
 	m_filter_cur.fill(0);
 	m_filter2_cur.fill(0);
+	m_glo_cur.fill(0);
 	m_peg_reached.fill(0);
 	for(auto &f : m_filter)
 		f.clear();
@@ -2417,6 +2418,7 @@ void swp30_device::keyon_w(u16)
 			m_filter   [chan].keyon(m_filter_cur[chan], m_filter2_cur[chan]);
 			m_iir1     [chan].keyon();
 			m_envelope [chan].keyon();
+			m_glo_cur  [chan] = u32(m_envelope[chan].m_release_glo & 0xff) << 14;
 			m_lfo      [chan].keyon(*this);
 			// S-MU2000: ピッチ EG はキーオン前に書かれた初めのレベルから始める
 			m_peg_cur[chan] = s32(util::sext(u32(m_pitch_offset[chan] & 0x3fff), 14));
@@ -3023,6 +3025,28 @@ void swp30_device::lfo_amplitude_w(offs_t offset, u16 data)
 	m_lfo[offset >> 6].amplitude_w(data);
 }
 
+// RS7000: the global volume (slot 09's low byte, 4.4 attenuation) glides to a newly written value instead of jumping,
+// at the rate in slot 05's bits 8..11.  Seen from the OS (V1.22, traced in the emulator, docs/GLIDES.md in RS7007):
+// before each volume change it reads where the volume is now (internal port 1, below) and picks the code from the
+// distance to the new value, from a table in its flash; code 0 is never written.  The rate per code is inferred, not
+// measured: 2^(code-8) of the 14-bit attenuation per sample makes every distance in that table arrive in about
+// 5-9 ms, as the filter glides' table arrives in about 7-12 ms with their measured rate.  Code 0 (never written by the
+// RS7000; what the MU2000 writes is not known) keeps the old jump.
+u16 swp30_device::glide_volume(int chan)
+{
+	const u32 target = u32(m_envelope[chan].m_release_glo & 0xff) << 14;
+	u32 &cur = m_glo_cur[chan];
+	if(cur != target) {
+		const u32 code = (m_lfo[chan].m_r_amplitude >> 8) & 0xf;
+		const u32 r = code ? 1u << code : 0xffffffff;
+		if(cur < target)
+			cur = target - cur <= r ? target : cur + r;
+		else
+			cur = cur - target <= r ? target : cur - r;
+	}
+	return u16(cur >> 8);
+}
+
 u16 swp30_device::internal_adr_r()
 {
 	return m_internal_adr;
@@ -3056,6 +3080,26 @@ u16 swp30_device::internal_r()
 
 	case 6:
 		return 0x8000;
+
+	case 1:
+		// RS7000: where the global volume's glide is now, in the low 14 bits (4.10 attenuation, as port 0's envelope
+		// level).  Traced: the OS compares bits 6..13 with the new volume to pick the glide code.  Bit 15 is not known.
+		return u16(m_glo_cur[chan] >> 8) & 0x3fff;
+
+	case 2: case 3: {
+		// RS7000: where filter 1's (port 2) / filter 2's (port 3) cutoff glide is now, inverted: (0x7ff - cutoff) in
+		// the top 11 of 14 bits, the fraction below.  Traced: the OS takes 2047 - (value >> 3) as the cutoff and picks
+		// the glide code from the distance to the new one.  (Until this was answered it read 0, a cutoff of 2047, so
+		// every change picked a code for a far bigger distance and arrived almost at once.)
+		u32 cur = 0;
+		if((m_internal_adr >> 8) == 2)
+			cur = m_filter_cur[chan];
+		else
+			cur = m_filter2_cur[chan] < 0 ? 0 : u32(m_filter2_cur[chan]);
+		if(cur > 0x7ffffff)
+			cur = 0x7ffffff;
+		return u16((0x7ffffff - cur) >> 13) & 0x3fff;
+	}
 	}
 
 	logerror("internal_r port %x channel %02x sample %d\n", m_internal_adr >> 8, m_internal_adr & 0x1f, m_meg->m_sample_counter);
@@ -5035,5 +5079,12 @@ void swp30_device::state(state_io &s)
 	} else if(!s.writing()) {
 		for(int i = 0; i < 0x40; i++)
 			m_filter2_cur[i] = filter_block::filter_2_target(m_filter[i].m_filter_2_a);
+	}
+	// RS7000: from version 18, the gliding global volumes (older states: on the written values)
+	if(s.version() >= 18) {
+		s.stdarr(m_glo_cur);
+	} else if(!s.writing()) {
+		for(int i = 0; i < 0x40; i++)
+			m_glo_cur[i] = u32(m_envelope[i].m_release_glo & 0xff) << 14;
 	}
 }
