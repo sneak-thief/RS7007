@@ -77,17 +77,22 @@ jobs:
   linux:
     if: github.event_name != 'workflow_dispatch' || inputs.linux
     runs-on: ubuntu-24.04
+    # JUCE links with link-time optimisation: clang's LTO objects need LLVM's archiver and linker (with binutils' ar
+    # and ld the JUCE library's symbols are not found: "undefined reference to juce::String::~String()")
     steps:
       - uses: actions/checkout@v5
-      - name: Install clang and the libraries
+      - name: Install clang, LLVM's linker tools and the libraries
         run: >
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang llvm lld
           libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev
           libfontconfig1-dev
       - name: Configure (JUCE 7.0.12 and clap-juce-extensions are fetched)
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_AR=/usr/bin/llvm-ar -DCMAKE_RANLIB=/usr/bin/llvm-ranlib
+          -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld
+          -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
       - name: Build
         run: cmake --build build -j4 --target RS7007_VST3 RS7007_CLAP
       - name: Package

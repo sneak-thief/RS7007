@@ -8,12 +8,14 @@ from @REF@ of:
 
 Build them with:
 
-  cmake -S . -B build-linux -G Ninja -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON -DCMAKE_BUILD_TYPE=Release
+  cmake -S . -B build-linux -G Ninja -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_AR=/usr/bin/llvm-ar \
+        -DCMAKE_RANLIB=/usr/bin/llvm-ranlib -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld
   cmake --build build-linux --target RS7007_CLAP RS7007_VST3
 
 with JUCE 7.0.12 (https://github.com/juce-framework/JUCE/tree/7.0.12) and clap-juce-extensions commit
 7adee3a1bd4684d4caa5601100e364abccff4b4d (https://github.com/free-audio/clap-juce-extensions, with its CLAP 1.2.7
-and clap-helpers submodules), both fetched by the build, on Ubuntu 24.04 with clang. See README_VST3.md.
+and clap-helpers submodules), both fetched by the build, on Ubuntu 24.04 with clang 18 and lld. See README_VST3.md.
 
 Because these binaries link JUCE (and the VST3 one the Steinberg VST3 SDK) under the GNU GPLv3, you may copy, change
 and pass them on under the terms of the GPLv3 (licenses/GPL-3.0.txt).

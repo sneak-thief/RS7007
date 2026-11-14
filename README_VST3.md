@@ -106,6 +106,11 @@ cmake --build build-linux --target RS7007_CLAP RS7007_VST3
 # -> build-linux/plugin/RS7007_artefacts/Release/CLAP/RS7007.clap and .../VST3/RS7007.vst3
 ```
 
+With clang, JUCE's link-time optimisation needs LLVM's archiver and linker (`sudo apt install clang llvm lld`, then add
+`-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_AR=/usr/bin/llvm-ar -DCMAKE_RANLIB=/usr/bin/llvm-ranlib
+-DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld`); with binutils' `ar` and `ld` alone the link fails with undefined
+references to JUCE (`juce::String::~String()` and so on). GCC needs nothing extra. The GitHub workflow uses clang.
+
 **Installing:** copy `RS7007.clap` to `~/.clap/` (or `/usr/lib/clap/` for everyone) and the `RS7007.vst3` folder to
 `~/.vst3/` (or `/usr/lib/vst3/`), then let the host rescan (Bitwig, Reaper, Ardour, Qtractor and others load CLAP).
 The CLAP shows as an instrument (features: instrument, synthesizer, sampler, stereo) with one stereo output, a MIDI
