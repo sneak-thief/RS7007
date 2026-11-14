@@ -40,7 +40,9 @@ build at the same time; a run takes roughly 20-30 minutes.
 JUCE 7.0.12 is fetched with git at configure time (`-DRS7007_JUCE_DIR=...` uses a checkout instead). JUCE 8 does not build
 with Ubuntu's MinGW-w64 (its Direct2D renderer needs newer Windows headers than MinGW ships; llvm-mingw or MSVC have
 them); the plug-in's code is plain CMake and works with either toolchain. JUCE's big source files take about 1.5 GB of
-memory each to compile, so keep `-j` modest. The `.vst3` is one DLL with nothing next to it (the C++ runtime is linked
+memory each to compile, so keep `-j` modest. JUCE first builds its helper tool `juceaide` for the Linux machine
+itself, so the cross-build also needs the Linux X11 and font headers (`sudo apt install mingw-w64 libx11-dev
+libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev`). The `.vst3` is one DLL with nothing next to it (the C++ runtime is linked
 in).
 
 ## macOS (VST3 and AU)

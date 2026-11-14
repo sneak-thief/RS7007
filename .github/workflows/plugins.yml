@@ -23,8 +23,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - name: Install MinGW-w64
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build mingw-w64
+      # JUCE's helper tool juceaide is built for this Linux machine first (at configure time), with juce_gui_basics
+      # and juce_graphics: that needs the X11 and font headers even though the plug-ins are for Windows
+      - name: Install MinGW-w64 (and the Linux headers for juceaide)
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build mingw-w64
+          libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev
       - name: Configure (JUCE 7.0.12 and clap-juce-extensions are fetched)
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON
