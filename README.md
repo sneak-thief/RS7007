@@ -4,6 +4,22 @@
 
 *...aren't READMEs these days boring? Terribly so.* 
 
+## PROJECT DESCRIPTION					  
+RS7007 emulates an RS7000 music production studio. It runs the RS7000 firmware (boot loader, HI7700
+kernel and OS) on an emulated SH-3 CPU alongside models of the RS7000's chips:
+* the SWP30B tone generator;
+* the SED1335 LCD;
+* the front panel;
+* MIDI, the SmartMedia card and SCSI drives;
+* AIEB2 output expander
+* battery SRAM and flash.
+
+The current version compiles for Linux, Ubuntu + WSL2, Windows, macOS (Apple Silicon) and iPad (standalone, VST3, AU & CLAP). Play it from a front panel in your browser, in a window of its own or in the iPad app. The panel is based on the RS7000's.
+
+**No Yamaha code or data is included. You supply your own dumps of the unit's ROMs.**																					 
+> **Status:** project status, findings and the to-do list are in [README_STATUS.md](README_STATUS.md).
+
+
 ## Intro
 I went to turn on my RS7000 recently and it wouldn't boot. Just a blank screen. When I opened it up I spotted 10 leaky 47μF 16V SMD capacitors. As I removed some of them, the PCB underneath was quite damaged. This is unsurprising for gear made in the early 2000's. Check out the wiki entry about the Capacitor Plague. 
 
@@ -11,7 +27,9 @@ Most RS7000's will likely experience the same fate, sooner or later. There were 
 
 Aphex Twin once said in an interview: "rs7000's are dope btw yamaha please release the source code for that ffs you b***tards!" 
 
-So yes, this machine is worthy of archiving.
+Sure, it may just be a rompler, but the powerful and unique sequencer makes this machine worthy of archiving.
+
+The only changes that have been done to the OS were to speed up loading/saving 30x and to speed up the CPU to reduce glitching when changing styles.
 
 ## Research Phase
 
@@ -36,36 +54,18 @@ More time was spent modelling the filter responses and matched many recordings f
  Now comes the even more boring part...
  
 
-## PROJECT DESCRIPTION					  
-RS7007 emulates an RS7000 music production studio. It runs the unit's own firmware (boot loader, HI7700
-kernel and OS) on an emulated SH-3 CPU, together with models of the RS7000's chips:
-* the SWP30B tone generator;
-* the SED1335 LCD;
-* the front panel;
-* MIDI, the SmartMedia card and SCSI drives;
-* battery SRAM and flash.
-
-The current version compiles for Linux, Ubuntu + WSL2, Windows, macOS (Apple Silicon) and iPad. You play it from a front panel in your browser, in a window of its own or in the iPad app, with live sound and MIDI. The panel is drawn
-from the RS7000's, with the project's RS7007 name in place of the model badge (`ui/src/logo_rs7007.svg`).
-
-**No Yamaha code or data is included. You supply your own dumps of the unit's ROMs.**																					 
-> **Status:** project status, findings and the to-do list are in [README_STATUS.md](README_STATUS.md).
-
-![boot sequence](docs/boot_sequence.png)
-
-## Yes, it works. 
+## Yes, it works!
 
 * **Booting:** a cold boot from the reset vector to the main screen, with the real firmware (OS 1.22, kernel 1.10).
-* **Playing:** patterns and styles play through the emulated SWP30B, live to your speakers or to the browser.
-  The filters, LFO, voice EQ and output level are calibrated against recordings of a real RS7000 (`docs/FILTERS.md`).
+* **Playing:** patterns and styles play through the emulated SWP30B. The filters, LFO, voice EQ and output level were calibrated against recordings of a real RS7000 (`docs/FILTERS.md`).
 * **Front panel:** every key, knob, encoder, pad and LED, plus the LCD and the BPM display.
   * You can use it in the browser (`ui/`) or in a native window (`--panel-native`, [README_NATIVE_PANEL.md](README_NATIVE_PANEL.md)).
   * Computer keyboard shortcuts: `docs/PANEL_KEYS.md`.
-  * The knobs follow the OS's values for the current track (`docs/KNOB_SYNC.md`).
+  * The knobs mirror the OS's values for the current track (`docs/KNOB_SYNC.md`).
     
  <img src="images/RS7007-keyboard-shortcuts.jpg" alt="RS7007 Keyboard shortcuts">
    
-* **MIDI IN, OUT A and OUT B** connect to your computer's MIDI ports or the browser's Web MIDI.
+* **MIDI IN, OUT A and OUT B** connect to your computer's MIDI ports or the browser's Web MIDI. 
   * Live MIDI OUT is scheduled to keep steady timing (`docs/TIMING.md`).
   * Knob CCs, with optional soft takeover: [README_MIDI.md](README_MIDI.md).
 * **Storage:**
@@ -75,17 +75,16 @@ from the RS7000's, with the project's RS7007 name in place of the model badge (`
 * **Sampling** works: from the SAMPLING INPUT, fed from a sound card, another program, a WAV file or a test tone (`--audio-in`, `docs/AUDIO_INPUT.md`), and by resampling the stereo output.
 * **The AIEB2 I/O board:** its assignable and digital outputs.
 * **Extras:**
-  * a Piano Roll editor for the current track, in the browser panel, the native window and the VST3 plug-in (`docs/PIANO_ROLL.md`);
+  * a Piano Roll editor for the current track (`docs/PIANO_ROLL.md`);
   * a true-peak limiter on the live output (`docs/LIMITER.md`);
-  * fast LOAD and SAVE (`docs/FAST_IO.md`).
+  * fast LOAD and SAVE (`docs/FAST_IO.md`) ...because waiting 9 minutes to load 64mb sucks.
 * **Speed:** the SH-3 runs as compiled x86-64 or arm64 code, interrupt handling and the C library's division included,
   and the tone generator renders on a second core (`docs/SH3_JIT.md`, `docs/SWP30_THREAD.md`). On iPad it is
   interpreted (iPadOS allows no JIT).
-* **Builds** on Linux, natively on Windows ([README_WINDOWS.md](README_WINDOWS.md)), on macOS, and as an **iPad app**
-  ([README_IOS.md](README_IOS.md)), contributed by [charlesvestal](https://github.com/charlesvestal) and tested on an
+* **Builds** VST3/AU/CLAP on Linux, natively on Windows ([README_WINDOWS.md](README_WINDOWS.md)), on macOS, and as an **iPad app** ([README_IOS.md](README_IOS.md)), contributed by [charlesvestal](https://github.com/charlesvestal) and tested on an
   iPad: the RS7000 rendered in the iPad's audio callback, the browser panel in a web view, CoreMIDI for MIDI IN.
 
-## What you need
+## Files you need that I'll never provide
 
 * **The firmware:** dumps of IC37 and IC79 (program flash, concatenated into one 4 MB file, called `real.bin` below)
   and IC93 (the style ROM).
@@ -107,9 +106,9 @@ ctest --test-dir build              # 21 test programs
 
 Windows: see [README_WINDOWS.md](README_WINDOWS.md) (MinGW-w64 cross-build from WSL, or MSYS2).
 iPad: see [README_IOS.md](README_IOS.md) (Xcode, from `ios/app`).
-Plug-in (Windows VST3; macOS VST3 and AU): see [README_VST3.md](README_VST3.md) (JUCE; MinGW-w64 from WSL, Xcode or GitHub Actions for macOS).
+Plug-in (Windows VST3; macOS VST3 & AU, Linux VST3 & CLAP): see [README_VST3.md](README_VST3.md) (JUCE; MinGW-w64 from WSL, Xcode or GitHub Actions for macOS).
 
-## Run
+## Runtime commands & options
 
 Make a folder called SmartMedia and put your RS7000 files in it.
 The panel in its own window, with sound, a card folder, and the SRAM kept in a file:
@@ -133,7 +132,7 @@ The same with the browser panel: replace `--panel-native` with
 
 ### Sound
 
-| Option | What it does |
+| Option | Description |
 |---|---|
 | `--audio pulse` / `pulse:SINK` | PulseAudio or PipeWire, loaded at run time (`libpulse0`). Also works in WSL2 through WSLg. |
 | `--audio wasapi` / `wasapi:NAME` | Windows build: the default device, or the first whose name contains NAME. |
@@ -178,7 +177,7 @@ The same with the browser panel: replace `--panel-native` with
 * **Files and scripts:** `--midi-in F` and `--midi-out-a F` / `--midi-out-b F` feed and capture raw bytes.
   `--midi HEX@INSN` sends bytes at a given instruction count.
 
-### Storage
+### File storage
 
 ```
 ./build/smcard new myfolder card.smc --mb 64             # a card image from a folder (also: ls, check, export)
@@ -215,7 +214,7 @@ The same with the browser panel: replace `--panel-native` with
 | `--key-dwell N` | Each key change from the browser panel or the window is shown to the OS for at least N reads of its key column (default 3; 0 = at once). The OS reads one key column a millisecond and needs a state on 3 reads, so quick taps are then never lost |
 | `--swp-thread 0` | Render the SWP30B on the CPU's thread (default: its own thread on 2+ cores; same output either way, `docs/SWP30_THREAD.md`) |
 
-## How it is built
+## How it was built
 
 ```
  SH-3 CPU (interpreter + x86-64 block JIT) ── bus ─┬─ flash IC37/IC79, style ROM IC93, SDRAM, battery SRAM
@@ -244,7 +243,7 @@ The same with the browser panel: replace `--panel-native` with
 | `tests/`, `ui/tests/`, `scripts/` | Unit tests, browser and end-to-end tests, boot and card checks |
 | `docs/` | Findings and design notes, one file per subject |
 
-## Components
+## RS7000 components
 
 ### SH-3 CPU
 
@@ -270,7 +269,7 @@ The same with the browser panel: replace `--panel-native` with
 
 `rs7000swp::Swp30Port` is the chip at `0x14000000` (halfword registers). It wraps the SWP30 core from
 [S-MU2000](https://github.com/tarboh/S-MU2000) (BSD-3-Clause; derived from MAME), with RS7000-specific fixes listed in
-`third_party/s-mu2000/README.md`.
+`third_party/s-mu2000/README.md`. This emulation is NOT YET COMPLETE. Some registers aren't known. The Usual Suspects (TUS) are working on emulating the EX5 and this project will vendor their SWP30B core for this emulator when it's ready.
 
 * **Timing:** every register access first runs the chip up to the CPU's current time, so each write lands in its own
   sample. This was proven equal to running the CPU and the chip in lock-step (`swp_tests`).
