@@ -88,8 +88,8 @@ else is as on Windows. Two things that differ:
 * **MIDI out in AU hosts:** the AU sends MIDI out, but Logic and GarageBand do not pass an instrument's MIDI output
   on to other tracks; the VST3 in hosts that route plug-in MIDI (Ableton Live, Bitwig, Reaper, Cubase) does.
 
-**Status:** not yet built or run on a Mac. The plug-in's code builds cleanly with clang (on Linux), and the GitHub
-workflow is the first macOS build: what `auval` and the hosts say is still to be seen.
+**Status:** the AU and the VST3 from the GitHub workflow are tested as working on a Mac (2026-11-14). The macOS CLAP
+has not been tested yet.
 
 ## Linux (CLAP and VST3)
 
