@@ -5,7 +5,7 @@
 (`sh3_scif.hpp`, `onchip.hpp`), the MIDI OUT scheduler (`midi_scheduler.hpp`) and time-stamped Web MIDI on the page.
 Tests: `midi_scheduler_tests` and `ui/tests/panel_test.py` ("timed MIDI").
 
-The reference is the owner's measurement of an RS7000: **RMS jitter ~0.25 ms, max deviation ~2.7 ms**.
+[Don Solaris' RS7000 measurements](https://gearspace.com/threads/tight-sloppy-hardware-sampler-list.1025008/#post-11267550): **RMS jitter ~0.25 ms, max deviation ~2.7 ms**.
 
 ## Two layers
 
