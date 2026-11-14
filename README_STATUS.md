@@ -1,19 +1,17 @@
 # RS7007 (Yamaha RS7000 emulation): status and to-do
 
-Personal preservation project: a software model of the RS7000 that runs the
-unit's own firmware: either the V1.22 update file rebuilt as a flash image (OS only, no kernel), or,
-since 2026-10-14, the owner's real dumps of the three program ROMs (IC37 + IC79 flash, IC93 style ROM:
-OS 1.22, kernel 1.10, data 1.20; the OS part is byte-for-byte the V1.22 update), which cold-boot from the reset vector. Nothing here
-contains Yamaha code; you supply the images. Last updated 2026-10-22.
+This is my personal preservation project, an emulation of the RS7000 that runs the RS7000 firmware. 
 
-This tree is a fork of the project snapshot of 2026-10-26 (pkg75), without the external control-surface tools.
+I dumped the three program ROMs: IC37 + IC79 flash, IC93 style ROM: OS 1.22, kernel 1.10, data 1.20; the OS part is byte-for-byte the V1.22 update). 
+
+Nothing here contains Yamaha code. Want to use it? Dump it yourself. Last updated 2026-11-14.
 
 How to build and use it: `README.md`. Subject-by-subject findings: `docs/`. This file is the state of each part,
 what is guessed, and the to-do list (with a dated log of what was done under each heading).
 
 ## Where it stands
 
-**The real firmware runs and the unit is playable.** With the owner's dumps, the boot loader, the HI7700 kernel (1.10)
+**The real firmware runs and the unit is playable.** With your dumps, the boot loader, the HI7700 kernel (1.10)
 and the OS (1.22) cold-boot to the main screen. From there:
 * **Sound:** patterns and styles play through the SWP30B, live (PulseAudio, WASAPI, the browser), with filters, LFO,
   voice EQ and the output level calibrated against the owner's recordings of the unit.
@@ -32,10 +30,8 @@ and the OS (1.22) cold-boot to the main screen. From there:
 * **Speed:** about 8.5× real time while a song plays on a 2-core machine (SH-3 JIT, SWP30 on its own thread; 6.4× on one thread).
 
 The main open items are listed under "To-do" below:
-* checking more voices and the effects against the unit;
-* IC57's digital-audio router (digital and analog sampling inputs);
-* the CPU's real instruction timing;
-* the LFO rate-register conflict with S-MU2000 (`third_party/s-mu2000/README.md`);
+* waiting for a more accurate SWP30B emulation from The Usual Suspects' (TUS) EX5 emulation project;
+* the LFO rate-register conflict with S-MU2000 (`third_party/s-mu2000/README.md`) but this will be solved by the above;
 * a real MAME build.
 
 `docs/COLD_BOOT.md` describes the boot, and `scripts/cold_boot_check.sh` is its regression check.
@@ -178,8 +174,7 @@ L = a week or more.
 - [x] **Wave ROM** supplied (`wave_words_lo_hi.bin`, `--swp-wave-image`); the OS's busy loops end (see findings (g), (h)) and boot reaches "Backup Battery Low".
 - [x] **Key input in the real boot**: `--key CODE@START[+HOLD]` presses a panel switch; EDIT/ENTER (`0x27`) closes the battery dialog and boot reaches the main screen. Needed the SCIF TDFE fix (finding (i)).
 - [x] **First sound** (2026-10-15): after the dialog, `--key 00@330M+3M` (KEYBOARD) then `--key 08@360M+30M` (TRACK 1 = K) makes the SWP30 key on a voice (2nd key-on, output peak ~13000, a 0.5 s decaying broadband burst at the moment of the key press; without the KEYBOARD press nothing sounds, and the MIDI OUT A stream is unchanged apart from active sensing). **Update (byte-order fix):** the OS keys on voice 0 with start `0x40003E61`, loop 0, address `0x400A9573` = flash waveform directory entry 342/701 (pcm12, 15969 samples, one-shot, root 60); its samples now arrive bit-exact, and the output is a decaying one-shot (spectral flatness 0.013, was 0.135 when it was scrambled). That waveform is itself noisy (lag-1 0.45), so a bright percussive hit is the expected sound; whether it is the right instrument for that key still needs the owner's ear.
-- [ ] Next: check more voices, the effects and the Song screens against the unit. (Card detect, the Pattern screens, real-time pacing and live audio: done.)
-- [ ] IC93 checksum discrepancy (the MAME driver comment says 0xaa55, the dump sums to 0x9cde): check whether the sum includes the header.
+
 
 ### 2. Peripherals the OS needs to be useful
 - [x] **MIDI in the standalone harness**: SCIF interrupts go to the INTC; MIDI IN / OUT A / OUT B connect to the
@@ -309,10 +304,6 @@ L = a week or more.
       area-averaged at the window's pixel size; 33/33 in its test on Linux and on the Windows build under Wine.
 - [ ] CPU accuracy: instruction cycle counts, cache behaviour (if timing or
       cache-flush code turns out to matter), user-break unit (S-M each).
-- [ ] Compare against a photo or video of the real display (contrast, ghosting,
-      the 246 → 240 px clip) once the unit is running (S).
-- [ ] Record more LCD traces from screens the OS reaches (menus, pattern/song
-      views) and add them as regression tests (S, ongoing).
 - [ ] Add a build/run CI script and pin the toolchain (S).
 
 ## Quick start
