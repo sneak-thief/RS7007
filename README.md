@@ -16,8 +16,12 @@ kernel and OS) on an emulated SH-3 CPU alongside models of the RS7000's chips:
 
 The current version compiles for Linux x64, Ubuntu + WSL2, Windows x64, macOS (Apple Silicon) and iPad (standalone, VST3, AU & CLAP). The standalone versions use either a web browser panel or a native UI.
 
+OS Improvements: loading/saving 30x faster and CPU speedup option added to reduce glitching when changing styles. 
+
 **No Yamaha code or data is included. You supply your own dumps of the unit's ROMs.**																					 
 > **Status:** project status, findings and the to-do list are in [README_STATUS.md](README_STATUS.md).
+
+**No, I won't do any firmware modifications. Please don't bother asking.** 
 
 
 ## Intro
@@ -28,8 +32,6 @@ Most RS7000's will likely experience the same fate, sooner or later. There were 
 Aphex Twin once said in an interview: "rs7000's are dope btw yamaha please release the source code for that ffs you b***tards!" 
 
 Sure, it may just be a rompler, but the powerful and unique sequencer makes this machine worthy of archiving.
-
-The only changes that have been done to the OS were to speed up loading/saving 30x and to speed up the CPU to reduce glitching when changing styles.
 
 ## Research Phase
 
