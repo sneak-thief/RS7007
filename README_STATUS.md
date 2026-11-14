@@ -22,9 +22,11 @@ and the OS (1.22) cold-boot to the main screen. From there:
   * battery SRAM and flash persist between sessions.
 * **Sampling and resampling** work.
 * **The AIEB2 board** works.
-* **Plug-in (README_VST3.md):** the machine as a JUCE instrument with the panel in its window. Windows VST3 (version
-  0.9.0) runs in the owner's Cubase and Maschine 3; it saves the whole machine with the project, has the Piano Roll, an SRAM
-  file and I/O turbo. macOS VST3 and AU build from the same code (Xcode or the GitHub workflow), not yet run on a Mac.
+* **Plug-in (README_VST3.md):** the machine as a JUCE instrument with the panel in its window, version 0.9.1: VST3 and
+  CLAP on Windows and Linux; VST3, AU and CLAP on macOS. It saves the whole machine with the project, has the Piano
+  Roll, an SRAM file, I/O turbo and a CPU speed option. The Windows VST3 runs in the owner's Cubase and Maschine 3
+  (0.9.0); the macOS AU and VST3 are tested as working on a Mac (2026-11-14). The Linux plug-ins are checked with test
+  hosts only, the Windows CLAP with a minimal host under Wine, and the macOS CLAP not yet.
 * **ROM dumping:** [Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) reads every ROM over the serial console (verified on
   an RS7000).
 * **Speed:** about 8.5× real time while a song plays on a 2-core machine (SH-3 JIT, SWP30 on its own thread; 6.4× on one thread).
@@ -240,6 +242,12 @@ L = a week or more.
   ported on top of the RS7000 filter changes (`third_party/s-mu2000/README.md`, change 17). On the RS7000 the OS
   writes the glide codes too, so that each cutoff change arrives in about 0.1-1 ms; the AUTOLD pattern changes by
   -39 dB rms. Not yet compared with a recording of the unit.
+- [x] **Plug-in 0.9.1, 2026-11-14** (README_VST3.md): **CPU speed** in Setup (1x by default, 2x, 4x; saved with the
+  project): the emulated CPU runs faster while timers, MIDI and the SWP30 keep real time, so the sequencer's stall on a
+  style change shrinks (at 4x to about 7 ms, the OS's own scheduling floor). **CLAP** beside the VST3 on Linux
+  (2026-11-09) and Windows, through clap-juce-extensions. One GitHub workflow (`.github/workflows/plugins.yml`) builds
+  and packs the Windows, macOS and Linux plug-ins, and attaches them to a tag's release. The macOS AU and VST3 are
+  tested as working on a Mac.
 - [x] **Plug-in, 2026-11-07** (README_VST3.md): the Piano Roll in its own window (scaled with the panel, Size 75-300 %, opens
   with every EDIT while its menu item is ticked); I/O turbo (card loads about five times faster); the whole machine saved
   with the project (CPU, peripherals, SDRAM, SRAM, sample RAM, SWP30; `machine_state_test` checks that a restored run
