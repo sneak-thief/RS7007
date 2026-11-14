@@ -14,7 +14,7 @@ kernel and OS) on an emulated SH-3 CPU alongside models of the RS7000's chips:
 * AIEB2 output expander
 * battery SRAM and flash.
 
-The current version compiles for Linux, Ubuntu + WSL2, Windows, macOS (Apple Silicon) and iPad (standalone, VST3, AU & CLAP). Play it from a front panel in your browser, in a window of its own or in the iPad app. The panel is based on the RS7000's.
+The current version compiles for Linux x64, Ubuntu + WSL2, Windows x64, macOS (Apple Silicon) and iPad (standalone, VST3, AU & CLAP). The standalone versions use either a web browser panel or a native UI.
 
 **No Yamaha code or data is included. You supply your own dumps of the unit's ROMs.**																					 
 > **Status:** project status, findings and the to-do list are in [README_STATUS.md](README_STATUS.md).
