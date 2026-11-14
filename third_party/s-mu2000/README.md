@@ -3,7 +3,7 @@
 This folder vendors the SWP30 core from [tarboh/S-MU2000](https://github.com/tarboh/S-MU2000) (BSD-3-Clause; see
 `LICENSE` and `NOTICE.md`). The core derives from MAME's `swp30` by Olivier Galibert.
 
-* `orig/` holds the upstream files exactly as fetched (upstream commit `3d141eed`, 2026-10-15).
+* `orig/` holds the upstream files exactly as fetched (upstream commit `21f09d2`, 2026-11-05).
 * `src/mame/sound/` holds the files the build uses.
 
 This README lists every difference between the two. Each change is marked `// RS7000 patch` in the source, with the
@@ -15,15 +15,16 @@ measurement behind it. To see them:
 | File | Status |
 |---|---|
 | `swp30_jit.cpp` (MEG effects-DSP JIT) | patched: 14 |
-| `swp30.cpp` | patched: sound (1-8, 14, 16), build and debug (12-13, 15) |
-| `swp30.h` | patched: declarations for 1, 7 and 14, memory interface (9-11) |
+| `swp30.cpp` | patched: sound (1-8, 14, 16, 17), build and debug (12-13, 15) |
+| `swp30.h` | patched: declarations for 1, 7, 14 and 17, memory interface (9-11) |
 
 ## What the base already contains: tarboh's changes to MAME's `swp30`
 
-`orig/` is tarboh's modified core, not MAME's. It is byte-identical, apart from line endings, to the current upstream
-`src/mame/sound/` (re-checked 2026-10-19 at commit `4e06dca`, 2026-10-18). So everything tarboh fixed in MAME's
-`swp30` is in this build. He documents those fixes in his repo's `doc/upstream.md`, items 1–39, and marks them
-`// S-MU2000:` in the source. Most were measured against a real MU2000EX:
+`orig/` is tarboh's modified core, not MAME's. It is byte-identical to upstream `src/mame/sound/` at commit `21f09d2`
+(2026-11-05); the only core changes since the previous base (`4e06dca`, 2026-10-18) are the two filter glides
+(items 40 and 41, ported as change 17 below). So everything tarboh fixed in MAME's `swp30` is in this build. He
+documents those fixes in his repo's `doc/upstream.md`, items 1–41, and marks them `// S-MU2000:` in the source. Most
+were measured against a real MU2000EX:
 
 * **Voices**
   * zero-initialised state (4.1);
@@ -35,6 +36,7 @@ measurement behind it. To see them:
 * **Pitch EG** (13): slots 0x0B / 0x10 and internal port 4. RS7000 change 8 corrects the readback format of
   this port.
 * **Filter**: stage 2 uses its own resonance setting, not stage 1's (6). RS7000 changes 1–4 build on this.
+  The cutoffs glide instead of jumping (40, 41): see change 17.
 * **Mixer**: attenuation in 1/32 steps (5), a MAME PR.
 * **LFO**:
   * 6-bit step and centre 0x800 (4);
@@ -206,6 +208,36 @@ before. OS V1.22 sets bit 15 on every pitch-EG rate it writes (`0xC8xx`, `0xBBxx
 
 **Open:** whether the MU2000's OS writes bit 15 too. If it does, S-MU2000's -16 would want a second look.
 
+## Filter glide
+
+### 17. Upstream's cutoff glides (items 40 and 41), on top of changes 1 and 7
+
+**Upstream** (`dd74bfd`, `21f09d2`, measured on a MU2000EX):
+* A write to filter 1's cutoff (slot 00, 11 bits) glides there by (8+m) << (e+2) / 65536 per sample, with e.m (fp 4.3)
+  the top 7 bits of slot 01. The MU2000's OS picks the code from the size of the change, so the cutoff arrives within
+  its 10 ms tick (table 0x1E58D6 in v2.01). At key-on the cutoff starts from the written value.
+* Filter 2 (slot 02) glides at 1.5 times the rate in slot 03's top 7 bits. Its cutoff 0 sits 0x800 below 0, and
+  while below 0 the stage is off when its mode bits are 0 too.
+* The gliding values are `m_filter_cur` / `m_filter2_cur`; the state version is 17.
+
+**Here:** the same glides. Instead of upstream's `filter_p1()` the coefficients still come from `update_cutoffs()`
+(changes 1 and 7), now from where the glide is (`m_cut1_now`, `m_cut2_now`, recomputed only when the integer cutoff
+moves), with the LFO offset on top. `swp30_port.cpp` saves the chip at state version 17, and Machine's state is
+version 2.
+
+**What the RS7000 does** (OS V1.22 in the emulator, the AUTOLD pattern playing and every knob swept, 12 s):
+* The OS writes glide codes to slot 01 (71–97 mid-note, 108 at key-on) and **the same code to slot 03**. The MU2000
+  always writes 0x5010 to slot 03, so on the SWP30B slot 03 looks like filter 2's own rate as tarboh read it. His
+  1.5 times is not measured on an RS7000.
+* About 2,700 cutoff changes, each with a code that makes it arrive in about 0.1–1 ms (the MU2000 aims for up to
+  10 ms): on the RS7000 the glides are short de-clicks.
+* Filter 2's cutoff was never set to 0 in the session, so the 0x800-below rule did not come into play.
+* The pattern's render changes by −39 dB rms (the difference sits in short transients); `swp_tests`, all unit tests
+  and `machine_state_test` pass.
+
+**Open:** not compared with a recording of the RS7000. The test would be a held note at full resonance with fast
+cutoff knob moves.
+
 ## Effects DSP (MEG)
 
 14. **The multiplier's conditional first input sees the sign three steps late.** tarboh's item 29 makes m1 source 2
@@ -259,7 +291,7 @@ before. OS V1.22 sets bit 15 on every pitch-EG rate it writes (`0xC8xx`, `0xBBxx
 3. Rebuild. `swp_tests` must stay green; it covers filter headroom, pitch EG readback, LFO rate and filter depth, and
    the big-endian wave image, and the MEG's conditional multiplier source (14) and the pitch EG's speed bit (16). Set `SMU2000_MEG_JIT=0` to test the interpreter path as well.
 
-Changes 1–8, 14 and 16 change the sound and are candidates to offer upstream. Check them against MU2000 voices first, especially
+Changes 1–8, 14 and 16 change the sound and are candidates to offer upstream (17 is upstream's own). Check them against MU2000 voices first, especially
 1 and 5.
 
 More detail: `docs/FILTERS.md`, `docs/SWP30_MEMORY.md`, `docs/S-MU2000_COMPARISON.md`, and README_STATUS.md

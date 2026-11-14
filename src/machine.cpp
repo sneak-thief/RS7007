@@ -58,6 +58,9 @@ uint64_t insn_for_frames(uint64_t frames) {
 }  // namespace
 
 struct Machine::Impl {
+    unsigned speed = 1;                  // CPU instructions per 25 ns of machine time
+    uint64_t base_t = 0, base_c = 0;     // machine time = base_t + (CPU count - base_c) / speed
+    uint64_t time_of(uint64_t c) const { return base_t + (c - base_c) / speed; }
     Flash ic37, ic79;
     std::vector<uint8_t> style;
     Sh3Bus bus;
@@ -86,7 +89,15 @@ Panel& Machine::panel() { return m_->panel; }
 Sh3Bus& Machine::bus() { return m_->bus; }
 Rs7000Lcd& Machine::lcd() { return m_->lcd; }
 Sh3Cpu& Machine::cpu() { return *m_->cpu; }
-uint64_t Machine::instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }
+uint64_t Machine::instructions() const { return m_->cpu ? m_->time_of(m_->cpu->instructions()) : 0; }
+uint64_t Machine::cpu_instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }
+unsigned Machine::cpu_speed() const { return m_->speed; }
+void Machine::set_cpu_speed(unsigned speed) {
+    speed = std::max(1u, std::min(4u, speed));
+    if (speed == m_->speed) return;
+    if (m_->cpu) { m_->base_t = instructions(); m_->base_c = m_->cpu->instructions(); }
+    m_->speed = speed;
+}
 uint64_t Machine::storage_bytes() const {
     const auto& cs = m_->chip.stats();
     const auto& ps = m_->spc.stats();
@@ -155,7 +166,7 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
     m.swp.use_standin_sintab();
     m.swp.set_sample_memory(4, cfg.simm_mb);
     m.swp.set_exact_ops(true);                              // rare ops at the clock: output independent of the block size
-    m.swp.set_clock_ns([this] { return m_->cpu ? m_->cpu->instructions() * kNsPerInsn : uint64_t(0); });
+    m.swp.set_clock_ns([this] { return instructions() * kNsPerInsn; });
     attach_swp30(m.bus, m.swp);
     m.smi = std::make_unique<rs7000swp::SmiPort>(m.swp);
     attach_smi(m.bus, *m.smi);
@@ -215,6 +226,7 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
 
     // The CPU: a cold boot from the reset vector; the kernel in flash handles exceptions and interrupts.
     m.cpu = std::make_unique<Sh3Cpu>(m.bus);
+    m.speed = std::max(1u, std::min(4u, cfg.cpu_speed)); m.base_t = m.base_c = 0;
     Sh3Cpu& cpu = *m.cpu;
     if (!cfg.jit) cpu.set_jit(false);
     cpu.reset(true);
@@ -239,30 +251,35 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
     if (cfg.fast_io) {
         m.fast_io.install(cpu, m.bus, [&m] { m.chip.sync(); m.chip.finish_busy(); }, [&m](uint64_t n) { m.spc.skip_ahead(n); });
         m.fast_io.counter_free = [&m] { return m.swp.counter_free_running(); };
+        m.fast_io.ns_at = [&m](uint64_t c) { return m.time_of(c) * kNsPerInsn; };
     }
     return true;
 }
 
-// Runs the CPU and the devices up to instruction `insn`, in the same steps as rs7000_boot's main loop: at most 10000
-// instructions, cut at the next peripheral event, then the devices catch up.
+// Runs the CPU and the devices up to machine time `insn` (25 ns units), in the same steps as rs7000_boot's main loop:
+// at most 10000 units, cut at the next peripheral event, then the devices catch up.  The CPU runs `speed`
+// instructions per unit (cpu speed 1: one, as before).
 void Machine::run_until(uint64_t insn) {
     Impl& m = *m_;
     Sh3Cpu& cpu = *m.cpu;
-    while (cpu.instructions() < insn) {
-        const uint64_t now = cpu.instructions();
+    while (instructions() < insn) {
+        const uint64_t now = instructions();
         uint64_t chunk = std::min<uint64_t>(10000, insn - now);
         const uint64_t ev = std::min(m.onchip.next_event(), m.spc.next_event());
         if (ev > now && ev - now < chunk) chunk = ev - now;
         else if (ev <= now) chunk = 1;
-        if (stopped_) cpu.stall(chunk);                      // a stopped CPU still lets time (and the chip) run on
+        // the CPU count at which machine time reaches now + chunk
+        const uint64_t target = m.base_c + (now + chunk - m.base_t) * m.speed;
+        const uint64_t steps = target > cpu.instructions() ? target - cpu.instructions() : 1;
+        if (stopped_) cpu.stall(steps);                      // a stopped CPU still lets time (and the chip) run on
         else {
-            const StopReason why = cpu.run(chunk);
+            const StopReason why = cpu.run(steps);
             if (why != StopReason::None && why != StopReason::MaxInstructions) {
                 stopped_ = true;
                 stop_msg_ = cpu.stop_message();
             }
         }
-        const uint64_t n = cpu.instructions();
+        const uint64_t n = instructions();
         m.lcd_port.advance_cycles((n - m.lcd_insn) * 2); m.lcd_insn = n;   // ~2 cycles per instruction, rough
         m.chip.tick((n - m.chip_insn) * kNsPerInsn); m.chip_insn = n;
         for (auto& sc : m.onchip.scif) sc.advance_to_ns(n * kNsPerInsn);
@@ -286,7 +303,7 @@ void Machine::render(int16_t* out_lr, size_t frames, const MidiIn* midi, size_t 
         m.onchip.scif[0].feed_rx(std::vector<uint8_t>(midi[i].bytes, midi[i].bytes + midi[i].len));
     }
     run_until(insn_for_frames(first + frames));
-    m.swp.advance_to_ns(m.cpu->instructions() * kNsPerInsn);
+    m.swp.advance_to_ns(instructions() * kNsPerInsn);
     m.swp.sync();                                           // threaded: the worker's last frames of this block
     size_t got = 0;
     if (!m.pending.empty()) {
@@ -309,7 +326,8 @@ void Machine::render(int16_t* out_lr, size_t frames, const MidiIn* midi, size_t 
 // ---- the whole machine's state -------------------------------------------------------------------------------------
 namespace {
 constexpr char kStateMagic[8] = {'R', 'S', '7', 'K', 'S', 'T', 'A', 'T'};
-constexpr uint32_t kStateVersion = 1;
+constexpr uint32_t kStateVersion = 3;              // 2: the SWP30's state at its version 17 (the filter glides)
+                                                   // 3: + the CPU speed and its clock base
 }  // namespace
 
 void Machine::save_state(std::vector<uint8_t>& out) {
@@ -335,6 +353,7 @@ void Machine::save_state(std::vector<uint8_t>& out) {
     s.v(frames_); s.v(stopped_); s.str(stop_msg_);
     s.v(m.chip_insn); s.v(m.lcd_insn); s.vec(m.pending);
     s.v(reinsert_at_);
+    s.v(m.speed); s.v(m.base_t); s.v(m.base_c);
     m.cpu->state(s);
     m.onchip.state(s);
     m.panel.state(s);
@@ -364,7 +383,7 @@ bool Machine::load_state(const uint8_t* data, size_t size, std::string* err) {
     if (!s.ok() || std::memcmp(magic, kStateMagic, 8) != 0) return fail("not a saved RS7007 machine state");
     uint32_t version = 0;
     s.v(version);
-    if (version != kStateVersion) return fail("a machine state of another version (" + std::to_string(version) + ")");
+    if (version != kStateVersion && version != 2) return fail("a machine state of another version (" + std::to_string(version) + ")");
     uint64_t flash_hash = 0;
     s.v(flash_hash);
     const std::vector<uint8_t> flash = flash_image();
@@ -375,6 +394,10 @@ bool Machine::load_state(const uint8_t* data, size_t size, std::string* err) {
     s.v(frames_); s.v(stopped_); s.str(stop_msg_);
     s.v(m.chip_insn); s.v(m.lcd_insn); s.vec(m.pending, 1u << 20);
     s.v(reinsert_at_);
+    // the saved clock (version 3; 2: speed 1); the host's speed setting is applied again after the load
+    const unsigned want = m.speed;
+    if (version >= 3) { s.v(m.speed); s.v(m.base_t); s.v(m.base_c); }
+    else { m.speed = 1; m.base_t = m.base_c = 0; }
     m.cpu->state(s);
     m.onchip.state(s);
     m.panel.state(s);
@@ -394,6 +417,7 @@ bool Machine::load_state(const uint8_t* data, size_t size, std::string* err) {
     s.tag("end");
     if (!s.ok()) return fail(s.error());
     m.bus.contents_replaced();
+    set_cpu_speed(want);
     // The card: the same image as when the state was saved -> it simply stays in.  Otherwise (the OS had written to it,
     // its files went back to the folder and init() built a new image, or the folder changed) the OS is shown the card
     // taken out, and put back in a second later, so it reads the new one.

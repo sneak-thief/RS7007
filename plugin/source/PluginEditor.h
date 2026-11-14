@@ -36,6 +36,8 @@ private:
     juce::ToggleButton clock{"Send the host's tempo and transport to MIDI IN as MIDI clock"};
     juce::Label out_label{{}, "MIDI OUT to the host"};
     juce::ComboBox out_ports;
+    juce::Label speed_label{{}, "CPU speed"};
+    juce::ComboBox speed;
     juce::TextButton apply{"Apply and boot"}, restart{"Cold boot"}, card_now{"Write back now"}, close{"Close"};
     juce::Label status, note;
     std::unique_ptr<juce::FileChooser> chooser;

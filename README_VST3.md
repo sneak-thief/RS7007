@@ -1,8 +1,9 @@
-# RS7007 as a plug-in instrument (Windows VST3, macOS VST3 and AU)
+# RS7007 as a plug-in instrument (Windows VST3, macOS VST3 and AU, Linux CLAP and VST3)
 
 `plugin/` builds the emulator as an instrument plug-in with [JUCE](https://juce.com) 7: one emulated RS7000 per
 plug-in instance, played by the host's audio callback, with the front panel in the plug-in's window. Windows: VST3.
-macOS: VST3 and Audio Unit, one universal binary each for Apple silicon and Intel (see "macOS" below).
+macOS: VST3 and Audio Unit, one universal binary each for Apple silicon and Intel (see "macOS" below). Linux (x86-64):
+CLAP and VST3 (see "Linux" below).
 
 **No Yamaha code or data is included.** You choose your own ROM dumps once (the same files as for `rs7000_boot`);
 [Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) reads them from the unit over its serial console.
@@ -71,6 +72,34 @@ else is as on Windows. Two things that differ:
 **Status:** not yet built or run on a Mac. The plug-in's code builds cleanly with clang (on Linux), and the GitHub
 workflow is the first macOS build: what `auval` and the hosts say is still to be seen.
 
+## Linux (CLAP and VST3)
+
+Built natively on Linux (x86-64, GCC or clang, CMake 3.22 or newer). JUCE 7 has no CLAP format of its own; with
+`-DRS7007_CLAP=ON`, free-audio's [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions) (pinned to
+one commit, fetched with git at configure time; `-DRS7007_CLAP_EXT_DIR=...` uses a checkout with its submodules) wraps
+the same processor and editor as a CLAP plug-in.
+
+```
+sudo apt install build-essential cmake git ninja-build libasound2-dev libx11-dev libxext-dev libxrandr-dev \
+     libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev
+cmake -S . -B build-linux -G Ninja -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux --target RS7007_CLAP RS7007_VST3
+# -> build-linux/plugin/RS7007_artefacts/Release/CLAP/RS7007.clap and .../VST3/RS7007.vst3
+```
+
+**Installing:** copy `RS7007.clap` to `~/.clap/` (or `/usr/lib/clap/` for everyone) and the `RS7007.vst3` folder to
+`~/.vst3/` (or `/usr/lib/vst3/`), then let the host rescan (Bitwig, Reaper, Ardour, Qtractor and others load CLAP).
+The CLAP shows as an instrument (features: instrument, synthesizer, sampler, stereo) with one stereo output, a MIDI
+note port in and one out; its ID is `io.github.sneak-thief.rs7007`.
+
+The C++ runtime is linked in; the plug-in needs glibc, X11, FreeType, ALSA's library and zlib from the system. A
+binary needs a glibc at least as new as the one it was built with: the 0.9.x builds (Ubuntu 24.04, glibc 2.39 libraries,
+symbols up to 2.38) runs on Ubuntu 24.04, Debian 13, Fedora 39 and newer; for older systems, build on the oldest one
+you want to support. The settings are kept in `~/RS7007/RS7007.settings`. Everything else is as on Windows.
+
+**Status:** built and checked here 2026-11-09 with `rs7007_clap_host` and `rs7007_vst3_host` (Tests, below) under a
+virtual X display; not yet tried in a DAW.
+
 ## Installing (Windows)
 
 Copy the **`RS7007.vst3` folder** to `C:\Program Files\Common Files\VST3\` and let the host rescan. It shows as an
@@ -105,6 +134,14 @@ it is used when no flash file is set.)
   follow (UTILITY twice, then F1 one step clockwise). A VST3 or AU plug-in gets no MIDI clock from the host by
   itself, so without this box ticked the RS7000 does not follow the host's play and stop. Works in Cubase and
   Maschine 3 (the owner's hosts).
+* **CPU speed (Setup: 1x, 2x, 4x; 1x by default):** how fast the emulated SH-3 runs. 1x is the RS7000's own
+  speed. Changing styles while playing stalls the sequencer while the OS sets up every track's voice, as on the
+  hardware, so the new style's first notes come late; 2x and 4x give the OS more time per millisecond, while timers,
+  MIDI, the sound chip and the card keep real time. Measured with two of the owner's styles (140 and 120 BPM, six
+  changes, against a 16x reference): the new style's first notes came up to 24-29 ms late at 1x, 15-18 ms at 2x and
+  7-8 ms at 4x; about 7 ms is the OS's own scheduling and does not shrink further (8x gained nothing). Host cost while
+  playing, one core: about 11 % at 1x, 15 % at 2x, 23 % at 4x (2026-11-13). Takes effect at once; saved with the
+  project.
 * **Saving:** the project keeps the whole machine: the CPU and its peripherals, the SDRAM (the patterns you are
   working on), the battery SRAM, the sample memory with its samples, the SWP30's voices and effects, the LCD and the
   panel. Opening the project goes on exactly where it was saved, with no boot and no load from the card (a test
@@ -144,7 +181,7 @@ velocity. The window resizes with the panel's aspect ratio.
 The menu: the icon left of the MASTER EFFECT bar opens it, as in the other versions: Piano Roll, MIDI CC Pickup, LCD Contrast,
 Card (insert / eject: the panel has no card slot), Keys and **Setup...** (ROM files, card folder, host clock, MIDI out;
 the host does the audio), then **RS7007 on GitHub** (opens the project's page in the browser) and the plug-in's
-version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.0, which
+version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.1, which
 is also the version the host sees; `RS7007_HOMEPAGE`).
 
 The computer keyboard map is the native panel's (**Keys** in the menu shows it), Alt stand-ins for laptops included
@@ -176,7 +213,7 @@ browser panel, and SCSI disks.
 
 ## Tests
 
-`-DRS7007_PLUGIN_TESTS=ON` builds two programs (run on Windows or under Wine):
+`-DRS7007_PLUGIN_TESTS=ON` builds these programs (run on Windows or under Wine; `rs7007_clap_host` on Linux):
 
 * `rs7007_vst3_host PLUGIN.vst3 OUT.wav [seconds] [rate] [block] [wait] [two]` loads the `.vst3` through JUCE's VST3
   hosting, renders to a WAV file with notes on MIDI channel 1 from 10 s on, prints the MIDI it got back, saves the state
@@ -188,6 +225,12 @@ browser panel, and SCSI disks.
   writes PNG pictures of the editor. With `RS7007_PROLL_TEST=1` (and `RS7007_CARD` set to a folder with the pattern
   files) it also turns the Piano Roll on from the menu, selects track 16, presses EDIT, checks the window and its
   title, adds a note with a double click and closes the window; `RS7007_PROLL_LOG=1` prints the Piano Roll's actions.
+* `rs7007_clap_host RS7007.clap [seconds]` (Linux, with `-DRS7007_CLAP=ON`) is a host made only of the CLAP headers:
+  it checks the entry, factory and descriptor, the note and audio ports, opens the editor embedded in an X11 window of
+  its own (set parent, show, hide, destroy), plays at 44.1 kHz with notes from halfway, counts the MIDI that comes
+  back, saves the state, loads it into a second instance and plays on. Exit code 0 when every check passes. Under a
+  virtual display: `xvfb-run -a rs7007_clap_host RS7007.clap 40` (it creates the window manager's atoms a bare display
+  lacks).
 
 Checked under Wine 2026-11-03 (with the owner's ROM dumps): boot to the main page, UTILITY opens System 1/4, notes
 sound and come back on MIDI OUT A (ECHO BACK), the 48 kHz render has the 44.1 kHz render's spectrum (band levels within
@@ -199,7 +242,9 @@ playing, restored into a new machine, the next 10 s are the same sample for samp
 SDRAM, SRAM and the state saved after both runs (Linux, `machine_state_test`); through the plug-in under Wine the
 second instance plays the first one's next 4 s identically; the project is 6.5 MB. The MASTER EFFECT knobs turned to
 170 come back at 170 on the reopened panel, also when the editor is open while the project restores
-(`RS7007_MFX_PROJECT_TEST`; before the fix the panel showed them at 0 although the machine had them). A project saved
+(`RS7007_MFX_PROJECT_TEST`; before the fix the panel showed them at 0 although the machine had them). Setup's CPU
+speed menu starts at 1x, and 4x picked in it reaches the processor and is saved and restored with the project
+(`RS7007_SPEED_TEST=4`). A project saved
 with the Piano Roll on opens it on the first EDIT (`RS7007_PROLL_PRESET`; before the fix the item was ticked but the
 machine had not been told, when the editor opened while the machine was still booting), also when the host makes a
 second editor before it deletes the first (`RS7007_TWO_EDITORS`; deleting the first used to turn the Piano Roll off).
@@ -211,8 +256,16 @@ pattern"), and the close box hides the window and turns the item off. 2026-11-07
 on and the next EDIT opens the window again; the SRAM file is created by one run and the next new instance starts with
 the MASTER EFFECT knobs and effect type the first one left.
 
+CLAP on Linux, checked 2026-11-09 (with the owner's ROM dumps and AUTOLD_1, under Xvfb): every check passes; the
+editor opens at 640 x 473; silence before the notes, peak 0.23 with them; 80 MIDI messages back on the note port;
+a 4.9 MB state that a second instance loads and plays on from (peak 0.18). The Linux VST3, the same day, through
+`rs7007_vst3_host` at 44.1 kHz: notes sound and come back as MIDI, and the second instance's next 4 s are identical to
+the first's (0 samples differ); `rs7007_editor_shot` draws the panel, the menu and Setup natively. The menu's last line
+names the format the plug-in was loaded as (VST3, AU or CLAP).
+
 ## Licence
 
-The plug-in links JUCE 7 and the VST3 SDK it ships, both under the GPLv3 (or commercial licences). A binary of the
+The plug-in links JUCE 7 and the VST3 SDK it ships, both under the GPLv3 (or commercial licences); the CLAP build
+also links clap-juce-extensions and the CLAP SDK (MIT). A binary of the
 plug-in that you pass on is therefore covered by that licence; the emulator's own code stays under its licence
 (LICENSE), and `plugin/` is kept apart so the other programs are built without JUCE. See THIRD_PARTY_NOTICES.md.

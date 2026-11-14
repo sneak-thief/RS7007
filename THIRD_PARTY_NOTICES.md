@@ -142,13 +142,40 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 zlib license, Copyright (C) 1997-2024 Sam Lantinga. https://www.libsdl.org/license.php
 
-## JUCE (VST3 plug-in only; fetched at configure time, not included)
+## JUCE (plug-ins only; fetched at configure time, not included)
 
 `plugin/` (README_VST3.md) builds with JUCE 7.0.12 (https://github.com/juce-framework/JUCE), licensed under the GNU
 GPLv3 or a commercial JUCE licence (JUCE 8: AGPLv3 or commercial). It includes the Steinberg VST3 SDK 3.7 (GPLv3 or
 Steinberg's licence). Only the plug-in binary links JUCE; no other program in this repository does. The plug-in
-binaries (VST3, AU) are therefore distributed under the GPLv3: a release includes its text (`licenses/GPL-3.0.txt`)
+binaries (VST3, AU, CLAP) are therefore distributed under the GPLv3: a release includes its text (`licenses/GPL-3.0.txt`)
 and says where the matching source is. VST is a trademark of Steinberg Media Technologies GmbH.
+
+## clap-juce-extensions, CLAP, clap-helpers (CLAP plug-in only; fetched at configure time, not included)
+
+With `-DRS7007_CLAP=ON`, `plugin/` builds a CLAP plug-in with free-audio's clap-juce-extensions
+(https://github.com/free-audio/clap-juce-extensions, commit 7adee3a1bd4684d4caa5601100e364abccff4b4d) and the two
+libraries it brings as submodules, the CLAP SDK 1.2.7 (https://github.com/free-audio/clap) and clap-helpers
+(https://github.com/free-audio/clap-helpers). All three are under the MIT licence and are linked into `RS7007.clap`;
+a release includes their texts (`licenses/clap-juce-extensions.txt`, `licenses/CLAP.txt`, `licenses/clap-helpers.txt`):
+
+* clap-juce-extensions: Copyright 2019-2020, Paul Walker
+* CLAP: Copyright (c) 2021 Alexandre BIQUE
+* clap-helpers: Copyright (c) 2021 Alexandre BIQUE
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+CLAP is a plug-in standard of the free-audio project (https://cleveraudio.org).
 
 ## DejaVu Sans (the panels' and the plug-in's text, cut down to ASCII; built in)
 

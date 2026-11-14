@@ -253,8 +253,15 @@ private:
 		s32 m_filter_2_n = 0;
 
 		void clear();
-		void keyon();
-		s32 step(s16 input);
+		// S-MU2000 (upstream dd74bfd, 21f09d2): cur / cur2 are the gliding cutoffs of filters 1 / 2 (<< 16); the
+		// device keeps them (m_filter_cur, m_filter2_cur).  A cutoff of 0 in filter 2 sits 0x800 below 0.
+		void keyon(u32 &cur, s32 &cur2);
+		s32 step(s16 input, u32 &cur, s32 &cur2);
+		static s32 filter_2_target(u16 a) { const s32 c = a & 0x7ff; return (c ? c : -0x800) << 16; }
+		// RS7000 patch (with the glide): the 11-bit cutoffs the coefficients are made from, i.e. where the glide is
+		// now (filter 2 below 0 counts as 0).  update_cutoffs() uses these instead of the registers' cutoff fields.
+		u16 m_cut1_now = 0;
+		u16 m_cut2_now = 0;
 
 		void f1_chamberlin_step(s16 input);
 
@@ -508,6 +515,8 @@ private:
 	std::array<u16, 0x40> m_pitch_offset = {};
 	std::array<u16, 0x40> m_peg_rate = {};
 	std::array<s32, 0x40> m_peg_cur = {};
+	std::array<u32, 0x40> m_filter_cur = {};   // S-MU2000: filter 1's gliding cutoff (<< 16)
+	std::array<s32, 0x40> m_filter2_cur = {};  // S-MU2000: filter 2's; a cutoff of 0 goes to 0x800 below 0 (<< 16)
 	std::array<u8,  0x40> m_peg_reached = {};
 public:
 	// **ピッチ EG が目標に着いたか**。firmware は内部レジスタ 4 の bit14 で

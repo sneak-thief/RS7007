@@ -97,7 +97,7 @@ TODOs:
    Memory map in rough numerical order with block indications
 
   cccccc 000000  AMW2/Filters     mmmm .aaa aaaa aaaa                      Filter 1 mode and main parameter
-  cccccc 000001  AMW2/Filters     .xxx xxxx uuuu uuuu                      Bypass/dry level
+  cccccc 000001  AMW2/Filters     .rrr rrrr uuuu uuuu                      Filter 1 glide rate / bypass level
   cccccc 000010  AMW2/Filters     .... .ccc cccc cccc                      Filter 2 mode and main parameter
   cccccc 000011  AMW2/Filters     .... .... vvvv vvvv                      Post-filter level
   cccccc 000100  AMW2/Filters     bbbb b... .... ....                      Filters second parameter
@@ -950,7 +950,7 @@ std::string swp30_device::streaming_block::describe() const
 Special filters block
 
   cccccc 000000   mmmm .aaa aaaa aaaa                      Filter 1 mode and main parameter
-  cccccc 000001   .xxx xxxx uuuu uuuu                      Bypass/dry level
+  cccccc 000001   .rrr rrrr uuuu uuuu                      Filter 1 glide rate / bypass level
   cccccc 000010   mmmm .aaa aaaa aaaa                      Filter 2 mode and main parameter
   cccccc 000011   .... .... vvvv vvvv                      Post-filter level
   cccccc 000100   bbbb b... .... ....                      Filters second parameter
@@ -970,6 +970,20 @@ Three attenuations are used, in 4.4 format.
 
 Attenuation u in slot 000001 is the bypass/dry level, adding an
 attenuated version of the input directly the output.
+
+S-MU2000: r in slot 000001 is the glide rate of filter 1's main
+parameter (a, 11 bits).  A write to slot 000000 does not take effect
+at once: a moves towards the written value by (8+r.m) << (r.e+2)
+per sample, in units of 1/65536 (r is fp 4.3).  The firmware writes
+both every 10ms, with r picked from |new a - old a| so that a arrives
+within the tick (table 0x1e58d6 in v2.01).  Checked against
+recordings of the hardware (doc/upstream.md, 40).  Filter 2 glides
+the same way at 1.5 times the rate in slot 000011's high bits, and its
+cutoff 0 sits 0x800 below 0 (doc/upstream.md, 41).
+
+RS7000 (OS V1.22, traced in the emulator): the OS writes these codes
+too, to slot 000001 and the same code to slot 000011 (71..97 mid-note,
+108 at key-on), picked so that each change arrives in about 0.1-1 ms.
 
 Attenuation v in slot 000011 is the filter 1 level, attenuating its
 output before summing to the block output.
@@ -1123,7 +1137,7 @@ void swp30_device::filter_block::clear()
 	m_filter_2_n = 0;
 }
 
-void swp30_device::filter_block::keyon()
+void swp30_device::filter_block::keyon(u32 &cur, s32 &cur2)
 {
 	m_filter_1_y0 = 0;
 	m_filter_1_y1 = 0;
@@ -1144,10 +1158,50 @@ void swp30_device::filter_block::keyon()
 	m_filter_2_b = 0;
 	m_filter_2_l = 0;
 	m_filter_2_n = 0;
+
+	// S-MU2000: at key-on the cutoffs start from the written values, without a glide (filter 2's 0: 0x800 below)
+	cur = u32(m_filter_1_a & 0x7ff) << 16;
+	cur2 = filter_2_target(m_filter_2_a);
+	m_cut1_now = u16(cur >> 16);
+	m_cut2_now = u16(cur2 < 0 ? 0 : cur2 >> 16);
+	update_cutoffs();
 }
 
-s32 swp30_device::filter_block::step(s16 input)
+s32 swp30_device::filter_block::step(s16 input, u32 &cur, s32 &cur2)
 {
+	// S-MU2000 (upstream dd74bfd): filter 1's cutoff (slot 00's low 11 bits) glides to the written value instead of
+	// jumping, by (8+m) << (e+2) / 65536 per sample, with e.m (fp 4.3) the top 7 bits of slot 01.  Checked against
+	// MU2000EX recordings (his doc/upstream.md, 40).
+	bool moved = false;
+	const u32 target = u32(m_filter_1_a & 0x7ff) << 16;
+	if(cur != target) {
+		const u32 code = (m_level_1 >> 8) & 0x7f;
+		const u32 r = (8 + (code & 7)) << ((code >> 3) + 2);
+		if(cur < target)
+			cur = target - cur <= r ? target : cur + r;
+		else
+			cur = cur - target <= r ? target : cur - r;
+		if(u16(cur >> 16) != m_cut1_now) { m_cut1_now = u16(cur >> 16); moved = true; }
+	}
+	// S-MU2000 (upstream 21f09d2): filter 2 (slot 02) glides too, at 1.5 times the rate in slot 03's top 7 bits; its
+	// cutoff 0 goes to 0x800 below 0, so raising it from 0 changes nothing for a while, and below 0 the stage is off
+	// (when its mode bits are 0 too).  The 1.5 comes from the MU2000, which always writes 0x5010 to slot 03; the
+	// RS7000 writes slot 01's code there as well, so on the SWP30B the factor is not measured.
+	const s32 target2 = filter_2_target(m_filter_2_a);
+	if(cur2 != target2) {
+		const u32 code = (m_level_2 >> 8) & 0x7f;
+		const s32 r = ((8 + (code & 7)) << ((code >> 3) + 2)) * 3 / 2;
+		if(cur2 < target2)
+			cur2 = target2 - cur2 <= r ? target2 : cur2 + r;
+		else
+			cur2 = cur2 - target2 <= r ? target2 : cur2 - r;
+		const u16 now2 = u16(cur2 < 0 ? 0 : cur2 >> 16);
+		if(now2 != m_cut2_now) { m_cut2_now = now2; moved = true; }
+	}
+	if(moved)
+		update_cutoffs();
+	const u32 filter_2_on = (m_filter_2_a & 0x7800) | (cur2 < 0 ? 0 : u32(cur2) >> 16);
+
 	// S-MU2000: レゾナンス（b）は、その段の種類がレゾナンス付き（bit 12）のときだけ効く。
 	// MAME は 1 段目の種類で決めた値を 2 段目にも使っていたので、Q 固定のはずの 2 段目
 	// （ギターの 160Hz のハイパスなど）に山ができていた。b を書いた後に種類が変わった
@@ -1197,7 +1251,7 @@ s32 swp30_device::filter_block::step(s16 input)
 			m_filter_1_y0 = y0;
 		}
 
-		if(m_filter_2_a & 0x7fff) {
+		if(filter_2_on) {
 			if(chamberlin(m_filter_2_a)) {
 				parallel = BIT(m_filter_2_a, 13);
 				y1out = y0;
@@ -1294,8 +1348,9 @@ void swp30_device::filter_block::update_cutoffs()
 		const s32 v = std::clamp<s32>(s32(a & 0x7ff) + m_lfo_offset, 0, 0x7ff);
 		return u16((a & ~0x7ff) | v);
 	};
-	m_filter_1_p1 = coef(mod(m_filter_1_a), m_filter_p2);
-	m_filter_2_p1 = coef(mod(m_filter_2_a), m_filter_p2);
+	// S-MU2000 glide: the cutoff fields are where the glide is now (m_cut1_now / m_cut2_now), not the written values
+	m_filter_1_p1 = coef(mod(u16((m_filter_1_a & ~0x7ff) | m_cut1_now)), m_filter_p2);
+	m_filter_2_p1 = coef(mod(u16((m_filter_2_a & ~0x7ff) | m_cut2_now)), m_filter_p2);
 }
 
 void swp30_device::filter_block::filter_1_a_w(u16 data)
@@ -1604,10 +1659,12 @@ void swp30_device::filter_impulse(u16 f1a, u16 level1, u16 f2a, u16 level2, u16 
 	f.filter_2_a_w(f2a);
 	f.level_2_w(level2);
 	f.filter_b_w(fb);
-	f.keyon();
+	u32 cur = 0;
+	s32 cur2 = 0;
+	f.keyon(cur, cur2);
 	constexpr s16 ONE = 0x4000;
 	for(int i = 0; i < n; i++)
-		out[i] = float(f.step(i == 0 ? ONE : 0)) / float(s32(ONE) << 6);
+		out[i] = float(f.step(i == 0 ? ONE : 0, cur, cur2)) / float(s32(ONE) << 6);
 }
 
 // S-MU2000: 画面がビブラートを描くための口。声の LFO と同じ step・get_pitch を回す
@@ -1954,7 +2011,7 @@ void swp30_device::awm2_step(std::array<s32, 0x40> &samples_per_chan)
 
 		// S-MU2000: 1 声の中身を追う（--dump-dac のとき、決めた声だけ）
 		m_filter[chan].set_lfo_offset(lfo.get_filter(m_peg_rate[chan] & 0x7f));
-		s32 sample2 = m_filter[chan].step(sample1);
+		s32 sample2 = m_filter[chan].step(sample1, m_filter_cur[chan], m_filter2_cur[chan]);
 		s32 sample3 = m_iir1[chan].step(sample2);
 		s32 sample4 = volume_apply(m_envelope[chan].step(m_meg->m_sample_counter) + lfo.get_amplitude(), sample3);
 
@@ -2079,6 +2136,8 @@ void swp30_device::reset()
 	m_pitch_offset.fill(0);
 	m_peg_rate.fill(0);
 	m_peg_cur.fill(0);
+	m_filter_cur.fill(0);
+	m_filter2_cur.fill(0);
 	m_peg_reached.fill(0);
 	for(auto &f : m_filter)
 		f.clear();
@@ -2355,7 +2414,7 @@ void swp30_device::keyon_w(u16)
 				m_dbg_energy[chan] = m_dbg_len[chan] = 0;
 			}
 			m_streaming[chan].keyon();
-			m_filter   [chan].keyon();
+			m_filter   [chan].keyon(m_filter_cur[chan], m_filter2_cur[chan]);
 			m_iir1     [chan].keyon();
 			m_envelope [chan].keyon();
 			m_lfo      [chan].keyon(*this);
@@ -4962,5 +5021,19 @@ void swp30_device::state(state_io &s)
 	} else if(!s.writing()) {
 		m_meg_prg_dirty.fill(0);
 		m_meg_map_dirty = true;
+	}
+	// S-MU2000: from version 16, filter 1's gliding cutoff (older states had none: it sat on the written value)
+	if(s.version() >= 16) {
+		s.stdarr(m_filter_cur);
+	} else if(!s.writing()) {
+		for(int i = 0; i < 0x40; i++)
+			m_filter_cur[i] = u32(m_filter[i].m_filter_1_a & 0x7ff) << 16;
+	}
+	// from version 17, filter 2's
+	if(s.version() >= 17) {
+		s.stdarr(m_filter2_cur);
+	} else if(!s.writing()) {
+		for(int i = 0; i < 0x40; i++)
+			m_filter2_cur[i] = filter_block::filter_2_target(m_filter[i].m_filter_2_a);
 	}
 }

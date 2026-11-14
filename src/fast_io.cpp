@@ -318,7 +318,7 @@ bool FastIo::delay_wait(Sh3Cpu& c) {
     }
     auto& s = c.state();
     constexpr double kPeriod = 1e9 / 44100.0;
-    auto counter_at = [&](uint64_t insn) { return uint32_t(uint64_t(double(insn * 25) / kPeriod)) & 0xFFFFu; };
+    auto counter_at = [&](uint64_t insn) { return uint32_t(uint64_t(double(ns_at(insn)) / kPeriod)) & 0xFFFFu; };
     const uint32_t start = s.r[6] & 0xFFFFu, n = s.r[4] & 0xFFFFu;
     const uint64_t now = c.instructions(), end = c.run_end();
     uint64_t head = now;

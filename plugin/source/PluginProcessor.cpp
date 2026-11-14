@@ -316,6 +316,7 @@ void Processor::turbo_main() {
             const auto t0 = clk::now();
             bool busy = true;
             while (busy && clk::now() - t0 < std::chrono::milliseconds(20)) {
+                if (const unsigned s = unsigned(valid_cpu_speed(cpu_speed.load())); e.machine.cpu_speed() != s) e.machine.set_cpu_speed(s);
                 e.machine.render(pcm.data(), 512);
                 e.out.clear();                             // (MIDI OUT during a load is not sent on)
                 e.frames_since_service += 512;
@@ -475,6 +476,7 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
     e->card_folder = cfg.card_folder;
     cfg.jit = true;
     cfg.swp_thread = false;
+    cfg.cpu_speed = unsigned(valid_cpu_speed(cpu_speed.load()));
     // The card is made as big as the folder needs: 64 MB, else 128 MB (the largest SmartMedia).  A folder that does
     // not fit even then leaves the slot empty, and Setup says so.
     juce::String card_msg;
@@ -579,6 +581,7 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
     const uint64_t total = uint64_t(2.0 * kRate);
     for (uint64_t done = 0; done < total && !boot_abort_;) {
         const uint32_t n = uint32_t(std::min<uint64_t>(512, total - done));
+        if (const unsigned s = unsigned(valid_cpu_speed(cpu_speed.load())); m.cpu_speed() != s) m.set_cpu_speed(s);
         m.render(e->pcm.data(), n);
         e->out.clear();
         done += n;
@@ -693,6 +696,7 @@ void Processor::render_engine(Engine& e, juce::AudioBuffer<float>& buffer, juce:
 
     // ---- the machine ----
     e.out.clear();
+    if (const unsigned s = unsigned(valid_cpu_speed(cpu_speed.load())); e.machine.cpu_speed() != s) e.machine.set_cpu_speed(s);
     const double ns0 = double(e.machine.instructions()) * Machine::kNsPerInsn;
     e.machine.render(e.pcm.data(), M, e.midi_in.data(), e.midi_in.size());
     e.frames_since_service += M;
@@ -796,6 +800,7 @@ void Processor::getStateInformation(juce::MemoryBlock& dest) {
     t.setProperty("master_vol", link.master_vol.load(), nullptr);
     t.setProperty("rec_vol", link.rec_vol.load(), nullptr);
     t.setProperty("host_clock", host_clock.load(), nullptr);
+    t.setProperty("cpu_speed", cpu_speed.load(), nullptr);
     t.setProperty("midi_out", midi_out_ports.load(), nullptr);
     t.setProperty("lcd_contrast", view.lcd_contrast, nullptr);
     t.setProperty("lcd_hue", view.lcd_hue, nullptr);
@@ -827,6 +832,7 @@ void Processor::setStateInformation(const void* data, int size) {
     link.master_vol = std::clamp(double(t.getProperty("master_vol", 0.8)), 0.0, 1.0);
     link.rec_vol = std::clamp(double(t.getProperty("rec_vol", 0.5)), 0.0, 1.0);
     host_clock = bool(t.getProperty("host_clock", false));
+    cpu_speed = valid_cpu_speed(int(t.getProperty("cpu_speed", 1)));
     midi_out_ports = std::clamp(int(t.getProperty("midi_out", 1)), 0, 3);
     view.lcd_contrast = std::clamp(int(t.getProperty("lcd_contrast", 50)), 0, 100);
     view.lcd_hue = std::clamp(int(t.getProperty("lcd_hue", 0)), 0, 100);

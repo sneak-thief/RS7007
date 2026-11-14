@@ -81,6 +81,11 @@ public:
     void set_sram_file(const juce::String& path, bool load);
     void restart(bool from_sram_file = false);         // cold boot again (keeps the SRAM, or loads the SRAM file)
     std::atomic<bool> host_clock{false};               // send the host's tempo as MIDI clock to MIDI IN
+    // Setup's CPU speed: the emulated SH-3 runs 1, 2 or 4 instructions per 25 ns (MachineConfig::cpu_speed).  1 = the
+    // RS7000's own speed; faster makes busy spells such as a style change finish sooner.  Saved with the project;
+    // the audio thread applies it before each block (Machine::set_cpu_speed keeps time continuous).
+    std::atomic<int> cpu_speed{1};
+    static int valid_cpu_speed(int s) { return s >= 4 ? 4 : s >= 2 ? 2 : 1; }
     std::atomic<int> midi_out_ports{1};
     std::atomic<int> open_editors{0};                  // (some hosts make a second editor before they delete the first)                // MIDI OUT to the host: 1 = A, 2 = B, 3 = A + B
     juce::String card_note() const;                    // the last card write-back

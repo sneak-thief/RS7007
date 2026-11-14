@@ -588,10 +588,19 @@ struct PanelView::Impl {
     struct MenuItem { int id; std::string label; float x, y, w, h; };
     std::vector<MenuItem> menu_items;
     bool menu_open = false;
+    // the format this instance was loaded as (the CLAP wrapper leaves JUCE's wrapper type unset)
+    std::string format_name() const {
+        switch (proc.wrapperType) {
+        case juce::AudioProcessor::wrapperType_VST3: return "VST3";
+        case juce::AudioProcessor::wrapperType_AudioUnit: return "AU";
+        case juce::AudioProcessor::wrapperType_Standalone: return "Standalone";
+        default: return "CLAP";
+        }
+    }
     std::string menu_label(int id) const {
         switch (id) {
         case kProll: return "Piano Roll"; case kPickup: return "MIDI CC Pickup"; case kContrast: return "LCD Contrast";
-        case kHome: return "RS7007 on GitHub"; case kVersion: return "RS7007 VST3 " RS7007_VERSION;
+        case kHome: return "RS7007 on GitHub"; case kVersion: return "RS7007 " + format_name() + " " RS7007_VERSION;
         case kCard: return view.card ? "Card in (eject)" : "Card out (insert)"; case kKeys: return "Keys";
         default: return "Setup...";
         }

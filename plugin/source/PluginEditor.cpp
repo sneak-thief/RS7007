@@ -40,6 +40,11 @@ SetupPanel::SetupPanel(Processor& p) : proc(p) {
     out_ports.addItem("Off", 1); out_ports.addItem("OUT A", 2); out_ports.addItem("OUT B", 3); out_ports.addItem("OUT A + B", 4);
     out_ports.onChange = [this] { proc.midi_out_ports = out_ports.getSelectedId() - 1; };
     addAndMakeVisible(out_ports);
+    // CPU speed: 1x is the RS7000's own speed; 2x / 4x give the OS more time, so style changes stall less.  At once.
+    addAndMakeVisible(speed_label);
+    speed.addItem("1x (original)", 1); speed.addItem("2x", 2); speed.addItem("4x", 4);
+    speed.onChange = [this] { proc.cpu_speed = Processor::valid_cpu_speed(speed.getSelectedId()); };
+    addAndMakeVisible(speed);
     apply.onClick = [this] {
         RomPaths r;
         r.flash = paths[0]; r.style = paths[1]; r.wave = paths[2]; r.card = paths[3]; r.sram = paths[4];
@@ -62,6 +67,7 @@ void SetupPanel::refresh() {
     wave_le.setToggleState(r.wave_le, juce::dontSendNotification);
     clock.setToggleState(proc.host_clock.load(), juce::dontSendNotification);
     out_ports.setSelectedId(proc.midi_out_ports.load() + 1, juce::dontSendNotification);
+    speed.setSelectedId(Processor::valid_cpu_speed(proc.cpu_speed.load()), juce::dontSendNotification);
     update_paths();
 }
 
@@ -163,7 +169,9 @@ void SetupPanel::resized() {
     y += 6;
     clock.setBounds(pad, y, w, 24); y += 30;
     out_label.setBounds(pad, y, 170, 26);
-    out_ports.setBounds(pad + 176, y, 150, 26); y += 40;
+    out_ports.setBounds(pad + 176, y, 150, 26);
+    speed_label.setBounds(pad + 350, y, 90, 26);
+    speed.setBounds(pad + 440, y, 130, 26); y += 40;
     apply.setBounds(pad, y, 140, 30);
     restart.setBounds(pad + 150, y, 110, 30);
     card_now.setBounds(pad + 270, y, 130, 30);

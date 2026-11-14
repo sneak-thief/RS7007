@@ -36,6 +36,10 @@ struct MachineConfig {
     int card_mb = 64;
     double battery_volts = 3.1;
     unsigned simm_mb = 64;               // sample memory beyond the soldered 4 MB
+    // CPU speed: the emulated SH-3 runs this many instructions per 25 ns of machine time (1 = the RS7000's own speed).
+    // Timers, MIDI, the SWP30, the card and the display keep real time, so the OS simply has more CPU time: busy
+    // spells such as a style change finish sooner.  1, 2, 3 or 4 (set_cpu_speed() changes it while running).
+    unsigned cpu_speed = 1;
 };
 
 // A MIDI IN message (or any run of bytes) for the RS7000's MIDI IN, at a frame of the block being rendered.
@@ -70,7 +74,12 @@ public:
     Sh3Cpu& cpu();
     Sh3Bus& bus();                       // the CPU's view of memory (OS state for the piano roll, knob sync, ...)
 
+    // Machine time in 25 ns units (the time base of everything but the CPU core); at cpu speed 1 it is the CPU's
+    // instruction count, as before.  cpu_instructions(): the instructions the CPU has run.
     uint64_t instructions() const;
+    uint64_t cpu_instructions() const;
+    unsigned cpu_speed() const;
+    void set_cpu_speed(unsigned speed);  // 1..4; takes effect at once, time stays continuous
     uint64_t frames_rendered() const { return frames_; }
     // Storage traffic so far, in bytes: card pages (512 each), SCSI bytes and wave-memory words (2 each).  A host
     // watches it to tell when the OS loads or saves, and can then run the machine unpaced (rs7000_boot's I/O turbo).

@@ -4,6 +4,8 @@ Origin: https://github.com/tarboh/S-MU2000 (`src/mame/sound/swp30.cpp`, `swp30.h
 fetched 2026-10-09 with curl from the repository the user named.
 Re-checked 2026-10-15 against upstream commit 3d141eed (2026-10-15): `swp30.cpp` and `swp30.h` unchanged;
 `swp30_jit.cpp` updated (upstream only added an iOS guard that turns the MEG JIT off on iOS).
+Refreshed 2026-11-08 to upstream commit 21f09d2 (2026-11-05): the filter cutoff glides of dd74bfd and 21f09d2 (his
+`doc/upstream.md` items 40 and 41) are ported into the patched core (README.md, "Filter glide").
 Licence: BSD-3-Clause, see `LICENSE` (copyright tarboh; the code derives from MAME's `swp30`
 by Olivier Galibert and other MAME contributors).
 

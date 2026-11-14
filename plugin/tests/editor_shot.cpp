@@ -166,6 +166,26 @@ int main(int argc, char** argv) {
                 std::printf("sram test: set to %d %d %d %d, type %d\n", p[6], p[14], p[22], p[7], rp->link.fx_pos.load());
             }
         }
+        // RS7007_SPEED_TEST=2|4: choose the CPU speed in Setup's menu, play on, and check it is saved with the project
+        if (const int sp = std::atoi(juce::SystemStats::getEnvironmentVariable("RS7007_SPEED_TEST", "0").toRawUTF8()); sp > 0) {
+            int found = 0;
+            on_ui([&] {
+                    if (auto* su = ed->findChildWithID("setup"))
+                        for (auto* c : su->getChildren())
+                            if (auto* cb = dynamic_cast<juce::ComboBox*>(c); cb && cb->getItemText(0).startsWith("1x")) {
+                                found = cb->getSelectedId() == 1 ? 1 : 2;     // 1: the default was 1x
+                                cb->setSelectedId(sp, juce::sendNotificationSync);
+                            }
+            });
+            sleep_ms(3000);
+            juce::MemoryBlock pj; proc->getStateInformation(pj);
+            const juce::ValueTree t = juce::ValueTree::readFromData(pj.getData(), pj.getSize());
+            std::unique_ptr<juce::AudioProcessor> p3(createPluginFilter());
+            p3->setStateInformation(pj.getData(), int(pj.getSize()));
+            std::printf("speed test: menu found %s, default 1x %s; processor %d; saved %d; restored %d; still %s\n",
+                        found ? "yes" : "no", found == 1 ? "yes" : "no", rp->cpu_speed.load(), int(t.getProperty("cpu_speed", -1)),
+                        dynamic_cast<rs7007::Processor*>(p3.get())->cpu_speed.load(), rp->status_text().toRawUTF8());
+        }
         // UTILITY (0x3F): the LCD and LEDs follow
         rp->link.push({rs7007::PanelEvent::Sw, 0x3F, 1});
         sleep_ms(150);

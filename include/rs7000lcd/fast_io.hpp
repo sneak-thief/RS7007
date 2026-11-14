@@ -62,6 +62,8 @@ public:
     std::function<void(uint64_t)> scsi_wait;
     // Set by the harness: true while SWP30 register 0x30F is the free-running sample counter (no recording).
     std::function<bool()> counter_free;
+    // Machine time in ns that the CPU sees at instruction count n (the SWP30 clock): n x 25 at cpu speed 1.
+    std::function<uint64_t(uint64_t)> ns_at = [](uint64_t n) { return n * 25; };
 
 private:
     bool delay_wait(Sh3Cpu& c);

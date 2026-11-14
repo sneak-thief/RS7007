@@ -1,9 +1,13 @@
-# RS7007 as a plug-in (JUCE): VST3 on Windows, VST3 and Audio Unit on macOS.  Built when the top-level
+# RS7007 as a plug-in (JUCE): VST3 on Windows, VST3 and Audio Unit on macOS, CLAP and VST3 on Linux.  Built when the top-level
 # CMakeLists.txt is configured with -DRS7007_PLUGIN=ON:
 #
 #   Windows (from Linux / WSL):
 #   cmake -S . -B build-vst3 -DRS7007_PLUGIN=ON -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build-vst3 --target RS7007_VST3
+#
+#   Linux (CLAP and VST3; -DRS7007_CLAP=ON fetches clap-juce-extensions):
+#   cmake -S . -B build-linux -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON -DCMAKE_BUILD_TYPE=Release
+#   cmake --build build-linux --target RS7007_CLAP RS7007_VST3
 #
 #   macOS (Xcode; one universal binary for Apple silicon and Intel; .github/workflows/macos-plugins.yml does the same):
 #   cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
@@ -33,7 +37,7 @@ else()
 endif()
 
 # The plug-in's version (shown in its menu, and what the host sees) and the project's page (the menu links to it)
-set(RS7007_VERSION 0.9.0)
+set(RS7007_VERSION 0.9.1)
 set(RS7007_HOMEPAGE "https://github.com/sneak-thief/RS7007" CACHE STRING "the page the plug-in's menu links to")
 
 juce_add_plugin(RS7007
@@ -67,6 +71,36 @@ target_compile_definitions(RS7007 PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0
   JUCE_REPORT_APP_USAGE=0 JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0
   "RS7007_VERSION=\"${RS7007_VERSION}\"" "RS7007_HOMEPAGE=\"${RS7007_HOMEPAGE}\"")
+# CLAP (https://cleveraudio.org): JUCE 7 has no CLAP format; free-audio's clap-juce-extensions adds an RS7007_CLAP
+# target that wraps the same processor and editor.  -DRS7007_CLAP_EXT_DIR=<a checkout with its submodules>, or it is
+# downloaded at configure time (pinned below).  MIT licence (THIRD_PARTY_NOTICES.md).
+option(RS7007_CLAP "Also build the plug-in as CLAP (clap-juce-extensions)" OFF)
+set(RS7007_CLAP_EXT_DIR "" CACHE PATH "A clap-juce-extensions checkout (empty: download it)")
+if(RS7007_CLAP)
+  if(RS7007_CLAP_EXT_DIR)
+    add_subdirectory(${RS7007_CLAP_EXT_DIR} ${CMAKE_BINARY_DIR}/clap-juce-extensions EXCLUDE_FROM_ALL)
+  else()
+    include(FetchContent)
+    FetchContent_Declare(clap_juce_extensions
+      GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+      GIT_TAG 7adee3a1bd4684d4caa5601100e364abccff4b4d   # 2026-10-06 (CLAP 1.2.7)
+      GIT_SUBMODULES_RECURSE TRUE)
+    FetchContent_MakeAvailable(clap_juce_extensions)
+  endif()
+  clap_juce_extensions_plugin(TARGET RS7007
+    CLAP_ID "io.github.sneak-thief.rs7007"
+    CLAP_FEATURES instrument synthesizer sampler stereo)
+endif()
+
+if(UNIX AND NOT APPLE)
+  # Linux: libstdc++ and libgcc linked in, so the plug-in does not depend on the host's C++ runtime
+  foreach(t RS7007_VST3 RS7007_CLAP)
+    if(TARGET ${t})
+      target_link_options(${t} PRIVATE -static-libgcc -static-libstdc++)
+    endif()
+  endforeach()
+endif()
+
 if(MINGW)
   target_compile_options(RS7007 PRIVATE "SHELL:-include cstring" "SHELL:-include cstdlib")
   # one DLL with nothing beside it: libstdc++, libgcc and winpthread linked in
@@ -91,6 +125,15 @@ if(RS7007_PLUGIN_TESTS)
   target_compile_definitions(rs7007_editor_shot PRIVATE $<TARGET_PROPERTY:RS7007,COMPILE_DEFINITIONS>)
   target_compile_definitions(rs7007_editor_shot PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
   target_link_libraries(rs7007_editor_shot PRIVATE RS7007)
+  if(RS7007_CLAP AND UNIX AND NOT APPLE)
+    # a CLAP host with only the CLAP headers: loads RS7007.clap and checks it (tests/clap_host.cpp)
+    add_executable(rs7007_clap_host tests/clap_host.cpp)
+    target_include_directories(rs7007_clap_host PRIVATE ${clap_juce_extensions_SOURCE_DIR}/clap-libs/clap/include
+                               ${RS7007_CLAP_EXT_DIR}/clap-libs/clap/include)
+    target_compile_features(rs7007_clap_host PRIVATE cxx_std_17)
+    find_package(X11 REQUIRED)
+    target_link_libraries(rs7007_clap_host PRIVATE ${CMAKE_DL_LIBS} X11::X11)
+  endif()
   if(MINGW)
     foreach(t rs7007_vst3_host rs7007_editor_shot)
       target_compile_options(${t} PRIVATE "SHELL:-include cstring" "SHELL:-include cstdlib")
