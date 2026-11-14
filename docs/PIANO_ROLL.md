@@ -1,5 +1,7 @@
 # Piano Roll
 
+Editing MIDI data is on the RS7000 can get tiresome so I added a Piano Roll option.
+
 The browser panel's **Piano Roll** button (between Sound and MIDI CC Pickup) turns on a piano roll editor for the
 phrases of the current pattern. The native panel window (`--panel-native`) has the same button and the same editor, in
 a window of its own (README_NATIVE_PANEL.md, "Piano Roll"; below, "In the native window"). With it on, pressing **EDIT** on the RS7000 to edit the current track's events opens
