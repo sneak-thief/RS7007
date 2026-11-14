@@ -1,0 +1,112 @@
+# The plug-ins for Windows, macOS and Linux in one run (README_VST3.md, "GitHub Actions"):
+#   Windows (x64):  RS7007.vst3, RS7007.clap             MinGW-w64 cross-build on Ubuntu 24.04
+#   macOS (11+):    RS7007.component, .vst3, .clap      universal (Apple silicon + Intel), Xcode, signed ad hoc
+#   Linux (x86-64): RS7007.vst3, RS7007.clap             clang on Ubuntu 24.04 (glibc 2.39)
+# Each is packed with its licences, README.txt and SOURCE.txt (scripts/package_plugins.sh, plugin/dist/) and kept as
+# the run's artifact RS7007-<platform>.  Start it from the Actions tab ("Plug-ins", Run workflow: tick the platforms),
+# or push a tag v*: then all three are built and the zips are attached to that tag's release (a draft is made if the
+# tag has no release yet).
+name: Plug-ins
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows: { description: "Windows (VST3, CLAP)", type: boolean, default: true }
+      macos:   { description: "macOS (AU, VST3, CLAP)", type: boolean, default: true }
+      linux:   { description: "Linux (VST3, CLAP)", type: boolean, default: true }
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build mingw-w64
+      - name: Configure (JUCE 7.0.12 and clap-juce-extensions are fetched)
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON
+          -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
+      - name: Build                    # JUCE's big files take about 1.5 GB of memory each to compile
+        run: cmake --build build -j4 --target RS7007_VST3 RS7007_CLAP
+      - name: Package
+        run: bash scripts/package_plugins.sh Windows-x64 build out
+      - uses: actions/upload-artifact@v4
+        with: { name: RS7007-Windows-x64, path: "out/*.zip" }
+
+  macos:
+    if: github.event_name != 'workflow_dispatch' || inputs.macos
+    runs-on: macos-15
+    env:
+      # also for JUCE's helper tool juceaide, which is built at configure time in a CMake run of its own: without it,
+      # it is built for the runner's macOS 15, where JUCE 7's CGWindowListCreateImage call no longer compiles
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools
+        run: xcodebuild -version; cmake --version
+      - name: Configure (JUCE 7.0.12 and clap-juce-extensions are fetched)
+        run: >
+          cmake -S . -B build -G Xcode -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON
+          "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Build
+        run: cmake --build build --config Release --target RS7007_AU RS7007_VST3 RS7007_CLAP -- -quiet
+      - name: Sign (ad hoc) and check
+        run: |
+          A=build/plugin/RS7007_artefacts/Release
+          for b in "$A/AU/RS7007.component" "$A/VST3/RS7007.vst3" "$A/CLAP/RS7007.clap"; do
+            codesign --force --deep --sign - "$b"
+            lipo -info "$b/Contents/MacOS/RS7007"
+          done
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$A/AU/RS7007.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -v aumu Rs7k Rs77
+      - name: Package
+        run: bash scripts/package_plugins.sh macOS build out
+      - uses: actions/upload-artifact@v4
+        with: { name: RS7007-macOS, path: "out/*.zip" }
+
+  linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install clang and the libraries
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang
+          libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype-dev
+          libfontconfig1-dev
+      - name: Configure (JUCE 7.0.12 and clap-juce-extensions are fetched)
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - name: Build
+        run: cmake --build build -j4 --target RS7007_VST3 RS7007_CLAP
+      - name: Package
+        run: bash scripts/package_plugins.sh Linux-x64 build out
+      - uses: actions/upload-artifact@v4
+        with: { name: RS7007-Linux-x64, path: "out/*.zip" }
+
+  release:
+    # for a tag: attach every zip that was built to the tag's release
+    needs: [windows, macos, linux]
+    if: startsWith(github.ref, 'refs/tags/') && !cancelled()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "RS7007-*", path: zips, merge-multiple: true }
+      - name: Attach to the release
+        run: |
+          ls -la zips
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "RS7007 ${GITHUB_REF_NAME#v}" --notes ""
+          gh release upload "$GITHUB_REF_NAME" zips/*.zip --clobber

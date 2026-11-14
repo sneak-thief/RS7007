@@ -1,7 +1,8 @@
-# RS7007 as a plug-in instrument (Windows VST3, macOS VST3 and AU, Linux CLAP and VST3)
+# RS7007 as a plug-in instrument (Windows CLAP and VST3, macOS VST3 and AU, Linux CLAP and VST3)
 
 `plugin/` builds the emulator as an instrument plug-in with [JUCE](https://juce.com) 7: one emulated RS7000 per
-plug-in instance, played by the host's audio callback, with the front panel in the plug-in's window. Windows: VST3.
+plug-in instance, played by the host's audio callback, with the front panel in the plug-in's window. Windows: VST3
+and CLAP.
 macOS: VST3 and Audio Unit, one universal binary each for Apple silicon and Intel (see "macOS" below). Linux (x86-64):
 CLAP and VST3 (see "Linux" below).
 
@@ -23,6 +24,19 @@ cmake --build build-vst3 -j4 --target RS7007_VST3
 # -> build-vst3/plugin/RS7007_artefacts/Release/VST3/RS7007.vst3
 ```
 
+Add `-DRS7007_CLAP=ON` and the target `RS7007_CLAP` for `RS7007.clap` as well (clap-juce-extensions, as on Linux
+below); install it in `C:\Program Files\Common Files\CLAP\`. Checked 2026-11-14 under Wine with a minimal CLAP host:
+it loads, reports 0.9.1, activates and processes.
+
+**GitHub Actions (all three systems):** `.github/workflows/plugins.yml` builds the plug-ins for Windows (CLAP and
+VST3, MinGW-w64), macOS (AU, CLAP and VST3, universal) and Linux (CLAP and VST3, clang) on GitHub's machines. Start it
+from the repository's **Actions** tab ("Plug-ins", **Run workflow**, with a tick for each system to build), or push a
+tag `v...` to build all three. Each system's plug-ins are packed with their licences, `README.txt` and `SOURCE.txt`
+(`scripts/package_plugins.sh`, texts in `plugin/dist/`, the version from `plugin/CMakeLists.txt`) into
+`RS7007-<version>-<system>.zip`, kept as the run's **RS7007-Windows-x64**, **RS7007-macOS** and **RS7007-Linux-x64**
+artifacts; for a tag they are also attached to the tag's release (made as a draft if there is none yet). The three
+build at the same time; a run takes roughly 20-30 minutes.
+
 JUCE 7.0.12 is fetched with git at configure time (`-DRS7007_JUCE_DIR=...` uses a checkout instead). JUCE 8 does not build
 with Ubuntu's MinGW-w64 (its Direct2D renderer needs newer Windows headers than MinGW ships; llvm-mingw or MSVC have
 them); the plug-in's code is plain CMake and works with either toolchain. JUCE's big source files take about 1.5 GB of
@@ -33,24 +47,27 @@ in).
 
 macOS plug-ins have to be built on a Mac (Apple's SDK and tools). Two ways:
 
-**GitHub Actions (no Mac needed):** `.github/workflows/macos-plugins.yml` builds both on GitHub's macOS machines,
-signs them ad hoc, checks the AU with Apple's `auval`, and keeps them as the run's **RS7007-macOS** artifact
-(`RS7007-vst3-macos.zip`, `RS7007-au-macos.zip`). Start it from the repository's **Actions** tab ("macOS plug-ins",
-**Run workflow**), or push a tag `v...`. On a private repository macOS minutes count ten times against the free
-allowance; one run takes roughly 15-25 minutes.
+**GitHub Actions (no Mac needed):** the "Plug-ins" workflow (`.github/workflows/plugins.yml`, see "GitHub Actions"
+above; tick only macOS for a Mac build alone) builds the AU, VST3 and CLAP on GitHub's macOS machines, signs them ad
+hoc, checks the AU with Apple's `auval`, and keeps them as the run's **RS7007-macOS** artifact. It sets
+`MACOSX_DEPLOYMENT_TARGET=11.0` for the whole configure: JUCE builds its helper tool `juceaide` in a CMake run of its
+own, which otherwise targets the runner's macOS 15, where JUCE 7's `CGWindowListCreateImage` call no longer compiles.
+On a private repository macOS minutes count ten times against the free allowance.
 
 **On a Mac** (Xcode or its command line tools, and CMake 3.22 or newer, e.g. `brew install cmake`):
 
 ```
-cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
-cmake --build build-mac --config Release --target RS7007_VST3 RS7007_AU
+export MACOSX_DEPLOYMENT_TARGET=11.0
+cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+cmake --build build-mac --config Release --target RS7007_VST3 RS7007_AU RS7007_CLAP
 # -> build-mac/plugin/RS7007_artefacts/Release/VST3/RS7007.vst3 and .../AU/RS7007.component
 codesign --force --deep --sign - build-mac/plugin/RS7007_artefacts/Release/VST3/RS7007.vst3
 codesign --force --deep --sign - build-mac/plugin/RS7007_artefacts/Release/AU/RS7007.component
+codesign --force --deep --sign - build-mac/plugin/RS7007_artefacts/Release/CLAP/RS7007.clap
 ```
 
 **Installing:** copy `RS7007.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `RS7007.component` to
-`~/Library/Audio/Plug-Ins/Components/`, then let the host rescan (for Logic, GarageBand and other AU hosts, logging
+`~/Library/Audio/Plug-Ins/Components/` (and `RS7007.clap` to `~/Library/Audio/Plug-Ins/CLAP/`), then let the host rescan (for Logic, GarageBand and other AU hosts, logging
 out and in is the sure way). Files that came from a download are quarantined by macOS; clear that once with
 
 ```

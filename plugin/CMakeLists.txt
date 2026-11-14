@@ -9,9 +9,9 @@
 #   cmake -S . -B build-linux -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build-linux --target RS7007_CLAP RS7007_VST3
 #
-#   macOS (Xcode; one universal binary for Apple silicon and Intel; .github/workflows/macos-plugins.yml does the same):
-#   cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
-#   cmake --build build-mac --config Release --target RS7007_VST3 RS7007_AU
+#   macOS (Xcode; one universal binary for Apple silicon and Intel; .github/workflows/plugins.yml does the same):
+#   cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+#   cmake --build build-mac --config Release --target RS7007_VST3 RS7007_AU RS7007_CLAP
 #
 # JUCE: -DRS7007_JUCE_DIR=<a JUCE 7 checkout>, or it is downloaded (JUCE 7.0.12) at configure time.  JUCE is GPLv3 /
 # commercial (README_VST3.md): the plug-in binary takes JUCE's licence; the emulator's code stays BSD-3-Clause.
@@ -23,6 +23,12 @@
 cmake_minimum_required(VERSION 3.22)
 if(APPLE)
   set(RS7007_FORMATS VST3 AU)                        # (C / OBJC / OBJCXX: enabled by the top-level CMakeLists.txt)
+  # JUCE builds its helper tool juceaide at configure time in a CMake run of its own, which only sees the environment:
+  # without this it targets the Mac's own macOS, and on macOS 15 SDKs JUCE 7's CGWindowListCreateImage call no longer
+  # compiles for 15.0 or newer.
+  if(NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET} AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(ENV{MACOSX_DEPLOYMENT_TARGET} "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  endif()
 else()
   set(RS7007_FORMATS VST3)
 endif()
@@ -105,7 +111,11 @@ if(MINGW)
   target_compile_options(RS7007 PRIVATE "SHELL:-include cstring" "SHELL:-include cstdlib")
   # one DLL with nothing beside it: libstdc++, libgcc and winpthread linked in
   target_link_options(RS7007 PRIVATE -static -static-libgcc -static-libstdc++)
-  target_link_options(RS7007_VST3 PRIVATE -static -static-libgcc -static-libstdc++)
+  foreach(t RS7007_VST3 RS7007_CLAP)
+    if(TARGET ${t})
+      target_link_options(${t} PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+  endforeach()
 endif()
 target_link_libraries(RS7007
   PRIVATE rs7000machine rs7000svg juce::juce_audio_utils

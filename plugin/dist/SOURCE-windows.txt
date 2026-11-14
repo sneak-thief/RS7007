@@ -1,0 +1,21 @@
+Source code for these binaries
+==============================
+
+RS7007.vst3 and RS7007.clap (Windows) @VERSION@ are built by the repository's "Plug-ins" workflow
+from @REF@ of:
+
+  https://github.com/sneak-thief/RS7007
+
+Build them with:
+
+  cmake -S . -B build-win -G Ninja -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
+  cmake --build build-win --target RS7007_VST3 RS7007_CLAP
+
+with Ubuntu 24.04's MinGW-w64 GCC 13 (posix threads), JUCE 7.0.12 (https://github.com/juce-framework/JUCE/tree/7.0.12)
+and clap-juce-extensions commit 7adee3a1bd4684d4caa5601100e364abccff4b4d
+(https://github.com/free-audio/clap-juce-extensions, with its CLAP 1.2.7 and clap-helpers submodules), both fetched by
+the build. See README_VST3.md.
+
+Because these binaries link JUCE (and the VST3 one the Steinberg VST3 SDK) under the GNU GPLv3, you may copy, change
+and pass them on under the terms of the GPLv3 (licenses/GPL-3.0.txt).

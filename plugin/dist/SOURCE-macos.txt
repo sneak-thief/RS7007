@@ -1,0 +1,20 @@
+Source code for these binaries
+==============================
+
+RS7007.component, RS7007.vst3 and RS7007.clap (macOS) @VERSION@ are built by the repository's "Plug-ins" workflow
+from @REF@ of:
+
+  https://github.com/sneak-thief/RS7007
+
+Build them on a Mac (Xcode, CMake 3.22 or newer) with:
+
+  MACOSX_DEPLOYMENT_TARGET=11.0 cmake -S . -B build-mac -G Xcode -DRS7007_PLUGIN=ON -DRS7007_CLAP=ON \
+        "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+  cmake --build build-mac --config Release --target RS7007_AU RS7007_VST3 RS7007_CLAP
+
+with JUCE 7.0.12 (https://github.com/juce-framework/JUCE/tree/7.0.12) and clap-juce-extensions commit
+7adee3a1bd4684d4caa5601100e364abccff4b4d (https://github.com/free-audio/clap-juce-extensions, with its CLAP 1.2.7
+and clap-helpers submodules), both fetched by the build. See README_VST3.md.
+
+Because these binaries link JUCE (and the VST3 one the Steinberg VST3 SDK) under the GNU GPLv3, you may copy, change
+and pass them on under the terms of the GPLv3 (licenses/GPL-3.0.txt).
