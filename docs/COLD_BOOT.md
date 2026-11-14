@@ -1,6 +1,6 @@
 # Cold boot of the real dumps
 
-Inputs (the owner's own dumps; not part of this project):
+Inputs (your own rom dumps; not part of this project):
 
 | File | Chip | Content |
 |---|---|---|
@@ -56,6 +56,8 @@ OS address = flash address + `0x8BFF0000` (flash `0x20000` -> `0x8C010000`).
 * **CS5 + `0x40000..0x7FFFF`**: the OS programs a second SWP30-style register file there and waits for a position that never comes; an all-ones read ends the wait, so the window is an open bus.
 * **SCIF TDFE** is set again at the end of a frame when the FIFO is at or below the trigger (see README_STATUS.md, (i)).
 * **"Backup Battery Low"**: shown because the battery-backed SRAM is empty ("SRAM is destroyed" / "Factory Set!"); a panel key press closes it.
+
+![boot sequence](boot_sequence.png)
 
 ## Open
 
