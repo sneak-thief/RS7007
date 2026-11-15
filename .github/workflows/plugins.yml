@@ -5,7 +5,7 @@
 # Each is packed with its licences, README.txt and SOURCE.txt (scripts/package_plugins.sh, plugin/dist/) and kept as
 # the run's artifact RS7007-<platform>.  Start it from the Actions tab ("Plug-ins", Run workflow: tick the platforms),
 # or push a tag v*: then all three are built and the zips are attached to that tag's release (a draft is made if the
-# tag has no release yet).
+# tag has no release yet).  The tag's number (v0.9.2 -> 0.9.2) becomes the plug-in's version and the zips' names.
 name: Plug-ins
 
 on:
@@ -23,6 +23,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - name: Version from the tag     # the plug-in and the zips take RS7007_VERSION from plugin/CMakeLists.txt
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
       # JUCE's helper tool juceaide is built for this Linux machine first (at configure time), with juce_gui_basics
       # and juce_graphics: that needs the X11 and font headers even though the plug-ins are for Windows
       - name: Install MinGW-w64 (and the Linux headers for juceaide)
@@ -49,6 +52,9 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v5
+      - name: Version from the tag     # the plug-in and the zips take RS7007_VERSION from plugin/CMakeLists.txt
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
       - name: Tools
         run: xcodebuild -version; cmake --version
       - name: Configure (JUCE 7.0.12 and clap-juce-extensions are fetched)
@@ -81,6 +87,9 @@ jobs:
     # and ld the JUCE library's symbols are not found: "undefined reference to juce::String::~String()")
     steps:
       - uses: actions/checkout@v5
+      - name: Version from the tag     # the plug-in and the zips take RS7007_VERSION from plugin/CMakeLists.txt
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
       - name: Install clang, LLVM's linker tools and the libraries
         run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang llvm lld
