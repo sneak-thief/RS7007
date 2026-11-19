@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Version from the tag     # the plug-in and the zips take RS7007_VERSION from plugin/CMakeLists.txt
         if: startsWith(github.ref, 'refs/tags/v')
-        run: sed -i "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
+        run: sed -i.bak "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
       # JUCE's helper tool juceaide is built for this Linux machine first (at configure time), with juce_gui_basics
       # and juce_graphics: that needs the X11 and font headers even though the plug-ins are for Windows
       - name: Install MinGW-w64 (and the Linux headers for juceaide)
@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Version from the tag     # the plug-in and the zips take RS7007_VERSION from plugin/CMakeLists.txt
         if: startsWith(github.ref, 'refs/tags/v')
-        run: sed -i "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
+        run: sed -i.bak "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
       - name: Tools
         run: xcodebuild -version; cmake --version
       - name: Configure (JUCE 7.0.12 and clap-juce-extensions are fetched)
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Version from the tag     # the plug-in and the zips take RS7007_VERSION from plugin/CMakeLists.txt
         if: startsWith(github.ref, 'refs/tags/v')
-        run: sed -i "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
+        run: sed -i.bak "s/^set(RS7007_VERSION .*/set(RS7007_VERSION ${GITHUB_REF_NAME#v})/" plugin/CMakeLists.txt
       - name: Install clang, LLVM's linker tools and the libraries
         run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang llvm lld
