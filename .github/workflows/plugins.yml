@@ -4,8 +4,8 @@
 #   Linux (x86-64): RS7007.vst3, RS7007.clap             clang on Ubuntu 24.04 (glibc 2.39)
 # Each is packed with its licences, README.txt and SOURCE.txt (scripts/package_plugins.sh, plugin/dist/) and kept as
 # the run's artifact RS7007-<platform>.  Start it from the Actions tab ("Plug-ins", Run workflow: tick the platforms),
-# or push a tag v*: then all three are built and the zips are attached to that tag's release (a draft is made if the
-# tag has no release yet).  The tag's number (v0.9.3 -> 0.9.3) becomes the plug-in's version and the zips' names.
+# or push a tag v*: then all three are built and the zips are attached to that tag's release (made and published if the
+# tag has none yet; a draft instead when a platform failed).  The tag's number (v0.9.4 -> 0.9.4) becomes the plug-in's version and the zips' names.
 name: Plug-ins
 
 on:
@@ -123,8 +123,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { pattern: "RS7007-*", path: zips, merge-multiple: true }
       - name: Attach to the release
+        env:
+          ALL_BUILT: ${{ needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
         run: |
           ls -la zips
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "RS7007 ${GITHUB_REF_NAME#v}" --notes ""
+          v=${GITHUB_REF_NAME#v}
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME exists: the zips go onto it"
+          else
+            # none yet: published when all three platforms were built, else a draft to check first
+            cat > notes.md <<NOTES
+          RS7007 $v: the RS7000 music production studio emulator as a plug-in for Windows (VST3, CLAP), macOS (AU, VST3, CLAP) and Linux (VST3, CLAP).
+
+          It needs the RS7000's own firmware and wave ROM (not included). Free software under the GNU GPLv3: the source is this repository.
+          NOTES
+            draft=--draft; [ "$ALL_BUILT" = true ] && draft=
+            gh release create "$GITHUB_REF_NAME" $draft --verify-tag --title "RS7007 $v" --notes-file notes.md
+          fi
           gh release upload "$GITHUB_REF_NAME" zips/*.zip --clobber

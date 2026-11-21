@@ -35,10 +35,9 @@ output on to other tracks; hosts that route plug-in MIDI (Ableton Live, Bitwig, 
 README_VST3.md has the details: the menu, the Piano Roll, saving, the SRAM file, MIDI.
 
 Licences
-  LICENSE.txt             the emulator's own code (BSD 3-Clause)
+  LICENSE.txt             RS7007's licence: the GNU General Public License version 3. You may copy, change
+                          and pass these plug-ins on, also for money, under its terms (SOURCE.txt: the source).
   THIRD_PARTY_NOTICES.md  the code it includes, with their notices
-  licenses/GPL-3.0.txt    the binaries link JUCE 7 (and the VST3 one the Steinberg VST3 SDK), used under the GNU
-                          GPLv3, so the binaries are distributed under the GPLv3
   licenses/clap-juce-extensions.txt, licenses/CLAP.txt, licenses/clap-helpers.txt
                           MIT licences of the CLAP wrapper and SDK linked into RS7007.clap
   SOURCE.txt              where the source of these binaries is

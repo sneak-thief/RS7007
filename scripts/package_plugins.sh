@@ -20,9 +20,8 @@ case $platform in
 esac
 for b in "${bundles[@]}"; do cp -R "$art/$b" "$dir/"; done
 
-cp LICENSE "$dir/LICENSE.txt"
+cp LICENSE "$dir/LICENSE.txt"                     # (the GNU GPLv3: RS7007 and the plug-ins)
 cp THIRD_PARTY_NOTICES.md README_VST3.md "$dir/"
-cp plugin/dist/licenses/GPL-3.0.txt "$dir/licenses/"
 clap=$build/_deps/clap_juce_extensions-src
 cp "$clap/LICENSE.md" "$dir/licenses/clap-juce-extensions.txt"
 cp "$clap/clap-libs/clap/LICENSE" "$dir/licenses/CLAP.txt"

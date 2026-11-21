@@ -386,10 +386,12 @@ The register details, and what has been checked, are in [docs/SMARTMEDIA.md](doc
 
 ## License
 
-RS7007 is released under the BSD 3-Clause License ([LICENSE](LICENSE)), the license of the code it builds on.
+RS7007 is free software, released under the GNU General Public License version 3 ([LICENSE](LICENSE)): you may use,
+copy, change and pass it on, also for money, as long as whatever you pass on stays under the GPLv3 with its full source
+code. The plug-ins (VST3, AU, CLAP) are GPLv3 too; they link JUCE, which is used under the same licence.
 
-The plug-in binaries (VST3, AU, CLAP) link JUCE, which is used under the GNU GPLv3, so those binaries are distributed
-under the GPLv3 ([README_VST3.md](README_VST3.md)). The emulator's own code stays BSD 3-Clause.
+Parts that came from elsewhere keep their own licences, all of which allow their use in a GPLv3 program (below and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## Third-party code
 
@@ -401,3 +403,4 @@ Windows build downloads SDL2 (zlib). The plug-in build downloads JUCE (GPLv3) an
 keep it with binary releases.
 
 Yamaha's firmware, wave ROM and style data are not part of this project and are not covered by its license.
+Yamaha and RS7000 are trademarks of Yamaha Corporation; this project is not affiliated with or endorsed by Yamaha.

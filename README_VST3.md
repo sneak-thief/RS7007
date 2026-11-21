@@ -26,7 +26,7 @@ cmake --build build-vst3 -j4 --target RS7007_VST3
 
 Add `-DRS7007_CLAP=ON` and the target `RS7007_CLAP` for `RS7007.clap` as well (clap-juce-extensions, as on Linux
 below); install it in `C:\Program Files\Common Files\CLAP\`. Checked 2026-11-14 under Wine with a minimal CLAP host:
-it loads, reports 0.9.3, activates and processes.
+it loads, reports 0.9.4, activates and processes.
 
 **GitHub Actions (all three systems):** `.github/workflows/plugins.yml` builds the plug-ins for Windows (CLAP and
 VST3, MinGW-w64), macOS (AU, CLAP and VST3, universal) and Linux (CLAP and VST3, clang) on GitHub's machines. Start it
@@ -216,7 +216,7 @@ velocity. The window resizes with the panel's aspect ratio.
 The menu: the icon left of the MASTER EFFECT bar opens it, as in the other versions: Piano Roll, MIDI CC Pickup, LCD Contrast,
 Card (insert / eject: the panel has no card slot), Keys and **Setup...** (ROM files, card folder, host clock, MIDI out;
 the host does the audio), then **RS7007 on GitHub** (opens the project's page in the browser) and the plug-in's
-version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.3, which
+version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.4, which
 is also the version the host sees; `RS7007_HOMEPAGE`).
 
 The computer keyboard map is the native panel's (**Keys** in the menu shows it), Alt stand-ins for laptops included
@@ -300,7 +300,6 @@ names the format the plug-in was loaded as (VST3, AU or CLAP).
 
 ## Licence
 
-The plug-in links JUCE 7 and the VST3 SDK it ships, both under the GPLv3 (or commercial licences); the CLAP build
-also links clap-juce-extensions and the CLAP SDK (MIT). A binary of the
-plug-in that you pass on is therefore covered by that licence; the emulator's own code stays under its licence
-(LICENSE), and `plugin/` is kept apart so the other programs are built without JUCE. See THIRD_PARTY_NOTICES.md.
+RS7007 is GPLv3 (LICENSE), the plug-in included. It links JUCE 7 and the VST3 SDK it ships, both used under the GPLv3;
+the CLAP build also links clap-juce-extensions and the CLAP SDK (MIT). `plugin/` is kept apart so the other programs
+are built without JUCE. See THIRD_PARTY_NOTICES.md.

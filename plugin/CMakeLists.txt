@@ -14,7 +14,7 @@
 #   cmake --build build-mac --config Release --target RS7007_VST3 RS7007_AU RS7007_CLAP
 #
 # JUCE: -DRS7007_JUCE_DIR=<a JUCE 7 checkout>, or it is downloaded (JUCE 7.0.12) at configure time.  JUCE is GPLv3 /
-# commercial (README_VST3.md): the plug-in binary takes JUCE's licence; the emulator's code stays BSD-3-Clause.
+# commercial (README_VST3.md); RS7007 itself is GPLv3 as well (LICENSE).
 #
 # Windows from Linux / WSL with Ubuntu's MinGW-w64 (GCC): JUCE 7 (JUCE 8 needs the newer Windows headers of
 # llvm-mingw or MSVC, d2d1_3.h).  Two MinGW details are handled here: <cstring> / <cstdlib> are included first
@@ -43,7 +43,7 @@ else()
 endif()
 
 # The plug-in's version (shown in its menu, and what the host sees) and the project's page (the menu links to it)
-set(RS7007_VERSION 0.9.3)
+set(RS7007_VERSION 0.9.4)
 set(RS7007_HOMEPAGE "https://github.com/sneak-thief/RS7007" CACHE STRING "the page the plug-in's menu links to")
 
 juce_add_plugin(RS7007

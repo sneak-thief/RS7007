@@ -1,6 +1,8 @@
 # Third-party notices
 
-RS7007 includes or uses the following third-party code. Keep this file with source and binary releases.
+RS7007 is licensed under the GNU General Public License version 3 (LICENSE). It includes or uses the following
+third-party code, which keeps its own licence; every one of them allows its use in a GPLv3 program. Keep this file
+with source and binary releases.
 
 ## S-MU2000 SWP30 core and support code (`third_party/s-mu2000/`)
 
