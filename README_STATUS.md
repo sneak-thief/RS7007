@@ -2,20 +2,21 @@
 
 This is my personal preservation project, an emulation of the RS7000 that runs the RS7000 firmware. 
 
-I dumped the three program ROMs: IC37 + IC79 flash, IC93 style ROM: OS 1.22, kernel 1.10, data 1.20; the OS part is byte-for-byte the V1.22 update). 
+I dumped the three program ROMs: IC37 + IC79 flash, IC93 style ROM: OS 1.22, kernel 1.10, data 1.22; the OS part of the dump is byte-for-byte the V1.22 firmware update). 
 
-Nothing here contains Yamaha code. Want to use it? Dump it yourself. Last updated 2026-11-14.
+Nothing here contains Yamaha code. Want to use it? [Dump it yourself.](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper)
 
-How to build and use it: `README.md`. Subject-by-subject findings: `docs/`. This file is the state of each part,
-what is guessed, and the to-do list (with a dated log of what was done under each heading).
+How to build and use it: [README_TECHNICAL.md](README_TECHNICAL.md). Subject-by-subject findings: `docs/`. This file is the state of each part, what is guessed, and the to-do list (with a dated log of what was done under each heading).
 
 ## Where it stands
 
+From my personal perspective as a long-time user, the functionality is 100% and the sound is 99%. There are still some unknown registers in the vendored SWP30B tone generator DSP. Open an issue if you hear something amiss! 
+
 **The real firmware runs and the unit is playable.** With your dumps, the boot loader, the HI7700 kernel (1.10)
 and the OS (1.22) cold-boot to the main screen. From there:
-* **Sound:** patterns and styles play through the SWP30B, live (PulseAudio, WASAPI, the browser), with filters, LFO,
-  voice EQ and the output level calibrated against the owner's recordings of the unit.
-* **Panel:** the front panel works in a browser or a native window.
+* **Sound:** patterns and styles play through the SWP30B with filters, LFO,
+  voice EQ and the output level calibrated against recordings of my unit.
+* **Panel:** the standalone version has a panel works in a browser or a native window.
 * **MIDI:** IN / OUT A / OUT B reach the host's MIDI ports or Web MIDI, with steady timing.
 * **Storage:**
   * LOAD and SAVE work on SmartMedia (folder- or image-backed) and SCSI images;
@@ -36,7 +37,7 @@ The main open items are listed under "To-do" below:
 * the LFO rate-register conflict with S-MU2000 (`third_party/s-mu2000/README.md`) but this will be solved by the above;
 * a real MAME build.
 
-`docs/COLD_BOOT.md` describes the boot, and `scripts/cold_boot_check.sh` is its regression check.
+[docs/COLD_BOOT.md](docs/COLD_BOOT.md) describes the boot, and [scripts/cold_boot_check.sh](scripts/cold_boot_check.sh) is its regression check.
 
 ```
  SH-3 CPU + JIT ── bus ──┬── flash (IC37/IC79) / style ROM (IC93) / SDRAM / battery SRAM   (done; flash writes persist)
@@ -340,7 +341,7 @@ L = a week or more.
 
 ## Quick start
 
-See `README.md` ("Build" and "Run"). In short:
+See [README_TECHNICAL.md](README_TECHNICAL.md) ("Build" and "Run"). In short:
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ctest --test-dir build
