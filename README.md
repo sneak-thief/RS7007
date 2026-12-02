@@ -13,6 +13,7 @@ kernel and OS) on an emulated SH-3 CPU alongside models of the RS7000's chips:
 * battery SRAM and flash.
 
 It also adds:
+* Piano-roll in a pop-up window 
 * loading/saving up to 30x faster;
 * CPU speedup option to reduce glitching with heavy MIDI effects or changing styles (plugins only).
 
