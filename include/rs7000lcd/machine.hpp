@@ -88,6 +88,9 @@ public:
     bool tick_wake() const;
     bool idle_skip() const;
     void set_cpu_speed(unsigned speed);  // 1..4; takes effect at once, time stays continuous
+    // The output mutes (on by default): IC57's MUTEN (0x004 bit 4, Ssi::muten) mutes the AK4393 (its soft mute: 1024 frames from
+    // 0 dB to -inf and back) and shorts the outputs through the shunt transistors (at once: ~0.5 ms).  Off: never muted.
+    void set_output_mutes(bool on);
     uint64_t frames_rendered() const { return frames_; }
     // Storage traffic so far, in bytes: card pages (512 each), SCSI bytes and wave-memory words (2 each).  A host
     // watches it to tell when the OS loads or saves, and can then run the machine unpaced (rs7000_boot's I/O turbo).

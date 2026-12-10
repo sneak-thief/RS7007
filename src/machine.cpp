@@ -1,6 +1,8 @@
 #include "rs7000lcd/machine.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -80,6 +82,9 @@ struct Machine::Impl {
     FastIo fast_io;
     uint64_t chip_insn = 0, lcd_insn = 0;
     std::vector<int16_t> pending;            // frames the chip rendered beyond the last block (normally none)
+    // set_output_mutes: the gains of the AK4393's soft mute and of the shunt transistors (0 = muted; power-on: muted), run by
+    // on_frame on the thread that renders the chip
+    struct OutputMute { std::atomic<bool> on{true}; double dac = 0, shunt = 0; } mute;
 };
 
 Machine::Machine() : m_(new Impl) {}
@@ -93,6 +98,7 @@ uint64_t Machine::instructions() const { return m_->cpu ? m_->time_of(m_->cpu->i
 uint64_t Machine::cpu_instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }
 uint64_t Machine::idle_skipped() const { return m_->fast_io.stats().idle_insns; }
 void Machine::set_idle_skip(bool on) { m_->fast_io.idle_on = on; }
+void Machine::set_output_mutes(bool on) { m_->mute.on = on; }
 bool Machine::idle_skip() const { return m_->fast_io.idle_on; }
 void Machine::set_tick_wake(bool on) { m_->fast_io.tick_wake_on = on; }
 bool Machine::tick_wake() const { return m_->fast_io.tick_wake_on; }
@@ -191,11 +197,22 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
         // As rs7000_boot: the recorder always takes MELO 0/1 (with the DAC mix here, the OS's power-on wiring test
         // fails and Mono L records the silent side, docs/AUDIO_INPUT.md "Channels"); the frame is on the resampling
         // scale, unclamped (Swp30Port::on_frame).
-        m.swp.on_frame = [ssi, swp](int32_t& l, int32_t& r) {
+        Impl::OutputMute* mute = &m.mute;
+        m.swp.on_frame = [ssi, swp, mute](int32_t& l, int32_t& r) {
             const int32_t w0 = swp->melo(0) >> 5, w1 = swp->melo(1) >> 5;
             const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v, -32768, 32767)); };
             if (ssi->resampling()) { l = w0; r = w1; }
-            ssi->record_frame(sat(w0), sat(w1));
+            ssi->record_frame(sat(w0), sat(w1));       // (the recorder is ahead of the DAC: not muted)
+            // MUTEN (Ssi::muten, set_output_mutes): the AK4393's soft mute and the shunt transistors at the jacks
+            if (mute->on.load(std::memory_order_relaxed)) {
+                const bool m = ssi->muten();
+                mute->dac = m ? std::max(0.0, mute->dac - 1.0 / 1024) : std::min(1.0, mute->dac + 1.0 / 1024);
+                mute->shunt += ((m ? 0.0 : 1.0) - mute->shunt) * 0.0444;   // (tau ~0.5 ms)
+                if (mute->shunt > 0.99999) mute->shunt = 1;
+                else if (mute->shunt < 1e-5) mute->shunt = 0;
+                const double g = mute->dac * mute->shunt;
+                if (g < 1) { l = int32_t(std::lround(l * g)); r = int32_t(std::lround(r * g)); }
+            } else mute->dac = mute->shunt = 1;
         };
     }
     m.bus.map_device("cs6b", 0x18100000, 0x03F00000, 1, m.cs6b);
@@ -430,6 +447,7 @@ bool Machine::load_state(const uint8_t* data, size_t size, std::string* err) {
     if (!s.ok()) return fail(s.error());
     m.bus.contents_replaced();
     set_cpu_speed(want);
+    m.mute.dac = m.mute.shunt = m.ssi->muten() ? 0.0 : 1.0;   // (the mutes as the restored IC57 has them: no fade-in on loading)
     // The card: the same image as when the state was saved -> it simply stays in.  Otherwise (the OS had written to it,
     // its files went back to the folder and init() built a new image, or the folder changed) the OS is shown the card
     // taken out, and put back in a second later, so it reads the new one.

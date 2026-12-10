@@ -146,8 +146,9 @@ it is used when no flash file is set.)
 
 ## What it does
 
-* **Audio:** the RS7000's stereo output. The machine runs at its own 44.1 kHz; at other host rates the output is
-  resampled (Lagrange). The MASTER VOLUME knob on the panel scales it, as in `rs7000_boot`.
+* **Audio:** the RS7000's stereo output. The machine runs at its own 44.1 kHz and the output is taken to the host's
+  rate through the model of the output DAC (below), or with it off resampled plainly (Lagrange; none at 44.1 kHz). The
+  MASTER VOLUME knob on the panel scales it, as in `rs7000_boot`.
 * **MIDI in:** the host's MIDI goes to the RS7000's MIDI IN at its sample position. With **MIDI CC Pickup** (the
   menu) knob CCs wait until they reach the parameter's value (README_MIDI.md).
 * **MIDI out:** MIDI OUT A goes to the host's MIDI output (Setup: off, OUT A, OUT B or both). Note the RS7000's own
@@ -177,6 +178,20 @@ it is used when no flash file is set.)
   sequencer tick wakes it (`docs/TIMING.md`). Measured against a straight grid, drums alone at 1x: RMS 0.28 -> 0.23 ms,
   largest deviation 2.9 -> 1.7 ms (the unit: 0.25 / 2.7 ms). With all 16 tracks playing, 2x gives 0.23 / 1.7 ms and 4x
   0.14 / 1.2 ms. No extra host CPU. Takes effect at once; saved with the project.
+* **Model the output DACs (Setup, on by default):** the sound reaches the host as the unit's AK4393 DAC and analogue
+  stage put it on the jacks (`plugin/source/DacModel.h`):
+  * the DAC's filter: linear phase, flat to 0.4535 fs, at least 82 dB down from 0.546 fs (the datasheet: 75 dB), with the
+    chip's own 28/fs delay (0.63 ms at 44.1 kHz). At 48 and 96 kHz nothing above -108 dB folds back below 20 kHz;
+    the plain resampler's images reach -4.5 dB at 20 kHz (-16 dB at 15 kHz).
+  * the analogue stage (IC87, a differential 2nd-order low-pass, and IC88's gain stage): +0.09 dB at 10 kHz,
+    -0.21 dB at 20 kHz.
+  * the output mute: IC57's MUTEN (pin 195, `0x004` bit 4, `docs/SSI_IC57.md`) mutes the AK4393 (its soft mute:
+    1024 frames, 23 ms, each way) and shorts the outputs through TR6 / TR7 and TR14 / TR15 (at once). The OS mutes the
+    outputs for about 20 ms around every change of IC57's routing (the sampling SOURCE, the start of a recording), and
+    they stay muted until IC57 is set up at power-on.
+
+  It runs at 44.1 kHz too (the filter's passband edge and the analogue curve, as on the unit). Takes effect at once;
+  saved with the project. Off: the plain resampler and no mutes, as before.
 * **Saving:** the project keeps the whole machine: the CPU and its peripherals, the SDRAM (the patterns you are
   working on), the battery SRAM, the sample memory with its samples, the SWP30's voices and effects, the LCD and the
   panel. Opening the project goes on exactly where it was saved, with no boot and no load from the card (a test
@@ -216,7 +231,7 @@ velocity. The window resizes with the panel's aspect ratio.
 The menu: the icon left of the MASTER EFFECT bar opens it, as in the other versions: Piano Roll, MIDI CC Pickup, LCD Contrast,
 Card (insert / eject: the panel has no card slot), Keys and **Setup...** (ROM files, card folder, host clock, MIDI out;
 the host does the audio), then **RS7007 on GitHub** (opens the project's page in the browser) and the plug-in's
-version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.4, which
+version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.5, which
 is also the version the host sees; `RS7007_HOMEPAGE`).
 
 The computer keyboard map is the native panel's (**Keys** in the menu shows it), Alt stand-ins for laptops included

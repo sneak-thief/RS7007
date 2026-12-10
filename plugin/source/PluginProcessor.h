@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "DacModel.h"
 #include "PanelLink.h"
 
 namespace rs7007 {
@@ -92,6 +93,10 @@ public:
     // Setup's "Tighter timing": the sequencer task is woken on every sequencer tick (MachineConfig::tick_wake,
     // docs/TIMING.md).  On by default; saved with the project; applied before each block.
     std::atomic<bool> tick_wake{true};
+    // Setup's "Model the output DACs" (DacModel.h): the AK4393's filter and the analogue stage take the sound to the host's
+    // rate (at 44.1 kHz too), and IC57's MUTEN mutes the outputs (Machine::set_output_mutes).  On by default; saved with the
+    // project; applied before each block.  Off: the plain resampler (none at 44.1 kHz), no mutes.
+    std::atomic<bool> dac_model{true};
     std::atomic<int> midi_out_ports{1};
     std::atomic<int> open_editors{0};                  // (some hosts make a second editor before they delete the first)                // MIDI OUT to the host: 1 = A, 2 = B, 3 = A + B
     juce::String card_note() const;                    // the last card write-back
@@ -140,6 +145,9 @@ private:
     std::atomic<uint64_t> gen_{0};
     bool prepared_ = false;
     double host_rate_ = 44100;
+    dacmodel::Resampler dac_;                          // (designed in prepareToPlay; run by render_engine)
+    const void* dac_eng_ = nullptr;                    // the engine it last ran for (a new one: its history cleared)
+    bool dac_was_on_ = false;
     int max_block_ = 512;
 
     // I/O turbo (as rs7000_boot's): while the OS loads or saves, a worker runs the machine as fast as it goes and

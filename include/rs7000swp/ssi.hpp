@@ -61,6 +61,11 @@ public:
     // 0x004 = 0x006E: the record page with SOURCE = A/D INPUT (bit 6 without bit 11).  The A/D input is listened to
     // (and, with --audio-in-monitor, heard on the outputs) while this is set.
     bool ad_input() const { return (reg_[0x004 >> 1] & 0x0840) == 0x0040; }
+    // MUTEN (pin 195, active low -> OPMUTE: the AK4393's SMUTE and the shunt transistors TR6 / TR7, TR14 / TR15): 0x004 bit 4 set.
+    // The OS sets it around every change of the routing (flash 0x1943B0: bit 4, ~10 ms, the new 0x01C, ~10 ms, bit 4 off) and when
+    // a recording starts (0x196160), and its first write (0x002E, IC57's init) leaves it off.  Before that write (0x004 still 0:
+    // IC57 held in reset by SWP-RES / not yet set up) the outputs count as muted [I: the pin's level in reset is not known].
+    bool muten() const { const uint16_t r = reg_[0x004 >> 1]; return r == 0 || (r & 0x0010) != 0; }
     struct RecStats { uint64_t frames = 0, sessions = 0; };
     const RecStats& rec_stats() const { return rec_stats_; }
 

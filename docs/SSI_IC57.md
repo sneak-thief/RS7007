@@ -218,5 +218,13 @@ followed the swapped wiring, the 2026-10-31 model makes the test pass.
 | `0x006E` | record page, SOURCE = A/D INPUT |
 | `0x0A6E` | record page, SOURCE = STEREO OUT RESAMPLING |
 
+Bit 4 (0x0010) is **MUTEN** (pin 195, active low, to OPMUTE: the AK4393's SMUTE and the shunt transistors at the jacks)
+[F, I]. The OS's routing routine (flash `0x1943B0`) sets it (`0x003E`), waits about 10 ticks, writes the new routing to
+`0x01C` with interrupts masked, waits about 10 ticks again and writes the new source bits with bit 4 clear; the start of a
+recording (`0x196160`) sets it too, and the next routing change clears it. IC57's first write at power-on (`0x002E`)
+leaves it clear. That bit 4 drives pin 195 itself (and not some internal gate) is inferred from this use, not measured.
+`Ssi::muten()` reads it (a 0x004 still 0, before IC57's first write, counts as muted), and the plug-in's output DAC model
+(README_VST3.md, `Machine::set_output_mutes`) mutes the outputs with it.
+
 With bit 11 set the OS mixes the tone generator to MELO 0/1 (the DAC pair from the MEG goes silent); IC57 records
 that pair and sends it on to the outputs. The emulator treats bit 11 as "MELO 0/1 to the outputs and the recorder".

@@ -5,7 +5,7 @@
 # Each is packed with its licences, README.txt and SOURCE.txt (scripts/package_plugins.sh, plugin/dist/) and kept as
 # the run's artifact RS7007-<platform>.  Start it from the Actions tab ("Plug-ins", Run workflow: tick the platforms),
 # or push a tag v*: then all three are built and the zips are attached to that tag's release (made and published if the
-# tag has none yet; a draft instead when a platform failed).  The tag's number (v0.9.4 -> 0.9.4) becomes the plug-in's version and the zips' names.
+# tag has none yet; a draft instead when a platform failed).  The tag's number (v0.9.5 -> 0.9.5) becomes the plug-in's version and the zips' names.
 name: Plug-ins
 
 on:

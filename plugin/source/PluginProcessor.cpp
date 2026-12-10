@@ -318,6 +318,7 @@ void Processor::turbo_main() {
             while (busy && clk::now() - t0 < std::chrono::milliseconds(20)) {
                 if (const unsigned s = unsigned(valid_cpu_speed(cpu_speed.load())); e.machine.cpu_speed() != s) e.machine.set_cpu_speed(s);
                 e.machine.set_idle_skip(idle_skip.load()); e.machine.set_tick_wake(tick_wake.load());
+                e.machine.set_output_mutes(dac_model.load());
                 e.machine.render(pcm.data(), 512);
                 e.out.clear();                             // (MIDI OUT during a load is not sent on)
                 e.frames_since_service += 512;
@@ -382,6 +383,8 @@ void Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         host_rate_ = sampleRate > 0 ? sampleRate : 44100;
         max_block_ = std::max(64, samplesPerBlock);
         if (eng_) { for (auto& r : eng_->rs) r.reset(); eng_->fifo_n = 0; }
+        dac_.prepare(dacmodel::ak4393_rs7000(), kRate, host_rate_, 2);   // (once per rate: ~0.1 s)
+        dac_.reset();
     }
     prepared_ = true;
     if (status_ == Status::Idle) start_boot(false);
@@ -586,6 +589,7 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
         const uint32_t n = uint32_t(std::min<uint64_t>(512, total - done));
         if (const unsigned s = unsigned(valid_cpu_speed(cpu_speed.load())); m.cpu_speed() != s) m.set_cpu_speed(s);
         m.set_idle_skip(idle_skip.load()); m.set_tick_wake(tick_wake.load());
+        m.set_output_mutes(dac_model.load());
         m.render(e->pcm.data(), n);
         e->out.clear();
         done += n;
@@ -628,10 +632,13 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
 
 void Processor::render_engine(Engine& e, juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     const int N = buffer.getNumSamples();
-    const bool direct = std::fabs(host_rate_ - kRate) < 0.5;
-    const double ratio = kRate / host_rate_;               // 44.1 kHz frames per host frame
+    const bool dac = dac_model.load();                     // the output DAC model: through its filter at every rate
+    const bool same_rate = std::fabs(host_rate_ - kRate) < 0.5;
+    const bool direct = !dac && same_rate;
+    const double ratio = same_rate ? 1.0 : kRate / host_rate_;   // 44.1 kHz frames per host frame
     const size_t have = e.fifo_n;
-    size_t M = direct ? size_t(N) : size_t(std::max<long>(1, long(std::ceil(N * ratio)) + 4 - long(have)));
+    // (at 44.1 kHz the DAC filter takes exactly a frame per frame: no frames ahead, no latency beyond the DAC's own)
+    size_t M = direct || (dac && same_rate) ? size_t(N) : size_t(std::max<long>(1, long(std::ceil(N * ratio)) + 4 - long(have)));
     if (e.pcm.size() < 2 * M) e.pcm.resize(2 * M);          // (only for a host block over 8192 frames)
     auto frame_of = [&](int pos) -> uint32_t {
         if (direct) return uint32_t(std::clamp(pos, 0, int(M) - 1));
@@ -702,6 +709,7 @@ void Processor::render_engine(Engine& e, juce::AudioBuffer<float>& buffer, juce:
     e.out.clear();
     if (const unsigned s = unsigned(valid_cpu_speed(cpu_speed.load())); e.machine.cpu_speed() != s) e.machine.set_cpu_speed(s);
     e.machine.set_idle_skip(idle_skip.load()); e.machine.set_tick_wake(tick_wake.load());
+    e.machine.set_output_mutes(dac);
     const double ns0 = double(e.machine.instructions()) * Machine::kNsPerInsn;
     e.machine.render(e.pcm.data(), M, e.midi_in.data(), e.midi_in.size());
     e.frames_since_service += M;
@@ -720,11 +728,20 @@ void Processor::render_engine(Engine& e, juce::AudioBuffer<float>& buffer, juce:
         }
         e.fifo_n = have + M;
         int used = 0;
-        for (int c = 0; c < std::min(nch, 2); ++c) used = e.rs[c].process(ratio, e.fifo[c].data(), buffer.getWritePointer(c), N);
+        if (dac) {
+            if (!dac_.ready() || std::fabs(dac_.ratio() - ratio) > 1e-9) dac_.prepare(dacmodel::ak4393_rs7000(), kRate, host_rate_, 2);
+            if (!dac_was_on_ || dac_eng_ != &e) { dac_.reset(); dac_eng_ = &e; }
+            const float* in[2] = {e.fifo[0].data(), e.fifo[1].data()};
+            float* out[2] = {nch > 0 ? buffer.getWritePointer(0) : nullptr, nch > 1 ? buffer.getWritePointer(1) : nullptr};
+            used = dac_.process(in, int(e.fifo_n), out, N);
+            for (auto& r : e.rs) r.reset();                // (ready for a switch back)
+        } else
+            for (int c = 0; c < std::min(nch, 2); ++c) used = e.rs[c].process(ratio, e.fifo[c].data(), buffer.getWritePointer(c), N);
         const size_t u = std::min<size_t>(size_t(used), e.fifo_n);
         for (int c = 0; c < 2; ++c) std::memmove(e.fifo[c].data(), e.fifo[c].data() + u, (e.fifo_n - u) * sizeof(float));
         e.fifo_n -= u;
     }
+    dac_was_on_ = dac;
     for (int c = 2; c < nch; ++c) buffer.clear(c, 0, N);
 
     // ---- MIDI OUT A / B to the host ----
@@ -808,6 +825,7 @@ void Processor::getStateInformation(juce::MemoryBlock& dest) {
     t.setProperty("cpu_speed", cpu_speed.load(), nullptr);
     t.setProperty("idle_skip", idle_skip.load(), nullptr);
     t.setProperty("tick_wake", tick_wake.load(), nullptr);
+    t.setProperty("dac_model", dac_model.load(), nullptr);
     t.setProperty("midi_out", midi_out_ports.load(), nullptr);
     t.setProperty("lcd_contrast", view.lcd_contrast, nullptr);
     t.setProperty("lcd_hue", view.lcd_hue, nullptr);
@@ -842,6 +860,7 @@ void Processor::setStateInformation(const void* data, int size) {
     cpu_speed = valid_cpu_speed(int(t.getProperty("cpu_speed", 4)));
     idle_skip = bool(t.getProperty("idle_skip", true));
     tick_wake = bool(t.getProperty("tick_wake", true));
+    dac_model = bool(t.getProperty("dac_model", true));
     midi_out_ports = std::clamp(int(t.getProperty("midi_out", 1)), 0, 3);
     view.lcd_contrast = std::clamp(int(t.getProperty("lcd_contrast", 50)), 0, 100);
     view.lcd_hue = std::clamp(int(t.getProperty("lcd_hue", 0)), 0, 100);

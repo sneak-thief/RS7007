@@ -43,7 +43,7 @@ else()
 endif()
 
 # The plug-in's version (shown in its menu, and what the host sees) and the project's page (the menu links to it)
-set(RS7007_VERSION 0.9.4)
+set(RS7007_VERSION 0.9.5)
 set(RS7007_HOMEPAGE "https://github.com/sneak-thief/RS7007" CACHE STRING "the page the plug-in's menu links to")
 
 juce_add_plugin(RS7007
