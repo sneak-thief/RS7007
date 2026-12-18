@@ -3,7 +3,7 @@
 <img src="images/RS7007-emulator.jpg" alt="RS7007 Emulator">
 
 ## PROJECT DESCRIPTION
-RS7007 emulates an RS7000 music production studio. It runs the RS7000 firmware (boot loader, HI7700
+RS7007 is a software emulation of the RS7000 music production studio. It runs the RS7000 firmware (boot loader, HI7700
 kernel and OS) on an emulated SH-3 CPU alongside models of the RS7000's chips:
 * the SWP30B tone generator;
 * the SED1335 LCD;
@@ -32,31 +32,34 @@ The current version compiles for Linux x64, Windows x64 and macOS (standalone, V
 
 
 ## Intro
-I went to turn on my RS7000 recently and it wouldn't boot. Just a blank screen. When I opened it up I spotted 10 leaky 47μF 16V SMD capacitors. As I removed some of them, the PCB underneath was quite damaged. This is unsurprising for gear made in the early 2000's. Check out the wiki entry about the [Capacitor Plague](https://en.wikipedia.org/wiki/Capacitor_plague).
+My RS7000 stopped booting. Just a blank screen. When I opened it up I spotted 10 leaky 47μF 16V SMD capacitors. As I removed some of them, the PCB underneath was quite damaged. This is unsurprising for gear made in the early 2000's, namely due to the [Capacitor Plague](https://en.wikipedia.org/wiki/Capacitor_plague).
 
-Most RS7000's will likely experience the same fate, sooner or later. There were already similar reports a decade ago. Thus began the process of trying to emulate a piece of gear that helped me produce seventeen 12" records and tour the world for over a decade.
+Sadly, most RS7000's are also likely to experience the same fate over time. There were already similar reports a decade ago. Thus began the long and meticulous process of trying to emulate a piece of gear that helped me produce seventeen 12" records and tour the world for over a decade. Remember when some lunatic shoved a [Nord Micromodular in an RS7000](https://sneak-thief.com/nordrs7000)? Or [chopped 4kg out](https://www.modwiggler.com/forum/viewtopic.php?p=1327617&hilit=rs7000#p1327617) to make it easier to carry? Yeah, that was me lol.
 
 Aphex Twin once said in an [interview](https://www.syrobonkers.com/interview): "rs7000's are dope btw yamaha please release the source code for that ffs you b***tards!"
 
 Sure, it may just be a rompler, but the powerful and unique sequencer makes this machine worthy of archiving.
 
+*...shameless plug: if you appreciate this emulator, [check out my music](https://involucija.bandcamp.com/album/katalit).*
+
+
 ## Research Phase
 
 * Dumping the roms:
 
-  Instead of buying an XGecu T76 to dump the TSOP48 roms, I traced the schematics and found an unpopulated header that led to TXD0/RXD0 serial ports. Disassembling the firmware revealed a full serial console on those ports so I soldered on wires and connected a USB-serial adapter. The console commands let me dump all 5 roms chips. The tool I wrote for it is public: [Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) (it also covers the Motif and Motif ES).
+  Instead of buying an XGecu T76 to dump the TSOP48 roms, I traced the schematics and found an unpopulated header that led to TXD0/RXD0 serial ports. Disassembling the firmware revealed a full serial console on those ports so I soldered on wires and connected a USB-serial adapter. The console commands let me dump all 5 roms chips. Want to dump your own roms? Here's how: [Motif-RS7000_ROM_dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper) (it also covers the Motif and Motif ES).
 
 * Analyzing the schematics:
 
-  I spent a lot of time tracing the SH-3 cpu bus functions and uploading relevant schematic parts to help Claude create a mame harness. tarboh's S-MU2000 emulator builds on the SWP30B mame emulation but it's still somewhat incomplete. More work needs to be done to create a perfect emulation. All other peripherals were emulated, including the optional AIEB2 digital & analog output expander.
+  I spent a lot of time tracing the SH-3 cpu bus functions and uploading relevant schematic parts to help Claude create a mame harness. tarboh's [S-MU2000](https://github.com/tarboh/S-MU2000) emulator was an invaluable starting point as it uses a somewhat similar architecture and builds on the (currently incomplete) SWP30B mame emulation. More work needs to be done to create a perfect SWP30B emulation. All other peripherals were emulated, including the optional AIEB2 digital & analog output expander.
 
 * Matching the voices:
 
-  More time was spent modelling the filter responses and matched many recordings from my h/w unit, including LFO and EG offsets. Various previously unknown SWP30B registers were then guesstimated. The SH-3 emulation was then ported to use jit.
+  Many, many hours were spent modelling the filter responses and matched many recordings from my h/w unit, including LFO and EG offsets. Various previously unknown SWP30B registers were then guesstimated. The SH-3 emulation was then ported to use jit.
 
 * Look-and-Feel:
 
-  The RS7000 UI was painstakingly recreated and colour-matched and the behaviour was tested and compared extensively to the original hardware. I took the liberty of adding a Piano Roll midi editor because the tracker-style editing can be tedious.
+  The RS7000 UI was painstakingly recreated and colour-matched and the behaviour was tested and compared extensively to the original hardware. Big thanks to [charlesvestal](https://github.com/charlesvestal) who transformed my utilitarian UI into something beautiful. I took the liberty of adding a Piano Roll midi editor because the tracker-style editing can be tedious.
 
 <img src="images/RS7007_piano-roll.jpg" alt="RS7007 Piano roll">
 
@@ -65,8 +68,8 @@ Sure, it may just be a rompler, but the powerful and unique sequencer makes this
 
 ## Yes, it works!
 
-* **Booting:** a cold boot from the reset vector to the main screen, with the real firmware (OS 1.22, kernel 1.10).
-* **Playing:** patterns and styles play through the emulated SWP30B. The filters, LFO, voice EQ and output level were calibrated against recordings of a real RS7000 ([docs/FILTERS.md](docs/FILTERS.md)).
+* **Booting:** a cold boot from the reset vector to the main screen using the real firmware (OS 1.22, kernel 1.10).
+* **Playing:** patterns and styles all play through the emulated SWP30B. The filters, LFO, voice EQ and output level were calibrated against recordings of a real RS7000 ([docs/FILTERS.md](docs/FILTERS.md)).
 * **Front panel:** every key, knob, encoder, pad and LED, plus the LCD and the BPM display.
   * You can use it in the browser (`ui/`) or in a native window (`--panel-native`, [README_NATIVE_PANEL.md](README_NATIVE_PANEL.md)).
   * Computer keyboard shortcuts: [docs/PANEL_KEYS.md](docs/PANEL_KEYS.md).
@@ -106,9 +109,7 @@ Sure, it may just be a rompler, but the powerful and unique sequencer makes this
 
 ## Contributors
 
-* [charlesvestal](https://github.com/charlesvestal): the iPad app (`ios/`), the `rs7000machine` library that a host
-  drives block by block (`include/rs7000lcd/machine.hpp`), block-size-exact timing for the SWP30B, IC57 and SCI0, and
-  `tools/machine_render.cpp` ([README_IOS.md](README_IOS.md)).
+* [charlesvestal](https://github.com/charlesvestal): created the skeuomorphic UI, made the iPad port (`ios/`), added the `rs7000machine` library that (`include/rs7000lcd/machine.hpp`) and implemented block-size-exact timing for the SWP30B, IC57 and SCI0, and `tools/machine_render.cpp` ([README_IOS.md](README_IOS.md)).
 
 ## License
 
@@ -121,7 +122,7 @@ Parts that came from elsewhere keep their own licences, all of which allow their
 
 ## Third-party code
 
-`third_party/s-mu2000/` is from tarboh's S-MU2000 (BSD-3-Clause; [LICENSE](third_party/s-mu2000/LICENSE) and [NOTICE.md](third_party/s-mu2000/NOTICE.md) in that folder).
+`third_party/s-mu2000/` is from tarboh's [S-MU2000](https://github.com/tarboh/S-MU2000) (BSD-3-Clause; [LICENSE](third_party/s-mu2000/LICENSE) and [NOTICE.md](third_party/s-mu2000/NOTICE.md) in that folder).
 `src/sh3_jit.cpp` is a port of S-MU2000's SH-2 JIT under the same license. The MAME driver and devices in `mame/` are
 BSD-3-Clause, as MAME requires. `third_party/lunasvg/` is MIT, `third_party/stb/` is public domain (or MIT), and the
 Windows build downloads SDL2 (zlib). The plug-in build downloads JUCE (GPLv3) and, for CLAP, clap-juce-extensions
