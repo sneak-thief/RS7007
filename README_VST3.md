@@ -134,7 +134,7 @@ The first time, the plug-in window opens on **Setup** (later: the menu's **Setup
 | | |
 |---|---|
 | Flash | the 4 MB dump of IC37 + IC79 (`real.bin`; the ROM dumper's `rs7000_program_merged.bin`) |
-| Style ROM | the 2 MB dump of IC93 (optional; `ic93_style.bin`) |
+| Style ROM | the 2 MB dump of IC93 (optional; `ic93_style.bin`; a unit with IC43 instead is untested, see README.md) |
 | Wave ROM | the 16 MB wave image, as the ROM dumper writes it (`wave_words_lo_hi.bin`; tick "little-endian" for a `--swp-wave-le` image) |
 | SmartMedia card folder | optional: a folder the card is built from (as `--card`) |
 | Battery SRAM file | optional: a 128 KB file the SRAM is kept in (as `--sram-file`); takes effect as soon as it is chosen (no Apply): a new name is made at once from the running machine's SRAM, an existing file is loaded after you confirm (the machine restarts from it) |
