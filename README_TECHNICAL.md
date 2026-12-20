@@ -124,7 +124,7 @@ The same with the browser panel: replace `--panel-native` with
 | `--aieb2`, `--aieb2-wav F`, `--aieb2-monitor` | Installs the AIEB2 board, records its 8 outputs, mixes AS1-AS6 into the main output |
 | `--key CODE@START[+HOLD]`, `--pot SLOT=V@START`, `--enc K+@START` | Scripted panel input (codes: [docs/RS7000_panel_map.md](docs/RS7000_panel_map.md)) |
 | `--cold` | Boots the real flash dump from the reset vector, as the unit does ([docs/COLD_BOOT.md](docs/COLD_BOOT.md)) |
-| `--style-rom F` | The style ROM (IC93) |
+| `--style-rom F` | The style ROM (IC93; the schematic's alternative IC43 is untested, see README.md) |
 | `--no-jit` | The SH-3 interpreter instead of the JIT |
 | `--no-fast-io`, `--no-io-turbo` | Turn off the native LOAD/SAVE loops, or unpaced loading |
 | `--console`, `--png F`, `--trace F` | The OS's debug console, the final LCD picture, an LCD bus trace |
