@@ -99,7 +99,7 @@ Sure, it may just be a rompler, but the powerful and unique sequencer makes this
 ## Files you need that I'll never provide
 
 * **The firmware:** dumps of IC37 and IC79 (program flash, concatenated into one 4 MB file, called `rs7000_program_merged.bin` below)
-  and IC93 (the style ROM, `ic93_style.bin`).
+  and IC93 (the style ROM, `ic93_style.bin`). NOTE: in the service manual schematic, either IC43 or IC93 can contain the styles and it says IC93 is not installed. However on mine, IC93 was installed whereas IC43 wasn't. 
 * **The wave ROM:** a dump of IC65 + IC68 as one image (`wave_words_lo_hi.bin` below; the format is under "SWP30B tone
   generator").
 * **Dumping the ROMs:** the RS7000 has a serial console on an unpopulated header (CN23) that can read every ROM,
