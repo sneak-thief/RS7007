@@ -36,6 +36,18 @@ level is compared with the meter's top 7 bits, so 64 means half of full scale** 
 lower level, `--audio-in-gain`, or MANUAL trigger. With `wav:` the file restarts when the record page opens; give it
 a second of silence at the start (time to press STANDBY), or use `,loop`.
 
+## In the plug-in (RS7007 VST3 / CLAP / AU)
+
+The plug-in has an optional stereo input bus, "Audio In" (off until the host routes something to it; an aux / side-chain
+input, because the plug-in is an instrument). Each block, the host's input is taken to 44.1 kHz (`plugin/source/AdcIn.h`: a
+Blackman-windowed sinc with its pass band at 0.454 fs, as the DAC model's; a 44.1 kHz host passes straight through) and queued with
+`Machine::audio_input`. The machine gives the A/D converter one frame per sample period while the OS has the A/D input open
+(IC57 `0x004` = `0x0040` bits, `Ssi::ad_input()`: the record page with SOURCE = A/D INPUT), starting from the newest frames
+when it opens, and plays it on the outputs meanwhile (`Machine::set_audio_monitor`, on; `rs7000_boot`'s `--audio-in-monitor 1`).
+No frames queued: the last frame dies away. More than about 190 ms queued: the oldest are dropped. The input is not
+fed in normal play (the `--audio-in-through` case) and is not part of the saved machine state. Unity gain: full scale in the host
+is full scale at the converter; TRIGGER LEVEL 64 is half of it.
+
 ## How it is wired [V: from the OS's register writes]
 
 The A/D converter enters the SWP30B as serial input **MELI 0 (left) / MELI 1 (right)**. On the record page with A/D
@@ -88,4 +100,8 @@ real Windows machine are not tested yet.
 
 * `audio_tests`: WAV reading (16-bit stereo, 24-bit mono, float, 48 kHz converted), `wav:` once / loop / restart,
   `sine:` level and side, `null`, `cmd:` (ring, restart, a program that ends).
+* `machine_audio_in` (by hand, needs ROM dumps): `Machine::audio_input` reaches the outputs while the A/D input is open,
+  not when it is closed; checked at 44.1 kHz blocks of 480 and 137 frames, with the SWP30 on a second thread and without
+  (the same level). `rs7007_vst3_host` with `RS7007_TEST_INPUT=1`: the plug-in with its input bus on and fed leaves the
+  normal sound unchanged.
 * `swp_tests` "IC57 recording": A alone, B alone and stereo channels and peak registers; `ad_input()`.

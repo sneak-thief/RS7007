@@ -18,6 +18,10 @@
 #include <thread>
 #include <vector>
 
+#ifdef HAS_CLAP_JUCE_EXTENSIONS
+#include <clap-juce-extensions/clap-juce-extensions.h>
+#endif
+#include "AdcIn.h"
 #include "DacModel.h"
 #include "PanelLink.h"
 
@@ -43,7 +47,12 @@ struct ViewState {
     juce::String proll_lanes;                         // visible lanes, comma-separated ("vel,c74")
 };
 
-class Processor : public juce::AudioProcessor {
+class Processor : public juce::AudioProcessor,
+                  private juce::VST3ClientExtensions
+#ifdef HAS_CLAP_JUCE_EXTENSIONS
+                , public clap_juce_extensions::clap_juce_audio_processor_capabilities
+#endif
+{
 public:
     Processor();
     ~Processor() override;
@@ -56,6 +65,11 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "RS7007"; }
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return this; }
+    bool getPluginHasMainInput() const override { return false; }   // VST3: the audio input is an aux (sidechain) input: this is an instrument
+#ifdef HAS_CLAP_JUCE_EXTENSIONS
+    bool isInputMain(int) override { return false; }                // CLAP: likewise
+#endif
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }

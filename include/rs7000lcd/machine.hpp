@@ -92,6 +92,14 @@ public:
     // 0 dB to -inf and back) and shorts the outputs through the shunt transistors (at once: ~0.5 ms).  Off: never muted.
     void set_output_mutes(bool on);
     uint64_t frames_rendered() const { return frames_; }
+    // The SAMPLING INPUT (the A/D converter): `frames` stereo frames (interleaved int16, 44.1 kHz) queued for the
+    // converter, which takes one per machine frame while the OS has the A/D input open (the record page with SOURCE = A/D
+    // INPUT).  Call it from the thread that calls render(), before it, with what the host delivered for the block.  With
+    // nothing queued the input decays to silence; more than ~190 ms queued is trimmed from the oldest.  Not saved with the
+    // machine state.  docs/AUDIO_INPUT.md.
+    void audio_input(const int16_t* lr, size_t frames);
+    // While the A/D input is open the OS also plays it on the outputs (rs7000_boot --audio-in-monitor): on by default.
+    void set_audio_monitor(bool on);
     // Storage traffic so far, in bytes: card pages (512 each), SCSI bytes and wave-memory words (2 each).  A host
     // watches it to tell when the OS loads or saves, and can then run the machine unpaced (rs7000_boot's I/O turbo).
     uint64_t storage_bytes() const;

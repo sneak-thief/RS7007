@@ -80,6 +80,8 @@ struct Processor::Engine {
     std::vector<float> fifo[2];
     size_t fifo_n = 0;
     std::vector<int16_t> pcm;
+    adcin::AdcIn adc;                                    // the host's audio input -> the A/D converter's 44.1 kHz
+    std::vector<int16_t> in_pcm;
     std::vector<MidiIn> midi_in;
     std::vector<uint8_t> msg, filtered;
     // MIDI OUT (both ports), with the emulated time of each byte
@@ -271,7 +273,9 @@ juce::String Processor::card_note() const { std::lock_guard<std::mutex> g(status
 
 // ================================================================================================ life cycle
 Processor::Processor()
-    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
+    // "Audio In": the sampling input (the A/D converter), off until the host routes something in (a sidechain / aux input)
+    : AudioProcessor(BusesProperties().withInput("Audio In", juce::AudioChannelSet::stereo(), false)
+                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
     load_settings();
     turbo_allowed_ = juce::SystemStats::getEnvironmentVariable("RS7007_NO_IO_TURBO", {}).isEmpty();
     turbo_log_ = juce::SystemStats::getEnvironmentVariable("RS7007_TURBO_LOG", {}).isNotEmpty();
@@ -374,7 +378,9 @@ void Processor::serve_snapshot(Engine& e) {
 }
 
 bool Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    const auto in = layouts.getMainInputChannelSet();
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo()
+        && (in.isDisabled() || in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
 }
 
 void Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
@@ -619,6 +625,20 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
         return;
     }
     Engine& e = *eng_;
+    // AUDIO IN: the host's input to the A/D converter at 44.1 kHz.  Read first: input and output share the buffer.
+    if (getBusCount(true) > 0 && getBus(true, 0)->isEnabled()) {
+        const int ic = getChannelCountOfBus(true, 0);
+        const int n = buffer.getNumSamples();
+        if (ic > 0 && ic <= buffer.getNumChannels() && n > 0) {
+            auto ib = getBusBuffer(buffer, true, 0);
+            if (std::fabs(e.adc.rate() - host_rate_) > 1e-6) e.adc.prepare(host_rate_);
+            const float* l = ib.getReadPointer(0);
+            const float* r = ic > 1 ? ib.getReadPointer(1) : l;
+            e.in_pcm.clear();
+            e.adc.process(l, r, n, 1.0f, e.in_pcm);
+            if (!e.in_pcm.empty()) e.machine.audio_input(e.in_pcm.data(), e.in_pcm.size() / 2);
+        }
+    } else if (e.adc.rate() > 0) e.adc.reset();           // (off: starts clean when it is routed again)
     render_engine(e, buffer, midi);
     serve_snapshot(e);
     e.sram_s += double(buffer.getNumSamples()) / host_rate_;

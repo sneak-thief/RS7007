@@ -85,6 +85,18 @@ struct Machine::Impl {
     // set_output_mutes: the gains of the AK4393's soft mute and of the shunt transistors (0 = muted; power-on: muted), run by
     // on_frame on the thread that renders the chip
     struct OutputMute { std::atomic<bool> on{true}; double dac = 0, shunt = 0; } mute;
+    // The A/D converter's input: a single-producer ring (audio_input, the host's thread) and the consumer (on_input, on whichever
+    // thread renders the chip).  The producer never touches the consumer's position: when more than kMax frames are waiting it
+    // asks for a skip, which the consumer applies before its next read.
+    struct AdIn {
+        static constexpr uint64_t kCap = 32768, kMax = 8192, kLead = 64;   // frames
+        std::vector<int16_t> buf = std::vector<int16_t>(2 * kCap);
+        std::atomic<uint64_t> head{0}, skip{0}, tail_pub{0};
+        std::atomic<bool> monitor{true};
+        uint64_t tail = 0;               // (consumer)
+        bool open = false;               // (consumer) the A/D input was open at the last frame
+        int16_t l = 0, r = 0;            // (consumer) the last frame
+    } adin;
 };
 
 Machine::Machine() : m_(new Impl) {}
@@ -97,6 +109,20 @@ Sh3Cpu& Machine::cpu() { return *m_->cpu; }
 uint64_t Machine::instructions() const { return m_->cpu ? m_->time_of(m_->cpu->instructions()) : 0; }
 uint64_t Machine::cpu_instructions() const { return m_->cpu ? m_->cpu->instructions() : 0; }
 uint64_t Machine::idle_skipped() const { return m_->fast_io.stats().idle_insns; }
+void Machine::audio_input(const int16_t* lr, size_t frames) {
+    Impl::AdIn& a = m_->adin;
+    if (!lr || !frames) return;
+    if (frames > Impl::AdIn::kMax) { lr += 2 * (frames - Impl::AdIn::kMax); frames = Impl::AdIn::kMax; }
+    const uint64_t head = a.head.load(std::memory_order_relaxed), tail = a.tail_pub.load(std::memory_order_acquire);
+    // keep at most kMax frames waiting: ask the consumer to skip the oldest before they are overwritten
+    if (head + frames > tail + Impl::AdIn::kMax) a.skip.store(head + frames - Impl::AdIn::kMax, std::memory_order_release);
+    for (size_t i = 0; i < frames; i++) {
+        const size_t k = size_t((head + i) % Impl::AdIn::kCap) * 2;
+        a.buf[k] = lr[2 * i]; a.buf[k + 1] = lr[2 * i + 1];
+    }
+    a.head.store(head + frames, std::memory_order_release);
+}
+void Machine::set_audio_monitor(bool on) { m_->adin.monitor.store(on, std::memory_order_relaxed); }
 void Machine::set_idle_skip(bool on) { m_->fast_io.idle_on = on; }
 void Machine::set_output_mutes(bool on) { m_->mute.on = on; }
 bool Machine::idle_skip() const { return m_->fast_io.idle_on; }
@@ -191,17 +217,42 @@ bool Machine::init(const MachineConfig& cfg, std::string* err) {
     m.bus.map_device("ssi", rs7000swp::Ssi::kPhysBase, rs7000swp::Ssi::kSize, 2, *m.ssi);
     m.bus.map_device("cs5", 0x14000000, 0x04000000, 2, m.cs5);
     m.bus.map_device("cs6a", 0x18020000, 0x00060000, 1, m.cs6a);
+    {                                                       // the A/D converter: serial input MELI 0/1 (docs/AUDIO_INPUT.md)
+        rs7000swp::Ssi* ssi = m.ssi.get();
+        Impl::AdIn* ad = &m.adin;
+        // The A/D's 16 bits sit on the serial line as MELO's do: x << 5 comes back as x after an unattenuated route.  Only while the
+        // A/D input is open (the OS opens it on the record page with SOURCE = A/D INPUT); it starts from the newest frames then.
+        m.swp.on_input = [ssi, ad](int32_t* meli) {
+            const bool open = ssi->ad_input();
+            const uint64_t head = ad->head.load(std::memory_order_acquire);
+            if (open && !ad->open) ad->tail = std::max(ad->tail, head > Impl::AdIn::kLead ? head - Impl::AdIn::kLead : 0);
+            ad->open = open;
+            if (!open) { ad->l = ad->r = 0; return; }
+            const uint64_t skip = ad->skip.load(std::memory_order_acquire);
+            if (skip > ad->tail) ad->tail = skip;
+            if (ad->tail < head) {
+                const size_t i = size_t(ad->tail % Impl::AdIn::kCap) * 2;
+                ad->l = ad->buf[i]; ad->r = ad->buf[i + 1];
+                ad->tail++;
+                ad->tail_pub.store(ad->tail, std::memory_order_release);
+            } else { ad->l = int16_t(ad->l * 7 / 8); ad->r = int16_t(ad->r * 7 / 8); }   // nothing arrived: it dies away, no click
+            meli[0] = int32_t(ad->l) << 5;
+            meli[1] = int32_t(ad->r) << 5;
+        };
+    }
     {                                                       // IC57 records MELO 0/1 (resampling or the A/D input)
         rs7000swp::Ssi* ssi = m.ssi.get();
+        Impl::AdIn* ad = &m.adin;
         rs7000swp::Swp30Port* swp = &m.swp;
         // As rs7000_boot: the recorder always takes MELO 0/1 (with the DAC mix here, the OS's power-on wiring test
         // fails and Mono L records the silent side, docs/AUDIO_INPUT.md "Channels"); the frame is on the resampling
         // scale, unclamped (Swp30Port::on_frame).
         Impl::OutputMute* mute = &m.mute;
-        m.swp.on_frame = [ssi, swp, mute](int32_t& l, int32_t& r) {
+        m.swp.on_frame = [ssi, swp, mute, ad](int32_t& l, int32_t& r) {
             const int32_t w0 = swp->melo(0) >> 5, w1 = swp->melo(1) >> 5;
             const auto sat = [](int32_t v) { return int16_t(std::clamp<int32_t>(v, -32768, 32767)); };
             if (ssi->resampling()) { l = w0; r = w1; }
+            else if (ad->monitor.load(std::memory_order_relaxed) && ssi->ad_input()) { l += w0; r += w1; }   // the input as the OS routed it [?]
             ssi->record_frame(sat(w0), sat(w1));       // (the recorder is ahead of the DAC: not muted)
             // MUTEN (Ssi::muten, set_output_mutes): the AK4393's soft mute and the shunt transistors at the jacks
             if (mute->on.load(std::memory_order_relaxed)) {

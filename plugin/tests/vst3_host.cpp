@@ -10,6 +10,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <thread>
 
@@ -31,7 +33,17 @@ int main(int argc, char** argv) {
     std::unique_ptr<juce::AudioPluginInstance> p = fmt.createInstanceFromDescription(d, rate, block, err);
     if (!p) { std::fprintf(stderr, "cannot create: %s\n", err.toRawUTF8()); return 1; }
     p->enableAllBuses();
-    p->setPlayConfigDetails(0, 2, rate, block);
+    // RS7007_TEST_INPUT=1: the "Audio In" bus switched on and fed a 1 kHz sine (the sampling input; the OS only listens to it
+    // while its record page has SOURCE = A/D INPUT, so the sound must be unchanged here)
+    const bool with_in = std::getenv("RS7007_TEST_INPUT") != nullptr;
+    std::printf("input buses %d (main input: %s), output buses %d\n", p->getBusCount(true), p->getBusCount(true) > 0 ? p->getBus(true, 0)->getName().toRawUTF8() : "-", p->getBusCount(false));
+    if (with_in && p->getBusCount(true) > 0) {
+        auto lay = p->getBusesLayout();
+        lay.getChannelSet(true, 0) = juce::AudioChannelSet::stereo();
+        std::printf("audio in stereo: %s\n", p->setBusesLayout(lay) ? "accepted" : "refused");
+        if (auto* b = p->getBus(true, 0)) b->enable(true);
+    }
+    p->setPlayConfigDetails(with_in ? 2 : 0, 2, rate, block);
     p->prepareToPlay(rate, block);
     std::printf("accepts midi %d, produces midi %d, latency %d\n", p->acceptsMidi() ? 1 : 0, p->producesMidi() ? 1 : 0, p->getLatencySamples());
 
@@ -60,6 +72,7 @@ int main(int argc, char** argv) {
             if (off >= pos && off < pos + block) midi.addEvent(juce::MidiMessage::noteOff(1, notes[k]), off - pos);
         }
         buf.clear();
+        if (with_in) for (int c = 0; c < 2; ++c) for (int i = 0; i < block; ++i) buf.setSample(c, i, 0.25f * std::sin(6.2831853f * 1000.0f * float(pos + i) / float(rate)));
         p->processBlock(buf, midi);
         for (const auto m : midi) {
             ++midi_out;

@@ -127,7 +127,7 @@ virtual X display; not yet tried in a DAW.
 ## Installing (Windows)
 
 Copy the **`RS7007.vst3` folder** to `C:\Program Files\Common Files\VST3\` and let the host rescan. It shows as an
-instrument, "RS7007" by "RS7007", with a stereo output, MIDI in and MIDI out.
+instrument, "RS7007" by "RS7007", with a stereo output, MIDI in and MIDI out, and an optional stereo "Audio In" (the sampling input, below).
 
 The first time, the plug-in window opens on **Setup** (later: the menu's **Setup...**): choose
 
@@ -149,6 +149,16 @@ it is used when no flash file is set.)
 * **Audio:** the RS7000's stereo output. The machine runs at its own 44.1 kHz and the output is taken to the host's
   rate through the model of the output DAC (below), or with it off resampled plainly (Lagrange; none at 44.1 kHz). The
   MASTER VOLUME knob on the panel scales it, as in `rs7000_boot`.
+* **Audio in (sampling):** the plug-in has an optional stereo input, "Audio In", off until the host routes something to it
+  (a side-chain / aux input in most hosts: in Reaper add a send or the plug-in's input pins, in Bitwig and Cubase pick
+  the side-chain source, in Logic the side chain). It is the RS7000's SAMPLING INPUT (the A/D converter), so you can
+  sample into the RS7007: on the RS7000, SAMPLING > SOURCE = A/D INPUT, choose TYPE, OK, then STANDBY. The host's audio
+  is taken to 44.1 kHz (a windowed-sinc converter; none at 44.1 kHz) and goes to the converter only while the OS has the
+  A/D input open, as on the unit; the input is also heard on the outputs while that page is open (as `rs7000_boot`
+  does), so mute or lower the source track if you route the plug-in's own output back. There is no INPUT knob: the
+  host track's fader and the plug-in's input level set the level, and **TRIGGER LEVEL 64 means half of full scale**
+  (-6 dBFS), so a quiet source needs a lower trigger level or MANUAL. docs/AUDIO_INPUT.md. Not tried in a DAW yet:
+  only through the host test and `machine_audio_in`.
 * **MIDI in:** the host's MIDI goes to the RS7000's MIDI IN at its sample position. With **MIDI CC Pickup** (the
   menu) knob CCs wait until they reach the parameter's value (README_MIDI.md).
 * **MIDI out:** MIDI OUT A goes to the host's MIDI output (Setup: off, OUT A, OUT B or both). Note the RS7000's own
@@ -231,7 +241,7 @@ velocity. The window resizes with the panel's aspect ratio.
 The menu: the icon left of the MASTER EFFECT bar opens it, as in the other versions: Piano Roll, MIDI CC Pickup, LCD Contrast,
 Card (insert / eject: the panel has no card slot), Keys and **Setup...** (ROM files, card folder, host clock, MIDI out;
 the host does the audio), then **RS7007 on GitHub** (opens the project's page in the browser) and the plug-in's
-version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.5, which
+version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.6, which
 is also the version the host sees; `RS7007_HOMEPAGE`).
 
 The computer keyboard map is the native panel's (**Keys** in the menu shows it), Alt stand-ins for laptops included
@@ -269,6 +279,11 @@ browser panel, and SCSI disks.
   hosting, renders to a WAV file with notes on MIDI channel 1 from 10 s on, prints the MIDI it got back, saves the state
   and loads it into a second instance, and plays the same 4 s with the same notes on both: at 44.1 kHz they must be
   identical; with a 7th argument it also plays two instances side by side.
+* With `RS7007_TEST_INPUT=1` the same program switches the "Audio In" bus on and feeds it a 1 kHz sine; the sound must be
+  unchanged (the OS only listens while its record page has SOURCE = A/D INPUT).
+* `machine_audio_in flash.bin style.bin wave.bin [--swp-thread] [--block N]` (the main build, needs ROM dumps) opens the
+  A/D input the way the OS does, queues a sine through `Machine::audio_input` and checks it reaches the outputs while
+  the A/D input is open and not when it is closed, at any block size and with the SWP30 on a second thread.
 * `machine_state_test` (the main build, not the plug-in's) does the same with `Machine` directly, and also the case
   of another card folder (tests/machine_state_test.cpp).
 * `rs7007_editor_shot PREFIX [width] [seconds]` runs the processor and the editor in one program, presses UTILITY and

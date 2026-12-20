@@ -114,6 +114,8 @@ target_include_directories(rs7000machine PUBLIC include)
 target_link_libraries(rs7000machine PUBLIC rs7000lcd rs7000sm rs7000swp)
 add_executable(machine_render tools/machine_render.cpp)
 target_link_libraries(machine_render rs7000machine)
+add_executable(machine_audio_in tools/machine_audio_in.cpp)             # (the sampling input through Machine; needs ROM dumps: run by hand)
+target_link_libraries(machine_audio_in rs7000machine)
 add_executable(machine_state_test tests/machine_state_test.cpp)     # (needs ROM dumps: run by hand, see the file)
 target_link_libraries(machine_state_test rs7000machine)
 

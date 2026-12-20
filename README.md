@@ -84,7 +84,7 @@ Sure, it may just be a rompler, but the powerful and unique sequencer makes this
   * A SmartMedia card backed by a folder or an image file; the OS mounts it, and LOAD and SAVE work on it.
   * SCSI hard disks, removable disks and CD-ROMs from image files.
   * Battery SRAM and flash are kept between sessions.
-* **Sampling** works: from the SAMPLING INPUT, fed from a sound card, another program, a WAV file or a test tone (`--audio-in`, [docs/AUDIO_INPUT.md](docs/AUDIO_INPUT.md)), and by resampling the stereo output.
+* **Sampling** works: from the SAMPLING INPUT, fed from a sound card, another program, a WAV file or a test tone (`--audio-in`, [docs/AUDIO_INPUT.md](docs/AUDIO_INPUT.md)), and by resampling the stereo output. In the plug-in (VST3 / CLAP / AU) the host's audio goes to the SAMPLING INPUT through an optional "Audio In" side-chain input, so you can sample from a DAW track ([README_VST3.md](README_VST3.md)).
 * **The AIEB2 I/O board:** its assignable and digital outputs.
 * **Extras:**
   * a Piano Roll editor for the current track ([docs/PIANO_ROLL.md](docs/PIANO_ROLL.md));
