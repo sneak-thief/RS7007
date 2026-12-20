@@ -99,7 +99,14 @@ Sure, it may just be a rompler, but the powerful and unique sequencer makes this
 ## Files you need that I'll never provide
 
 * **The firmware:** dumps of IC37 and IC79 (program flash, concatenated into one 4 MB file, called `rs7000_program_merged.bin` below)
-  and IC93 (the style ROM, `ic93_style.bin`). NOTE: in the service manual schematic, either IC43 or IC93 can contain the styles and it says IC93 is not installed. However on mine, IC93 was installed whereas IC43 wasn't. 
+  and IC93 (the style ROM, `ic93_style.bin`).
+  **IC93 or IC43:** in the service manual schematic, either IC43 or IC93 can contain the styles and it says IC93 is not
+  installed. On my unit IC93 was installed and IC43 wasn't, and everything here was tested with an IC93 dump. Although a unit with IC43
+  fitted instead is untested, the emulator takes the style ROM by file (`--style-rom`) and the dumper reads CPU address 0x400000
+  rather than a chip, so an IC43 dump should work the same way if IC43 shares IC93's chip select.
+  The dumper's `carve` step checks the style ROM against the OS's own test (sum 0xAA55); if it passes, the dump is the style ROM
+  whichever chip it came from. If you have IC43, please say how it went in an issue (see the
+  [dumper's README](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper)).
 * **The wave ROM:** a dump of IC65 + IC68 as one image (`wave_words_lo_hi.bin` below; the format is under "SWP30B tone
   generator").
 * **Dumping the ROMs:** the RS7000 has a serial console on an unpopulated header (CN23) that can read every ROM,
