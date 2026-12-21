@@ -31,6 +31,15 @@ The current version compiles for Linux x64, Windows x64 and macOS (standalone, V
 
 
 
+## Quick start (plug-in)
+
+1. Get your ROM dumps (program flash IC37 + IC79, wave ROM IC65 + IC68, and the style ROM IC93): see [the dumper](https://github.com/sneak-thief/Motif-RS7000_ROM_dumper).
+2. Download the zip for your system from [Releases](https://github.com/sneak-thief/RS7007/releases) and copy the plug-in to your plug-ins folder (the README.txt inside says where). Rescan plug-ins in your host.
+3. Load **RS7007** as an instrument (stereo out, MIDI in and out).
+4. The first time, the window opens on Setup: choose the ROM files, then press **Apply and boot**.
+5. Play it from the panel or send it MIDI. To follow the host's tempo and transport, tick the MIDI clock option in Setup and set UTILITY > MIDI SYNC to MIDI.
+6. Save your project in the host: it keeps the whole machine, patterns included. To keep your patterns, songs and settings outside a project, choose a battery SRAM file in Setup.
+
 ## Intro
 My RS7000 stopped booting. Just a blank screen. When I opened it up I spotted 10 leaky 47μF 16V SMD capacitors. As I removed some of them, the PCB underneath was quite damaged. This is unsurprising for gear made in the early 2000's, namely due to the [Capacitor Plague](https://en.wikipedia.org/wiki/Capacitor_plague).
 
