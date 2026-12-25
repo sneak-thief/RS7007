@@ -41,7 +41,10 @@ private:
     juce::ToggleButton idle{"Lower CPU use (skip the OS's idle time between interrupts)"};
     juce::ToggleButton tight{"Tighter timing (wake the sequencer on every tick)"};
     juce::ToggleButton dac{"Model the output DACs (the AK4393's filter, the analogue stage and the output mute)"};
-    juce::TextButton apply{"Apply and boot"}, restart{"Cold boot"}, card_now{"Write back now"}, close{"Close"};
+    juce::ToggleButton second_core{"Run the sound chip on a second processor core (same sound; compare the counts)"};
+    juce::Label drop_seen, drop_meant;                // Processor::dropouts()
+    juce::TextButton drop_reset{"Reset counts"};
+    juce::TextButton apply{"Apply and reboot"}, close{"Close"};
     juce::Label status, note;
     std::unique_ptr<juce::FileChooser> chooser;
 };

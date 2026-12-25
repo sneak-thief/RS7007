@@ -16,7 +16,7 @@ Install (either format, or both)
      CLAP:  copy RS7007.clap               to  C:\Program Files\Common Files\CLAP\
   2. Rescan plug-ins in your host. It shows as an instrument "RS7007" by "RS7007" (stereo out, MIDI in and out).
   3. The first time, the window opens on Setup: choose the ROM files (and optionally a SmartMedia card folder and an
-     SRAM file), then press "Apply and boot".
+     SRAM file), then press "Apply and reboot".
 
 To follow the host's play / stop and tempo: tick "Send the host's tempo and transport to MIDI IN as MIDI clock" in
 Setup, and set UTILITY > MIDI SYNC to MIDI on the RS7000.

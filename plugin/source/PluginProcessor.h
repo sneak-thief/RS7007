@@ -94,7 +94,7 @@ public:
     // machine restarts from it; its own SRAM goes to the previous file first); otherwise the running machine's SRAM
     // is written to it from now on (made now if it does not exist).  An empty path stops the writing.
     void set_sram_file(const juce::String& path, bool load);
-    void restart(bool from_sram_file = false);         // cold boot again (keeps the SRAM, or loads the SRAM file)
+    void restart(bool from_sram_file = false);         // reboot (keeps the SRAM, or loads the SRAM file)
     std::atomic<bool> host_clock{false};               // send the host's tempo as MIDI clock to MIDI IN
     // Setup's CPU speed: the emulated SH-3 runs 1, 2 or 4 instructions per 25 ns (MachineConfig::cpu_speed).  1 = the
     // RS7000's own speed; faster makes busy spells such as a style change finish sooner.  Saved with the project;
@@ -111,11 +111,18 @@ public:
     // rate (at 44.1 kHz too), and IC57's MUTEN mutes the outputs (Machine::set_output_mutes).  On by default; saved with the
     // project; applied before each block.  Off: the plain resampler (none at 44.1 kHz), no mutes.
     std::atomic<bool> dac_model{true};
+    // Setup's "Use a second processor core": the SWP30 on a thread of its own (Machine::set_swp_thread; the same sound).
+    // Off by default.  A setting of this computer (the settings file), not of the project.
+    bool swp_thread() const { return swp_thread_.load(); }
+    void set_swp_thread(bool on);                      // (message thread; takes effect at once)
+    // Setup's dropout counts, since the start or the last reset.  late: blocks that took longer than they play for;
+    // busy: silent because something else held the machine; loading: silent while the OS loads or saves (on purpose).
+    struct Dropouts { uint32_t late = 0, busy = 0, loading = 0; int worst_pct = 0; };
+    Dropouts dropouts() const;
+    void reset_dropouts();
     std::atomic<int> midi_out_ports{1};
     std::atomic<int> open_editors{0};                  // (some hosts make a second editor before they delete the first)                // MIDI OUT to the host: 1 = A, 2 = B, 3 = A + B
     juce::String card_note() const;                    // the last card write-back
-    void write_card_back();                            // what the OS wrote to the card, into its folder now (also on
-                                                       // save), and the SRAM into its file
 
     static juce::File settings_file();
 
@@ -139,10 +146,29 @@ private:
     void load_settings();
     void save_settings();
     // The SRAM file (Setup) and the MASTER EFFECT knobs: kept up to date while the machine runs (every 10 s, on a
-    // project save, a write back, a restart and when the plug-in is removed); a new instance (no project) boots from
+    // project save, a restart and when the plug-in is removed); a new instance (no project) boots from
     // them.  Any thread.
     void keep_sram(const std::vector<uint8_t>& sram);
     void read_mfx_settings(int mfx[4], int& fx);
+
+    // While one of these lives, a save (or a change from Setup) has the machine for a moment: it starts right after an
+    // audio block, and the audio thread waits for it instead of playing a silent block.
+    struct SaveHold {
+        explicit SaveHold(Processor& p);
+        ~SaveHold();
+        SaveHold(const SaveHold&) = delete;
+        SaveHold& operator=(const SaveHold&) = delete;
+        Processor& proc;
+        std::lock_guard<std::mutex> one;
+    };
+    std::mutex save_m_;                                // one SaveHold at a time
+    std::mutex capture_m_;                             // one machine_state() at a time: the sample copy serves one
+    std::atomic<uint32_t> save_seq_{0};                // odd while a SaveHold lives
+    std::atomic<uint32_t> blocks_done_{0}, block_us_{11610};
+    std::atomic<uint64_t> last_block_ms_{0};
+    std::atomic<uint32_t> drop_late_{0}, drop_busy_{0}, drop_loading_{0};
+    std::atomic<int> drop_worst_{0};
+    std::atomic<bool> swp_thread_{false};
 
     RomPaths roms_;
     mutable std::mutex roms_m_;
@@ -185,6 +211,12 @@ private:
     bool snap_flash_changed_ = false;
     struct CardCopy;
     std::unique_ptr<CardCopy> snap_card_;
+    // What the OS writes to the card goes back into its folder by itself: once no page has been written for a second,
+    // the machine's thread copies the card a piece a block (card_step) and the worker writes the files out.
+    void card_step(Engine& e, int samples);
+    void export_pending_card();                        // writes snap_card_ out (any thread but the audio one)
+    std::mutex export_m_;                              // one export at a time, in the order the copies were made
+    std::atomic<bool> card_pending_{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
 };

@@ -17,6 +17,7 @@ to finish the samples it has just asked for.
 
 * On by default in `rs7000_boot` on hosts with two or more cores. `--swp-thread 0` (or `RS7000_SWP_THREAD=0`) renders on
   the CPU's thread; `--swp-thread 1` forces it on.
+* In the plug-in it is off unless chosen in Setup ("second processor core", 0.9.7; `Machine::set_swp_thread`).
 * The `speed:` line says "SWP30 rendering N s on its own thread" in this mode.
 * `Swp30Port::set_threaded(bool)`, `threaded()`, `sync()`. Off by default for other users of the class (tests, tools).
 

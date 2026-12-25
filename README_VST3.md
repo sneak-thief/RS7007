@@ -139,7 +139,7 @@ The first time, the plug-in window opens on **Setup** (later: the menu's **Setup
 | SmartMedia card folder | optional: a folder the card is built from (as `--card`) |
 | Battery SRAM file | optional: a 128 KB file the SRAM is kept in (as `--sram-file`); takes effect as soon as it is chosen (no Apply): a new name is made at once from the running machine's SRAM, an existing file is loaded after you confirm (the machine restarts from it) |
 
-and press **Apply and boot**. The paths are kept for every instance and project in
+and press **Apply and reboot**. The paths are kept for every instance and project in
 `%APPDATA%\RS7007\RS7007.settings`. The boot takes a few seconds; the LCD says "Booting ..." until the machine runs.
 (For tests, the environment variable `RS7007_ROMS` can name a folder with `real.bin`, `ic93_style.bin` and `wave.bin`;
 it is used when no flash file is set.)
@@ -206,29 +206,43 @@ it is used when no flash file is set.)
   working on), the battery SRAM, the sample memory with its samples, the SWP30's voices and effects, the LCD and the
   panel. Opening the project goes on exactly where it was saved, with no boot and no load from the card (a test
   checks that the restored machine plays the same samples as one that was never stopped). Most of the memory is
-  empty and compresses well: about 6.5 MB with a pattern file loaded, more with samples. Saving while it plays costs
-  the audio a gap of a few tens of milliseconds. The project also keeps the SRAM, the flash if the OS changed it, the
+  empty and compresses well: about 6.5 MB with a pattern file loaded, more with samples. Saving while it plays does
+  not mute it: the plug-in keeps a copy of the sample memory up to date as the chip writes it, so the machine is held
+  for only a few milliseconds, right after an audio block. (A save just after the OS wrote to the card also copies the
+  card, which can make one block late.) The project also keeps the SRAM, the flash if the OS changed it, the
   knob positions, the effect type, MIDI CC Pickup, Setup's MIDI options, the LCD's look and the Piano Roll's
   settings; if the saved machine does not fit (another flash file, another sample memory size) it boots from the
-  SRAM as before and Setup says so. **Cold boot** starts afresh from the SRAM. The card is built from its folder
+  SRAM as before and Setup says so. **Apply and reboot** (Setup) starts afresh from the SRAM. The card is built from its folder
   when the project opens: if that is not the card the machine was saved with (the OS wrote to it, or you changed the
   folder), the OS sees it taken out and put back in a second later, so it reads the folder as it is now.
 * **The card** is 64 MB, or 128 MB (the largest SmartMedia) when the folder holds more. A folder that does not fit
   on 128 MB boots with the slot empty; Setup's last line says so (or how many files went onto the card).
-* **Card write-back:** what the OS writes to the card goes back into its folder when the project is saved, when the plug-in
-  is removed, and on **Write back now** (Setup). Taking the copy costs the audio thread a moment.
+* **Card write-back:** what the OS writes to the card goes back into its folder by itself, about a second or two after
+  the OS stops writing (the card is copied a piece at a time between audio blocks), and also when the project is saved,
+  on a reboot and when the plug-in is removed. Setup's last line says how many files were written.
 * **The SRAM file (Setup, optional):** the running machine's battery SRAM (patterns, songs, settings) is written to it
-  every 10 s when it changed, when the project is saved, on a cold boot, on **Write back now** and when the plug-in is
+  every 10 s when it changed, when the project is saved, on a reboot and when the plug-in is
   removed. A new instance (one without a project) starts from it; a project starts from the machine it saved and
   then keeps the file up to date. Choosing an existing file in Setup asks, then loads it (the machine's SRAM goes to
   the old file first); Clear stops the writing. The file is a setting of the plug-in, not of the project: every
   project and instance on the computer uses it. The MASTER EFFECT knobs and the effect type (the OS does not keep them in the SRAM) are kept in the settings
   file at the same times, and a new instance starts with them too.
-* **Cold boot** (Setup) restarts the machine and keeps the SRAM.
+* **Apply and reboot** (Setup) restarts the machine with the settings shown and keeps the SRAM. While the machine runs it
+  asks first: samples that are only in sample memory are lost.
 * **Loading and saving run fast (I/O turbo, as in `rs7000_boot`):** while the OS reads or writes the card (or SCSI,
   or the sample memory), a worker thread runs the machine as fast as it goes and the plug-in plays silence; real time
   resumes when the transfer stops. A load that takes 36 s on a real RS7000 takes about a fifth of that. Not while the
   host renders offline (it already runs the machine unpaced).
+
+* **Second processor core (Setup, off by default):** the SWP30 renders on a thread of its own, in parallel with the
+  SH-3; the sound is the same sample for sample (docs/SWP30_THREAD.md). On a 2-core Linux machine the median time of a
+  paced 512-sample block fell by about 15%, or 5% with the other core busy, but the number of late blocks did not go
+  down, so try it and compare the counts below. It takes effect at once and is a setting of the computer (kept in the
+  plug-in's settings file), not of the project.
+* **Dropout counts (Setup):** since the plug-in was loaded or **Reset counts**: blocks that took longer than they play
+  for, blocks left silent because the machine was busy, and the longest block as a percentage of its time; also the
+  blocks muted on purpose while loading or saving (the I/O turbo above). Offline renders are not timed. They count
+  only what the plug-in sees: a late driver or another plug-in in the chain can still click with all counts at 0.
 
 ## The panel
 
@@ -241,7 +255,7 @@ velocity. The window resizes with the panel's aspect ratio.
 The menu: the icon left of the MASTER EFFECT bar opens it, as in the other versions: Piano Roll, MIDI CC Pickup, LCD Contrast,
 Card (insert / eject: the panel has no card slot), Keys and **Setup...** (ROM files, card folder, host clock, MIDI out;
 the host does the audio), then **RS7007 on GitHub** (opens the project's page in the browser) and the plug-in's
-version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.6, which
+version. The version and the page are set at the top of `plugin/CMakeLists.txt` (`RS7007_VERSION`, now 0.9.7, which
 is also the version the host sees; `RS7007_HOMEPAGE`).
 
 The computer keyboard map is the native panel's (**Keys** in the menu shows it), Alt stand-ins for laptops included

@@ -189,6 +189,43 @@ void Swp30Port::set_sample_ram(size_t bytes, uint32_t word_base) {
     impl_->sample_ram_base = word_base;
     total_mb_ = 0;                                       // a custom RAM: the SMI does not gate it
     apply_dram_view(dram_cfg_);
+    copy_ = std::make_shared<SampleCopy>(bytes);         // (both all zero: nothing to copy yet)
+    dirty_.assign((bytes + 0x3FFF) >> 14, 0);
+    dirty_next_ = 0;
+    impl_->chip.set_sample_ram_dirty_map(dirty_.empty() ? nullptr : dirty_.data());
+}
+
+// A page with the same bytes is not written again, so zero pages of the copy stay untouched.
+size_t Swp30Port::copy_dirty_pages(size_t max_pages) {
+    const size_t n = dirty_.size();
+    const auto& ram = impl_->sample_ram;
+    size_t done = 0, at = dirty_next_ < n ? dirty_next_ : 0, left = n;
+    while (left && done < max_pages) {
+        const size_t run = std::min(left, n - at);
+        const auto* hit = static_cast<const uint8_t*>(std::memchr(dirty_.data() + at, 1, run));
+        if (!hit) {
+            left -= run;
+            at = at + run == n ? 0 : at + run;
+            continue;
+        }
+        const size_t page = size_t(hit - dirty_.data());
+        left -= page - at + 1;
+        at = page + 1 == n ? 0 : page + 1;
+        dirty_[page] = 0;
+        const size_t off = page << 14, len = std::min<size_t>(0x4000, ram.size() - off);
+        if (std::memcmp(copy_->data + off, ram.data() + off, len) != 0) std::memcpy(copy_->data + off, ram.data() + off, len);
+        ++done;
+    }
+    dirty_next_ = at;
+    return done;
+}
+
+size_t Swp30Port::sync_sample_copy(size_t max_pages) {
+    Hold h(*this);
+    if (!copy_ || copy_->held.exchange(true, std::memory_order_acquire)) return 0;
+    const size_t n = copy_dirty_pages(max_pages);
+    copy_->held.store(false, std::memory_order_release);
+    return n;
 }
 
 void Swp30Port::use_standin_sintab() {
@@ -557,7 +594,7 @@ void Swp30Port::set_threaded(bool on) {
 // ---- state (Machine::save_state) ----------------------------------------------------------------------------------
 // The chip's own state is S-MU2000's (swp30_device::state, its state_io), carried here as one block; around it the
 // sample RAM, the DRAM view and the time grid.  The wave ROM and the sine table are not state.
-void Swp30Port::state(rs7000lcd::StateIO& s) {
+void Swp30Port::state(rs7000lcd::StateIO& s, std::shared_ptr<SampleCopy>* leave_out, size_t* at) {
     Hold h(*this);
     flush_frames();
     s.tag("swp30");
@@ -581,7 +618,11 @@ void Swp30Port::state(rs7000lcd::StateIO& s) {
     uint64_t ram = im.sample_ram.size();
     s.v(ram);
     if (s.reading() && ram != im.sample_ram.size()) { s.fail("the sample memory size differs from this machine's"); return; }
-    s.raw(im.sample_ram.data(), im.sample_ram.size());
+    if (s.writing() && leave_out && copy_ && !copy_->held.exchange(true, std::memory_order_acquire)) {
+        copy_dirty_pages(dirty_.size());
+        *leave_out = copy_;
+        *at = s.position();
+    } else s.raw(im.sample_ram.data(), im.sample_ram.size());
     s.v(im.sample_ram_base);
     s.v(total_mb_); s.v(dram_cfg_);
     s.vec(im.alias_ram, 0x2000);
@@ -593,6 +634,10 @@ void Swp30Port::state(rs7000lcd::StateIO& s) {
         if (s.writing()) q.assign(queue_.begin() + std::ptrdiff_t(queue_head_), queue_.end());
         s.vec(q, uint64_t(kQueueMaxFrames) * 2 + 4096);
         if (s.reading()) { queue_ = std::move(q); queue_head_ = 0; }
+    }
+    if (s.reading() && !dirty_.empty()) {               // loaded past the chip: every page is to be copied again
+        std::fill(dirty_.begin(), dirty_.end(), uint8_t(1));
+        if (s.ok()) sync_sample_copy(dirty_.size());
     }
     if (s.reading() && s.ok()) {
         // the chip's pointers into the sample RAM (or the alias view) for the restored geometry

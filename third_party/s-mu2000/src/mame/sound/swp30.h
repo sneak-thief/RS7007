@@ -57,6 +57,7 @@ public:
 	// RS7000 patch: a view of `words` 32-bit words at word address `word_base` whose index is ANDed with `keep`
 	// (clear bit 10 and word addresses 0x400 apart alias).  Models a DRAM whose geometry does not match the controller's.
 	void set_sample_ram_view(u8 *base, u32 word_base, size_t words, u32 keep) { m_wave_cache.set_overlay(base, word_base, words, keep); }
+	void set_sample_ram_dirty_map(u8 *map) { m_wave_cache.set_overlay_dirty_map(map); }   // RS7000 patch (from A-Series): a byte per 16 KiB written
 	void set_sintab(const u16 *base, size_t count);
 	// RS7000 patch: the CPU-side path into the wave memory through IC57 (the "SSI"), one 32-bit word at a time.
 	u32 wave_dword_r(offs_t addr) const { return m_wave_cache.read_dword(addr); }

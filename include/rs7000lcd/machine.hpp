@@ -15,6 +15,7 @@
 #include <vector>
 
 namespace rs7000sm { class NandImage; }
+namespace rs7000swp { struct SampleCopy; }
 
 namespace rs7000lcd {
 
@@ -49,6 +50,20 @@ struct MidiIn {
     uint32_t frame = 0;                  // 0 .. frames - 1
     uint8_t bytes[3] = {};
     uint8_t len = 0;
+};
+
+// What capture_state() took: everything but the sample memory, and the machine's running copy of that.
+struct StateCapture {
+    std::vector<uint8_t> head;
+    std::shared_ptr<rs7000swp::SampleCopy> samples;   // held until assemble() or release()
+    size_t at = 0;                                    // where the samples belong in head
+    StateCapture() = default;
+    StateCapture(const StateCapture&) = delete;
+    StateCapture& operator=(const StateCapture&) = delete;
+    ~StateCapture() { release(); }
+    void prepare();                                   // maps head's memory, before the machine is held
+    void assemble(std::vector<uint8_t>& out);         // the bytes save_state() would have written (any thread)
+    void release();
 };
 
 class Machine {
@@ -111,6 +126,14 @@ public:
     // the folder: if it is not the card the state was saved with, the OS sees it taken out and put back (so it reads
     // it afresh) a second later.  false + *err if the state does not fit; the machine is then unusable (init a new one).
     void save_state(std::vector<uint8_t>& out);
+    // save_state() in two steps, for a host that must not hold the machine long: capture_state() between render()
+    // calls (a few ms), then StateCapture::assemble() at leisure.  sync_state_copy(), called now and then between
+    // renders, keeps the sample memory's copy up to date (max_pages of 16 KiB), so a capture finds little to copy.
+    void capture_state(StateCapture& out);
+    size_t sync_state_copy(size_t max_pages);
+    // render the SWP30 on a thread of its own (MachineConfig::swp_thread; bit-identical).  Between render() calls.
+    void set_swp_thread(bool on);
+    bool swp_thread() const;
     bool load_state(const uint8_t* data, size_t size, std::string* err);
     const std::string& console() const;  // the OS's debug console (SCI0) output so far
     std::vector<uint8_t> sram() const;   // 128 KB, for the host to save
@@ -121,6 +144,11 @@ public:
     bool has_card() const;
     bool card_dirty() const;
     std::unique_ptr<rs7000sm::NandImage> take_card();
+    // For a host that copies the card a piece at a time, between render() calls: card_writes() (pages programmed and
+    // blocks erased) stays put while the card does; card_written_back() clears card_dirty() once the copy is whole.
+    uint64_t card_writes() const;
+    const rs7000sm::NandImage* card_image() const;   // nullptr without a card
+    void card_written_back();
     const std::string& card_report() const { return card_report_; }
     bool stopped() const { return stopped_; }   // the CPU stopped (an unhandled exception); render() then plays silence
     const std::string& stop_message() const { return stop_msg_; }
@@ -133,6 +161,7 @@ private:
     std::string stop_msg_;
     std::string card_report_;
     void run_until(uint64_t insn);
+    void save_into(std::vector<uint8_t>& out, StateCapture* capture);
     uint64_t card_hash_ = 0;             // the card image as init() built it (load_state: is it the same card?)
     uint64_t reinsert_at_ = 0;           // a restored state with another card: put it back in at this instruction
 };

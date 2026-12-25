@@ -23,6 +23,8 @@ No ROM, firmware or sample data is included.
     word address 0x1000000) and `set_sample_ram_view(base, word_base, words, keep)` (an overlay whose index is
     ANDed with `keep`, used to model the aliasing the firmware's RAM-size probe sees; our `compat/mamecompat.h`
     gained the matching optional `keep` argument of `set_overlay`).
+  * `swp30.h` and our `compat/mamecompat.h`: `set_sample_ram_dirty_map(map)`, a byte per 16 KiB of sample RAM set on
+    each write (the plug-in's project save).
   `diff -u orig/swp30.cpp src/mame/sound/swp30.cpp` (and `.h`) shows both.
 * `../../src/state.h`, `src/compat/*`, `src/dsp/fx_native.h`, `src/compat_globals.cpp` — small
   stand-ins for the S-MU2000 support code the three files include (MAME device/memory shims,

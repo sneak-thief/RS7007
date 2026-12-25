@@ -51,6 +51,16 @@ uint64_t hash64(const uint8_t* p, size_t n) {
     for (; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
     return h ^ n;
 }
+// hash64 of two blocks one after the other, without joining them (the first a multiple of 8 bytes long)
+uint64_t hash64_joined(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (const std::vector<uint8_t>* v : {&a, &b}) {
+        size_t i = 0;
+        for (; i + 8 <= v->size(); i += 8) { uint64_t w; std::memcpy(&w, v->data() + i, 8); h = (h ^ w) * 0x100000001b3ull; }
+        for (; i < v->size(); ++i) h = (h ^ (*v)[i]) * 0x100000001b3ull;
+    }
+    return h ^ (a.size() + b.size());
+}
 
 uint64_t insn_for_frames(uint64_t frames) {
     const uint64_t ns = (frames * 10000000ull + 440) / 441;              // ceil(frames * 10^7 / 441)
@@ -150,6 +160,9 @@ std::unique_ptr<rs7000sm::NandImage> Machine::take_card() {
     m_->chip.clear_dirty();
     return std::make_unique<rs7000sm::NandImage>(*m_->card);
 }
+uint64_t Machine::card_writes() const { return m_->chip.stats().programs + m_->chip.stats().erases; }
+const rs7000sm::NandImage* Machine::card_image() const { return m_->card ? &*m_->card : nullptr; }
+void Machine::card_written_back() { m_->chip.clear_dirty(); }
 std::vector<uint8_t> Machine::sram() const { return *m_->bus.memory_view("sram"); }
 std::vector<uint8_t> Machine::flash_image() const {
     std::vector<uint8_t> v = m_->ic37.data();
@@ -408,10 +421,45 @@ constexpr uint32_t kStateVersion = 4;              // 2: the SWP30's state at it
                                                    // 4: the SWP30's state at its version 18 (the volume glide)
 }  // namespace
 
-void Machine::save_state(std::vector<uint8_t>& out) {
+void Machine::save_state(std::vector<uint8_t>& out) { save_into(out, nullptr); }
+
+void Machine::capture_state(StateCapture& out) {
+    out.release();
+    save_into(out.head, &out);
+}
+
+size_t Machine::sync_state_copy(size_t max_pages) { return m_->swp.sync_sample_copy(max_pages); }
+void Machine::set_swp_thread(bool on) { m_->swp.set_threaded(on); }
+bool Machine::swp_thread() const { return m_->swp.threaded(); }
+
+// Room for what a capture holds: SDRAM, SRAM and the devices' registers (about 9 MB).
+static constexpr size_t kCaptureReserve = 0x800000 + 0x20000 + 0x200000;
+
+void StateCapture::prepare() {
+    head.resize(kCaptureReserve);   // (writes zeros: the pages are mapped now, not while the audio waits)
+    head.clear();
+}
+
+void StateCapture::release() {
+    if (samples) samples->held.store(false, std::memory_order_release);
+    samples.reset();
+    at = 0;
+}
+
+void StateCapture::assemble(std::vector<uint8_t>& out) {
+    out.clear();
+    if (!samples) { out = head; return; }
+    out.reserve(head.size() + samples->bytes);
+    out.insert(out.end(), head.begin(), head.begin() + std::ptrdiff_t(at));
+    out.insert(out.end(), samples->data, samples->data + samples->bytes);
+    out.insert(out.end(), head.begin() + std::ptrdiff_t(at), head.end());
+    release();
+}
+
+void Machine::save_into(std::vector<uint8_t>& out, StateCapture* capture) {
     out.clear();
     Impl& m = *m_;
-    out.reserve(m.swp.sample_ram_bytes() + 0x800000 + 0x20000 + 0x100000);   // (one allocation: the audio thread waits)
+    out.reserve(capture ? kCaptureReserve : m.swp.sample_ram_bytes() + 0x800000 + 0x20000 + 0x100000);   // (one allocation)
     StateIO s(out);
     m.swp.sync();
     char magic[8];
@@ -420,8 +468,7 @@ void Machine::save_state(std::vector<uint8_t>& out) {
     uint32_t version = kStateVersion;
     s.v(version);
     // what the state belongs to: the flash (checked on load), the card (the same one, unchanged by the OS?)
-    const std::vector<uint8_t> flash = flash_image();
-    uint64_t flash_hash = hash64(flash.data(), flash.size());
+    uint64_t flash_hash = hash64_joined(m.ic37.data(), m.ic79.data());
     s.v(flash_hash);
     bool card_in = m.chip.present();
     const auto& cs = m.chip.stats();
@@ -443,7 +490,7 @@ void Machine::save_state(std::vector<uint8_t>& out) {
     m.smi->state(s);
     m.cs5.state(s); m.cs6a.state(s); m.cs6b.state(s);
     m.chip.state(s);
-    m.swp.state(s);
+    m.swp.state(s, capture ? &capture->samples : nullptr, capture ? &capture->at : nullptr);
     s.tag("sdram");
     s.fixed(*m.bus.memory("sdram"), "SDRAM");
     s.tag("sram");

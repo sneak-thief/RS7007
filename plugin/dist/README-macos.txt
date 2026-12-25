@@ -23,7 +23,7 @@ Install (any of the formats)
   3. Rescan plug-ins in your host (for Logic and GarageBand, logging out and in is the sure way). It shows as an
      instrument "RS7007" by "RS7007" (stereo out, MIDI in and out).
   4. The first time, the window opens on Setup: choose the ROM files (and optionally a SmartMedia card folder and an
-     SRAM file), then press "Apply and boot". Settings are kept in
+     SRAM file), then press "Apply and reboot". Settings are kept in
      ~/Library/Application Support/RS7007/RS7007.settings.
 
 Requirements: macOS 11 or newer.

@@ -177,6 +177,11 @@ public:
 		m_ov_keep = keep;
 	}
 
+	// RS7000 patch (from A-Series): a byte per 16 KiB of the overlay, set when a write lands there (nullptr: not
+	// tracked), so that a host can keep a copy of the sample memory up to date without reading all of it
+	static constexpr unsigned kOverlayDirtyShift = 14;
+	void set_overlay_dirty_map(u8 *map) { m_ov_dirty = map; }
+
 	u64 read_qword(offs_t addr) const
 	{
 		return read_at<u64>(offset_of(addr, 8));
@@ -197,7 +202,9 @@ public:
 	void write_dword(offs_t addr, u32 data)
 	{
 		if (u32(addr - m_ov_from) < m_ov_units) {
-			std::memcpy(m_ov + (size_t((addr - m_ov_from) & m_ov_keep) << (-AddrShift)), &data, 4);
+			const size_t at = size_t((addr - m_ov_from) & m_ov_keep) << (-AddrShift);
+			std::memcpy(m_ov + at, &data, 4);
+			if (m_ov_dirty) m_ov_dirty[at >> kOverlayDirtyShift] = 1;
 			return;
 		}
 		if (m_write) std::memcpy(m_write + offset_of(addr, 4), &data, 4);
@@ -230,6 +237,7 @@ private:
 	size_t    m_bytes = 0;
 	size_t    m_mask  = 0;
 	bool      m_pow2  = false;
+	u8       *m_ov_dirty = nullptr;      // set_overlay_dirty_map
 	u8       *m_ov    = nullptr;
 	offs_t    m_ov_from  = 0;
 	u32       m_ov_units = 0;

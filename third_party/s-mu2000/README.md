@@ -289,6 +289,9 @@ volume changes (the track VOLUME knob, expression) glide instead of stepping.
     * It needed a matching optional `keep` argument in our `compat/mamecompat.h` `set_overlay`.
 11. **`wave_dword_r(addr)` / `wave_dword_w(addr, data)`:** 32-bit CPU access to the wave memory. It is used by the
     RS7000's wave-memory port in IC57 (the "SSI").
+18. **`set_sample_ram_dirty_map(map)`** (from the A-Series): a byte per 16 KiB of the sample RAM is set when the chip or
+    the CPU writes there (`set_overlay_dirty_map` in `compat/mamecompat.h`), so that the plug-in can keep a copy of the
+    sample memory up to date and save a project without holding the machine while all of it is copied. No sound change.
 
 ## Build and debug only
 

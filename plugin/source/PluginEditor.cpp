@@ -8,7 +8,7 @@ namespace rs7007 {
 
 namespace {
 constexpr double kProllBase = 2.0;                    // Size 100 % = twice the native window's Piano Roll
-const char* kRowNames[5] = {"Flash (IC37 + IC79, 4 MB)", "Style ROM (IC93, 2 MB, optional)", "Wave ROM (IC65 + IC68, 16 MB)",
+const char* kRowNames[5] = {"Flash (IC37 + IC79, 4 MB)", "Style ROM (IC93 or IC43, 2 MB, optional)", "Wave ROM (IC65 + IC68, 16 MB)",
                             "SmartMedia card folder (optional)",
                             "Battery SRAM file (optional, takes effect at once): new instances start from it"};
 bool has_clear(int row) { return row == 1 || row == 3 || row == 4; }
@@ -33,7 +33,7 @@ SetupPanel::SetupPanel(Processor& p) : proc(p) {
         addAndMakeVisible(r.name); addAndMakeVisible(r.path); addAndMakeVisible(r.choose);
         if (has_clear(i)) addAndMakeVisible(r.clear);
     }
-    for (juce::ToggleButton* t : {&wave_le, &clock, &idle, &tight, &dac}) { t->setColour(juce::ToggleButton::textColourId, kInk); addAndMakeVisible(*t); }
+    for (juce::ToggleButton* t : {&wave_le, &clock, &idle, &tight, &dac, &second_core}) { t->setColour(juce::ToggleButton::textColourId, kInk); addAndMakeVisible(*t); }
     clock.onClick = [this] { proc.host_clock = clock.getToggleState(); };
     idle.onClick = [this] { proc.idle_skip = idle.getToggleState(); };
     tight.onClick = [this] { proc.tick_wake = tight.getToggleState(); };
@@ -41,6 +41,12 @@ SetupPanel::SetupPanel(Processor& p) : proc(p) {
     dac.setTooltip("On: the sound reaches the host's rate as the RS7000's DAC and output stage shape it (no aliasing, the unit's slight "
                    "lift around 10 kHz and roll-off above 18 kHz, its own 0.6 ms filter delay), and the outputs mute when the OS mutes "
                    "them. Off: a plain resampler, no mutes");
+    second_core.onClick = [this] { proc.set_swp_thread(second_core.getToggleState()); };
+    drop_seen.setComponentID("drop_seen");
+    drop_seen.setColour(juce::Label::textColourId, kInk);
+    drop_meant.setColour(juce::Label::textColourId, kDim);
+    drop_reset.onClick = [this] { proc.reset_dropouts(); timerCallback(); };
+    addAndMakeVisible(drop_seen); addAndMakeVisible(drop_meant); addAndMakeVisible(drop_reset);
     out_label.setColour(juce::Label::textColourId, kInk);
     addAndMakeVisible(out_label);
     out_ports.addItem("Off", 1); out_ports.addItem("OUT A", 2); out_ports.addItem("OUT B", 3); out_ports.addItem("OUT A + B", 4);
@@ -52,15 +58,20 @@ SetupPanel::SetupPanel(Processor& p) : proc(p) {
     speed.onChange = [this] { proc.cpu_speed = Processor::valid_cpu_speed(speed.getSelectedId()); };
     addAndMakeVisible(speed);
     apply.onClick = [this] {
-        RomPaths r;
-        r.flash = paths[0]; r.style = paths[1]; r.wave = paths[2]; r.card = paths[3]; r.sram = paths[4];
-        r.wave_le = wave_le.getToggleState();
-        proc.set_rom_paths(r);
+        auto reboot = [this] {
+            RomPaths r;
+            r.flash = paths[0]; r.style = paths[1]; r.wave = paths[2]; r.card = paths[3]; r.sram = paths[4];
+            r.wave_le = wave_le.getToggleState();
+            proc.set_rom_paths(r);
+        };
+        if (proc.status() != Processor::Status::Running) { reboot(); return; }
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Reboot the RS7007?",
+            "Patterns, songs and settings are kept. Samples that are only in sample memory, not saved to the card, are lost.",
+            "Reboot", "Cancel", this, juce::ModalCallbackFunction::create(
+                [panel = juce::Component::SafePointer<SetupPanel>(this), reboot](int ok) { if (ok && panel != nullptr) reboot(); }));
     };
-    restart.onClick = [this] { proc.restart(); };
-    card_now.onClick = [this] { proc.write_card_back(); };
     close.onClick = [this] { if (on_close) on_close(); };
-    for (juce::TextButton* b : {&apply, &restart, &card_now, &close}) addAndMakeVisible(*b);
+    for (juce::TextButton* b : {&apply, &close}) addAndMakeVisible(*b);
     for (juce::Label* l : {&status, &note}) { l->setColour(juce::Label::textColourId, kDim); addAndMakeVisible(*l); }
     status.setColour(juce::Label::textColourId, kAcc);
     refresh();
@@ -77,6 +88,7 @@ void SetupPanel::refresh() {
     idle.setToggleState(proc.idle_skip.load(), juce::dontSendNotification);
     tight.setToggleState(proc.tick_wake.load(), juce::dontSendNotification);
     dac.setToggleState(proc.dac_model.load(), juce::dontSendNotification);
+    second_core.setToggleState(proc.swp_thread(), juce::dontSendNotification);
     update_paths();
 }
 
@@ -139,6 +151,10 @@ void SetupPanel::timerCallback() {
     case Processor::Status::Failed: s = proc.status_text(); break;
     }
     status.setText(s, juce::dontSendNotification);
+    const Processor::Dropouts d = proc.dropouts();
+    drop_seen.setText("Late blocks: " + juce::String(d.late) + "    Silent, machine busy: " + juce::String(d.busy) +
+                          "    Longest block: " + juce::String(d.worst_pct) + "% of its time", juce::dontSendNotification);
+    drop_meant.setText("Muted on purpose while loading or saving: " + juce::String(d.loading) + " blocks", juce::dontSendNotification);
     juce::String n = proc.card_note();
     if (n.isEmpty()) n = "Settings: " + Processor::settings_file().getFullPathName();
     note.setText(n, juce::dontSendNotification);
@@ -183,10 +199,12 @@ void SetupPanel::resized() {
     speed.setBounds(pad + 440, y, 130, 26); y += 32;
     idle.setBounds(pad, y, w, 24); y += 26;
     tight.setBounds(pad, y, w, 24); y += 26;
-    dac.setBounds(pad, y, w, 24); y += 32;
-    apply.setBounds(pad, y, 140, 30);
-    restart.setBounds(pad + 150, y, 110, 30);
-    card_now.setBounds(pad + 270, y, 130, 30);
+    dac.setBounds(pad, y, w, 24); y += 26;
+    second_core.setBounds(pad, y, w, 24); y += 30;
+    drop_seen.setBounds(pad, y, w - 116, 24);
+    drop_reset.setBounds(getWidth() - pad - 110, y, 110, 26); y += 24;
+    drop_meant.setBounds(pad, y, w - 116, 20); y += 28;
+    apply.setBounds(pad, y, 160, 30);
     close.setBounds(getWidth() - pad - 90, y, 90, 30);
     y += 40;
     status.setBounds(pad, y, w, 20); y += 22;
@@ -295,8 +313,11 @@ void Editor::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff16171a)); }
 
 void Editor::resized() {
     panel.setBounds(getLocalBounds());
-    const int sw = std::min(640, getWidth() - 20), sh = std::min(632, getHeight() - 20);
-    setup.setBounds((getWidth() - sw) / 2, (getHeight() - sh) / 2, sw, sh);
+    // Setup is laid out at its full size and scaled down to fit a smaller window, so no row falls off the bottom
+    const int sw = 640, sh = 700;
+    const float fit = std::min({1.0f, float(getWidth() - 20) / sw, float(getHeight() - 20) / sh});
+    setup.setBounds(0, 0, sw, sh);
+    setup.setTransform(juce::AffineTransform::scale(fit).translated((getWidth() - sw * fit) / 2, (getHeight() - sh * fit) / 2));
     proc.view.width = getWidth();
     proc.view.height = getHeight();
     proll_rescale();

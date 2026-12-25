@@ -20,9 +20,11 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,11 +34,32 @@
 namespace rs7000lcd { class StateIO; }
 namespace rs7000swp {
 
+// A second copy of the sample memory, brought up to date from the pages the chip writes (Swp30Port::sync_sample_copy).
+// A project save reads it after letting the machine go, instead of copying all of the sample memory while the audio
+// waits.  Zero pages are never written, so they take no memory.
+struct SampleCopy {
+    explicit SampleCopy(size_t n) : data(static_cast<uint8_t*>(std::calloc(n ? n : 1, 1))), bytes(n) {
+        if (!data) throw std::bad_alloc();
+    }
+    ~SampleCopy() { std::free(data); }
+    SampleCopy(const SampleCopy&) = delete;
+    SampleCopy& operator=(const SampleCopy&) = delete;
+    uint8_t* const data;
+    const size_t bytes;
+    std::atomic<bool> held{false};             // a save is reading it: nothing is copied into it meanwhile
+};
+
 class Swp30Port : public rs7000lcd::BusDevice {
 public:
     // The chip's state layout a load expects: 18 (the volume glide); 17 for machine states of version 2 and 3.
     uint32_t load_chip_version = 18;
-    void state(rs7000lcd::StateIO& s);         // save / restore (state_io.hpp)
+    // save / restore (state_io.hpp).  Writing with `leave_out`: the sample memory's bytes are not written; *leave_out
+    // gets the up-to-date copy of them (held, the caller releases it) and *at the place in the output where they
+    // belong.  If an earlier save still holds the copy, they are written as usual and *leave_out stays empty.
+    void state(rs7000lcd::StateIO& s, std::shared_ptr<SampleCopy>* leave_out = nullptr, size_t* at = nullptr);
+    // Copies up to max_pages (16 KiB each) written pages to the copy; returns how many.  Called by the thread that
+    // renders, between renders.
+    size_t sync_sample_copy(size_t max_pages);
     static constexpr uint32_t kPhysBase = 0x14000000;
     static constexpr uint32_t kSlotSize = 0x40000;      // CS5 A20:A18 decode
     static constexpr uint32_t kRegBytes = 0x2000;
@@ -238,6 +261,10 @@ private:
     uint64_t requested_ = 0;                      // sample periods asked for on the time grid (front end)
     uint64_t rendered_ = 0;                       // sample periods run on the time grid (chip side)
     bool chip_in_reset_ = false;                  // the reset line as the chip side has seen it so far
+    std::shared_ptr<SampleCopy> copy_;            // (sync_sample_copy)
+    std::vector<uint8_t> dirty_;                  // a byte per 16 KiB of the sample memory, set by the chip's writes
+    size_t dirty_next_ = 0;
+    size_t copy_dirty_pages(size_t max_pages);    // (holding the chip and the copy)
     // commands (see set_threaded)
     enum : uint8_t { kRender, kWrite, kWaveWrite, kResetLine, kReset, kDramCfg };
     struct Cmd { uint8_t op; uint32_t a; uint64_t b; };

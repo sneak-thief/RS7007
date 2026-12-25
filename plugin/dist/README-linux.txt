@@ -16,7 +16,7 @@ Install (either format, or both)
   VST3:  copy the RS7007.vst3 folder to  ~/.vst3/   (or /usr/lib/vst3/ for all users)
   Rescan plug-ins in your host (Bitwig, Reaper, Ardour, Qtractor, ...). It shows as an instrument "RS7007" by
   "RS7007" (stereo out, MIDI in and out). The first time, the window opens on Setup: choose the ROM files (and
-  optionally a SmartMedia card folder and an SRAM file), then press "Apply and boot". Settings are kept in
+  optionally a SmartMedia card folder and an SRAM file), then press "Apply and reboot". Settings are kept in
   ~/RS7007/RS7007.settings.
 
 Requirements

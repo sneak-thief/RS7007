@@ -65,7 +65,13 @@ struct MidiParser {
 };
 }  // namespace
 
-struct Processor::CardCopy { std::unique_ptr<rs7000sm::NandImage> img; std::string folder; };
+// (a whole image, or the raw bytes copied a piece at a time with the geometry they belong to)
+struct Processor::CardCopy {
+    std::unique_ptr<rs7000sm::NandImage> img;
+    std::string folder;
+    std::vector<uint8_t> raw{};
+    rs7000sm::Geometry geometry{};
+};
 
 struct Processor::Engine {
     Machine machine;
@@ -74,6 +80,8 @@ struct Processor::Engine {
     std::unique_ptr<MfxRestore> mfx;
     std::vector<uint8_t> flash0;                         // the flash as the ROM file has it (saved only when it differs)
     std::string card_folder;
+    std::vector<uint8_t> card_raw;                       // card_step's copy so far
+    uint64_t card_writes = 0, card_since = 0;            // card_step: the writes seen, and when
     uint64_t knob_next = 0, mfx_next = 0, naming_next = 0, frames_since_service = 0;
     // 44.1 kHz -> the host's rate
     juce::LagrangeInterpolator rs[2];
@@ -184,6 +192,7 @@ void Processor::load_settings() {
     }
     if (roms_.card.isEmpty()) roms_.card = juce::SystemStats::getEnvironmentVariable("RS7007_CARD", {});
     if (roms_.sram.isEmpty()) roms_.sram = juce::SystemStats::getEnvironmentVariable("RS7007_SRAM", {});
+    swp_thread_ = f.getBoolValue("swp_thread", false);
 }
 
 void Processor::save_settings() {
@@ -195,6 +204,7 @@ void Processor::save_settings() {
     f.setValue("flash", r.flash); f.setValue("style", r.style); f.setValue("wave", r.wave); f.setValue("card", r.card);
     f.setValue("sram", r.sram);
     f.setValue("wave_le", r.wave_le);
+    f.setValue("swp_thread", swp_thread_.load());
     f.saveIfNeeded();
 }
 
@@ -257,16 +267,48 @@ void Processor::keep_sram(const std::vector<uint8_t>& sram) {
 }
 
 juce::String Processor::status_text() const { std::lock_guard<std::mutex> g(status_m_); return status_msg_; }
-void Processor::write_card_back() {
-    juce::MemoryBlock s, f;
-    bool changed = false;
-    { std::lock_guard<std::mutex> g(status_m_); card_note_ = {}; }
-    if (!snapshot(s, f, changed)) return;
-    std::lock_guard<std::mutex> g(status_m_);
-    if (card_note_.isEmpty()) {
-        const juce::String sf = rom_paths().sram;
-        card_note_ = sf.isEmpty() ? "card: nothing to write back" : "card: nothing to write back; SRAM file up to date (" + juce::File(sf).getFileName() + ")";
+void Processor::card_step(Engine& e, int samples) {
+    Machine& m = e.machine;
+    const rs7000sm::NandImage* img = m.card_dirty() && !e.card_folder.empty() ? m.card_image() : nullptr;
+    const uint64_t writes = img ? m.card_writes() : 0, now = m.instructions();
+    if (!img || writes != e.card_writes) {             // nothing to copy, or written again: start over
+        e.card_writes = writes;
+        e.card_since = now;
+        e.card_raw.clear();
+        return;
     }
+    if (now - e.card_since < 40000000ull) return;      // (1 s of the machine's time without a write: the OS is done)
+    const std::vector<uint8_t>& raw = img->bytes();
+    e.card_raw.reserve(raw.size());                    // (no pages touched yet)
+    const size_t at = e.card_raw.size(), n = std::min(raw.size() - at, size_t(std::max(samples, 32)) * 2048);
+    e.card_raw.insert(e.card_raw.end(), raw.begin() + std::ptrdiff_t(at), raw.begin() + std::ptrdiff_t(at + n));
+    if (e.card_raw.size() < raw.size()) return;
+    std::unique_lock<std::mutex> g(snap_m_, std::try_to_lock);
+    if (!g.owns_lock()) return;                        // (next block)
+    snap_card_.reset(new CardCopy{nullptr, e.card_folder, std::move(e.card_raw), img->geometry()});
+    e.card_raw = {};
+    m.card_written_back();
+    card_pending_ = true;
+}
+
+void Processor::export_pending_card() {
+    std::lock_guard<std::mutex> one(export_m_);
+    std::unique_ptr<CardCopy> card;
+    {
+        std::lock_guard<std::mutex> s(snap_m_);
+        card = std::move(snap_card_);
+    }
+    if (!card || card->folder.empty()) return;
+    if (!card->img && !card->raw.empty()) {
+        card->img = std::make_unique<rs7000sm::NandImage>(card->geometry);
+        card->img->bytes() = std::move(card->raw);
+    }
+    if (!card->img) return;
+    rs7000sm::ExportReport rep;                        // what the OS wrote to the card, back into its folder
+    std::string err;
+    const bool ok = rs7000sm::export_card(*card->img, card->folder, {}, &rep, &err);
+    std::lock_guard<std::mutex> g(status_m_);
+    card_note_ = ok ? "card: " + juce::String(int(rep.written)) + " files written back" : "card: export failed: " + juce::String(err);
 }
 
 juce::String Processor::card_note() const { std::lock_guard<std::mutex> g(status_m_); return card_note_; }
@@ -289,6 +331,40 @@ Processor::~Processor() {
     turbo_quit_ = true;
     if (turbo_.joinable()) turbo_.join();
     stop_engine();
+    export_pending_card();
+}
+
+// ================================================================================ second core, saves, dropout counts
+void Processor::set_swp_thread(bool on) {
+    if (swp_thread_.exchange(on) == on) return;
+    save_settings();
+    SaveHold hold(*this);
+    std::lock_guard<std::mutex> g(eng_m_);
+    if (eng_) eng_->machine.set_swp_thread(on);
+}
+
+Processor::SaveHold::SaveHold(Processor& p) : proc(p), one(p.save_m_) {
+    // wait for the end of an audio block (if the host is running audio): what is done then runs in the time the audio
+    // thread would be idle
+    const double block_ms = proc.block_us_.load() / 1000.0;
+    const uint64_t last = proc.last_block_ms_.load();
+    if (last && double(now_ms() - last) < std::max(250.0, 4 * block_ms)) {
+        const uint32_t done = proc.blocks_done_.load(std::memory_order_acquire);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(int64_t(1000 * std::max(20.0, 2 * block_ms)));
+        while (proc.blocks_done_.load(std::memory_order_acquire) == done && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();                  // (a sleep can last 15 ms on Windows: longer than a block)
+    }
+    proc.save_seq_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+Processor::SaveHold::~SaveHold() { proc.save_seq_.fetch_add(1, std::memory_order_acq_rel); }
+
+Processor::Dropouts Processor::dropouts() const {
+    return {drop_late_.load(), drop_busy_.load(), drop_loading_.load(), drop_worst_.load()};
+}
+
+void Processor::reset_dropouts() {
+    drop_late_ = 0; drop_busy_ = 0; drop_loading_ = 0; drop_worst_ = 0;
 }
 
 // The I/O turbo's worker: while turbo_on_ is set it owns the machine, in slices of about 20 ms (between them the
@@ -309,6 +385,7 @@ void Processor::turbo_main() {
                 { std::lock_guard<std::mutex> sl(sram_m_); s.swap(sram_pending_); }
                 keep_sram(s);
             }
+            if (card_pending_.exchange(false)) export_pending_card();
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             continue;
         }
@@ -329,6 +406,7 @@ void Processor::turbo_main() {
                 e.services(link);
                 busy = e.io_busy() && !e.machine.stopped();
             }
+            e.machine.sync_state_copy(256);                // (4 MB at most: what a save will not have to copy)
             serve_snapshot(e);
             if (insn0 == 0) insn0 = e.machine.instructions();
             if (!busy || clk::now() - began > std::chrono::minutes(10)) {
@@ -345,16 +423,23 @@ void Processor::turbo_main() {
     }
 }
 
-// The whole machine for the project: taken holding the engine (the audio thread plays silence meanwhile, tens of ms),
-// compressed outside it (most of the memory is empty).
+// The whole machine for the project.  The engine is held only for Machine::capture_state (a few ms: the sample memory
+// comes from the machine's running copy of it), right after an audio block; the audio thread waits if it comes early.
+// Put together and compressed outside it (most of the memory is empty).
 bool Processor::machine_state(juce::MemoryBlock& out) {
     if (status_ != Status::Running) return false;
-    std::vector<uint8_t> raw;
+    // (a second save meanwhile would find the sample copy taken, and copy 64 MB itself while the audio waits)
+    std::lock_guard<std::mutex> one(capture_m_);
+    rs7000lcd::StateCapture cap;
+    cap.prepare();
     {
+        SaveHold hold(*this);
         std::lock_guard<std::mutex> g(eng_m_);
         if (!eng_ || eng_->machine.stopped()) return false;
-        eng_->machine.save_state(raw);
+        eng_->machine.capture_state(cap);
     }
+    std::vector<uint8_t> raw;
+    cap.assemble(raw);
     juce::MemoryOutputStream mo(out, false);
     {
         juce::GZIPCompressorOutputStream gz(mo, 1);   // zlib, the fastest level
@@ -452,6 +537,7 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
         out.assign(static_cast<const uint8_t*>(mb.getData()), static_cast<const uint8_t*>(mb.getData()) + mb.getSize());
         return true;
     };
+    export_pending_card();                             // before the card is built from its folder again
     auto e = std::make_unique<Engine>();
     MachineConfig cfg;
     juce::String err;
@@ -577,6 +663,7 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
             e->io_bytes = m.storage_bytes();
             {
                 std::lock_guard<std::mutex> g(eng_m_);
+                e->machine.set_swp_thread(swp_thread_.load());
                 eng_ = std::move(e);
             }
             { std::lock_guard<std::mutex> g(status_m_); status_msg_ = {}; }
@@ -604,8 +691,10 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
     }
     if (boot_abort_ || gen != gen_.load()) return;
     e->io_bytes = m.storage_bytes();
+    m.sync_state_copy(SIZE_MAX);
     {
         std::lock_guard<std::mutex> g(eng_m_);
+        e->machine.set_swp_thread(swp_thread_.load());
         eng_ = std::move(e);
     }
     {
@@ -618,8 +707,37 @@ void Processor::boot_main(Saved saved, RomPaths roms, uint64_t gen) {
 // ================================================================================================ audio
 void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals nd;
+    // at every return: how long the block took (Setup's dropout counts), and a waiting SaveHold may start
+    struct BlockEnd {
+        Processor& p;
+        std::chrono::steady_clock::time_point t0;
+        double seconds;                                    // what the block plays for (a splinter counts as 32 samples)
+        bool timed;
+        ~BlockEnd() {
+            p.blocks_done_.fetch_add(1, std::memory_order_release);
+            if (!timed || p.status_.load() != Status::Running) return;
+            const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            if (took > seconds) p.drop_late_.fetch_add(1);
+            const int pct = int(std::min(9999.0, 100.0 * took / seconds));
+            if (pct > p.drop_worst_.load()) p.drop_worst_.store(pct);
+        }
+    } block_end{*this, std::chrono::steady_clock::now(), std::max(buffer.getNumSamples(), 32) / std::max(1.0, host_rate_),
+                !isNonRealtime() && buffer.getNumSamples() > 0};
+    last_block_ms_ = now_ms();
+    block_us_ = uint32_t(1e6 * block_end.seconds);
+
+    const uint32_t save_before = save_seq_.load(std::memory_order_acquire);
     std::unique_lock<std::mutex> lk(eng_m_, std::try_to_lock);
+    if (!lk.owns_lock() && !turbo_on_.load()) {
+        // a save is taking the machine (a few ms): waiting beats a silent block
+        const uint32_t save_now = save_seq_.load(std::memory_order_acquire);
+        if ((save_now & 1u) || save_now != save_before) lk.lock();
+    }
     if (!lk.owns_lock() || !eng_ || turbo_on_.load()) {    // (turbo: the worker runs the machine; silence here)
+        if (status_.load() == Status::Running) {
+            if (turbo_on_.load()) drop_loading_.fetch_add(1);
+            else if (!lk.owns_lock()) drop_busy_.fetch_add(1);
+        }
         buffer.clear();
         midi.clear();
         return;
@@ -640,6 +758,8 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
         }
     } else if (e.adc.rate() > 0) e.adc.reset();           // (off: starts clean when it is routed again)
     render_engine(e, buffer, midi);
+    e.machine.sync_state_copy(16);                         // (256 KB at most, usually nothing)
+    card_step(e, buffer.getNumSamples());
     serve_snapshot(e);
     e.sram_s += double(buffer.getNumSamples()) / host_rate_;
     if (e.sram_s >= 10) {                                 // every 10 s: the SRAM for its file (the worker writes it)
@@ -787,6 +907,7 @@ bool Processor::snapshot(juce::MemoryBlock& sram, juce::MemoryBlock& flash, bool
     }
     if (!snap_done_) {                                   // the host is not running audio: take it here
         snap_req_ = false;
+        SaveHold hold(*this);
         std::lock_guard<std::mutex> g(eng_m_);
         if (!eng_) return false;
         std::lock_guard<std::mutex> s(snap_m_);
@@ -797,7 +918,6 @@ bool Processor::snapshot(juce::MemoryBlock& sram, juce::MemoryBlock& flash, bool
         if (eng_->machine.has_card() && eng_->machine.card_dirty()) snap_card_.reset(new CardCopy{eng_->machine.take_card(), eng_->card_folder});
         snap_done_ = true;
     }
-    std::unique_ptr<CardCopy> card;
     std::vector<uint8_t> sram_copy;
     {
         std::lock_guard<std::mutex> s(snap_m_);
@@ -805,15 +925,8 @@ bool Processor::snapshot(juce::MemoryBlock& sram, juce::MemoryBlock& flash, bool
         sram = juce::MemoryBlock(snap_sram_.data(), snap_sram_.size());
         changed = snap_flash_changed_;
         flash = changed ? juce::MemoryBlock(snap_flash_.data(), snap_flash_.size()) : juce::MemoryBlock();
-        card = std::move(snap_card_);
     }
-    if (card && card->img && !card->folder.empty()) {    // what the OS wrote to the card, back into its folder
-        rs7000sm::ExportReport rep;
-        std::string err;
-        const bool ok = rs7000sm::export_card(*card->img, card->folder, {}, &rep, &err);
-        std::lock_guard<std::mutex> g(status_m_);
-        card_note_ = ok ? "card: " + juce::String(int(rep.written)) + " files written back" : "card: export failed: " + juce::String(err);
-    }
+    export_pending_card();
     keep_sram(sram_copy);                                // the SRAM file (Setup) and the MASTER EFFECT knobs
     return true;
 }
